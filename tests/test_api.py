@@ -1064,10 +1064,11 @@ def test_contextual_and_bulk_metadata_refresh_and_brand_link(
         metadata_refresh_delay_seconds=0.0,
     )
     with TestClient(create_app(settings)) as client:
-        # Brand home link exists in index.html
+        # Brand home link and search modal exist in index.html
         page = client.get("/")
         assert page.status_code == 200
         assert 'id="brand-home-link"' in page.text
+        assert 'id="search-modal"' in page.text
 
         # Manual add without metadata triggers contextual refresh
         manual = client.post(

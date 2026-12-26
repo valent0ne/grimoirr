@@ -595,6 +595,122 @@ async function loadVolumesDrawer(id, drawer) {
     : `${closeBtn}<p class="muted">No owned volumes recorded yet. Click Scan to index files.</p>`;
 }
 
+let searchModalState = {
+  seriesId: null,
+  results: [],
+  headingLabel: "Results",
+  prevFocus: null,
+};
+
+function closeSearchModal() {
+  const dialog = document.getElementById("search-modal");
+  if (!dialog) return;
+  if (dialog.open) dialog.close();
+  const prev = searchModalState.prevFocus;
+  searchModalState.prevFocus = null;
+  if (prev && typeof prev.focus === "function" && prev.isConnected) {
+    prev.focus();
+  }
+}
+
+function openSearchModal(title, loadingText, triggerBtn = null) {
+  const dialog = document.getElementById("search-modal");
+  const titleEl = document.getElementById("search-modal-title");
+  const contentEl = document.getElementById("search-modal-content");
+  const showAllBtn = document.getElementById("search-modal-show-all");
+  if (!dialog || !titleEl || !contentEl) return;
+  searchModalState.prevFocus = triggerBtn || document.activeElement;
+  titleEl.textContent = title;
+  if (showAllBtn) showAllBtn.classList.add("hidden");
+  contentEl.innerHTML = `<div class="loading-row">${ICONS.spinner}<span>${escapeHtml(loadingText)}</span></div>`;
+  if (!dialog.open && typeof dialog.showModal === "function") {
+    dialog.showModal();
+  }
+}
+
+function renderSearchModalResults(seriesId, results, headingLabel = "Results", showAll = false) {
+  const titleEl = document.getElementById("search-modal-title");
+  const contentEl = document.getElementById("search-modal-content");
+  const showAllBtn = document.getElementById("search-modal-show-all");
+  if (!titleEl || !contentEl) return;
+  searchModalState.seriesId = seriesId;
+  searchModalState.results = results;
+  searchModalState.headingLabel = headingLabel;
+  const visible = showAll ? results : results.slice(0, 12);
+  titleEl.textContent = `${headingLabel} (${visible.length} of ${results.length})`;
+  if (showAllBtn) {
+    showAllBtn.classList.toggle("hidden", !(results.length > 12 && !showAll));
+  }
+  contentEl.innerHTML = visible.length
+    ? `<div class="table-wrap"><table><thead><tr><th>Score</th><th>Tier/Fmt</th><th>Proto</th><th>Size</th><th>Seed</th><th>Release</th><th>Action</th></tr></thead><tbody>${visible
+        .map((r) => {
+          const canGrab = r.accepted && r.candidate.guid && r.candidate.indexer_id != null;
+          const notes = r.rejection_reasons?.length ? `<div class="status-bad">${escapeHtml(r.rejection_reasons.join("; "))}</div>` : "";
+          return `<tr>
+            <td class="${r.accepted ? "status-ok" : "status-bad"}">${r.score}</td>
+            <td>${escapeHtml(labelTier(r.parsed.edition_tier))} / ${escapeHtml(labelFormat(r.parsed.archive_format))}</td>
+            <td>${escapeHtml(labelProtocol(r.candidate.protocol))}</td>
+            <td>${formatBytes(r.candidate.size_bytes)}</td>
+            <td>${r.candidate.seeders ?? "—"}</td>
+            <td>${escapeHtml(r.candidate.title)}${notes}</td>
+            <td>${
+              canGrab
+                ? `<button type="button" class="btn small primary" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}">Grab</button>`
+                : `<span class="muted">${r.accepted ? "No guid" : "Rejected"}</span>`
+            }</td>
+          </tr>`;
+        })
+        .join("")}</tbody></table></div>`
+    : `<p class="muted">No releases returned by Prowlarr.</p>`;
+}
+
+const searchModalEl = document.getElementById("search-modal");
+if (searchModalEl) {
+  document.getElementById("search-modal-close")?.addEventListener("click", closeSearchModal);
+  document.getElementById("search-modal-show-all")?.addEventListener("click", () => {
+    renderSearchModalResults(
+      searchModalState.seriesId,
+      searchModalState.results,
+      searchModalState.headingLabel,
+      true
+    );
+  });
+  searchModalEl.addEventListener("cancel", (ev) => {
+    ev.preventDefault();
+    closeSearchModal();
+  });
+  searchModalEl.addEventListener("click", async (ev) => {
+    if (ev.target === searchModalEl) {
+      closeSearchModal();
+      return;
+    }
+    const grabBtn = ev.target.closest('button[data-modal-action="grab"]');
+    if (!grabBtn) return;
+    const sid = Number(grabBtn.dataset.id);
+    grabBtn.disabled = true;
+    try {
+      await api(`/api/v1/series/${sid}/grab`, {
+        method: "POST",
+        body: JSON.stringify({
+          guid: grabBtn.dataset.guid,
+          indexer_id: Number(grabBtn.dataset.indexerId),
+          title: grabBtn.dataset.title,
+          protocol: grabBtn.dataset.protocol || "usenet",
+        }),
+      });
+      showToast(`Grabbed "${grabBtn.dataset.title}" — marked downloading.`, "success");
+      closeSearchModal();
+      await loadSeries();
+      if (currentDetailSeriesId === sid) {
+        await openSeriesDetail(sid, { updateHash: false });
+      }
+    } catch (err) {
+      showToast(`Grab failed: ${err.message}`, "error");
+      grabBtn.disabled = false;
+    }
+  });
+}
+
 function renderSearchDrawer(id, drawer, results, showAll = false, headingLabel = "Results") {
   const visible = showAll ? results : results.slice(0, 12);
   const closeBtn = `<div class="drawer-head"><span class="muted">${escapeHtml(headingLabel)} (${visible.length} of ${results.length})</span><div class="toolbar-actions">${results.length > 12 && !showAll ? `<button type="button" class="btn small" data-action="search-all" data-id="${id}">Show All</button>` : ""}<button type="button" class="btn small" data-action="close-drawer" data-id="${id}">Close</button></div></div>`;
@@ -1774,21 +1890,16 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   if (action === "search-volume") {
     const volNum = Number(btn.dataset.volumeNumber);
     const pad = String(volNum).padStart(2, "0");
-    const drawer = document.getElementById("detail-search-drawer");
-    showDrawerLoading(drawer, `Searching Prowlarr for Vol. ${pad}…`);
-    if (drawer) drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    openSearchModal(`Vol. ${pad} Search`, `Searching Prowlarr for Vol. ${pad}…`, btn);
     await withButtonSpinner(btn, async () => {
       try {
         const results = await api(`/api/v1/series/${id}/search?volume=${volNum}`, {
           method: "POST",
         });
-        if (drawer) {
-          renderSearchDrawer(id, drawer, results, false, `Vol. ${pad} Results`);
-          drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        }
+        renderSearchModalResults(id, results, `Vol. ${pad} Results`, false);
         if (!results.length) showToast(`No releases found for Vol. ${pad}.`, "info");
       } catch (err) {
-        if (drawer) drawer.classList.add("hidden");
+        closeSearchModal();
         showToast(`Search failed: ${err.message}`, "error");
       }
     });

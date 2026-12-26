@@ -1,6 +1,6 @@
 [project]
 name = "grimoirr"
-version = "0.17.0"
+version = "0.17.1"
 description = "Volume-first *arr automation service for comics and manga."
 readme = "README.md"
 license = { file = "LICENSE" }
