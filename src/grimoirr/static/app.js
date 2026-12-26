@@ -438,9 +438,9 @@ function renderSeriesList() {
           </div>
         </div>
         <div class="icon-actions" role="group" aria-label="Actions for ${escapeHtml(s.title)}">
+          <button type="button" class="btn icon-btn" data-action="search" data-id="${s.id}" title="Search releases" aria-label="Search releases">${ICONS.search}</button>
           <button type="button" class="btn icon-btn" data-action="open-detail" data-id="${s.id}" title="Series details &amp; volumes" aria-label="Series details and volumes">${ICONS.volumes}</button>
           <button type="button" class="btn icon-btn" data-action="scan" data-id="${s.id}" title="Scan folder" aria-label="Scan folder">${ICONS.scan}</button>
-          <button type="button" class="btn icon-btn" data-action="search" data-id="${s.id}" title="Search releases" aria-label="Search releases">${ICONS.search}</button>
           <button type="button" class="btn icon-btn" data-action="edit" data-id="${s.id}" title="Edit series" aria-label="Edit series">${ICONS.edit}</button>
           <button type="button" class="btn icon-btn danger" data-action="remove" data-id="${s.id}" data-title="${escapeHtml(s.title)}" title="Remove series" aria-label="Remove series">${ICONS.remove}</button>
         </div>
@@ -455,9 +455,6 @@ function renderSeriesList() {
                   )
                   .join("")}
               </select>
-            </label>
-            <label>Total Volumes
-              <input name="total_volumes" type="number" min="1" value="${s.total_volumes ?? ""}" />
             </label>
             <label>Folder Name
               <input name="folder_name" value="${escapeHtml(s.folder_name)}" />
@@ -626,9 +623,9 @@ function renderSeriesDetail(detail) {
           })()}
           <p class="muted detail-folder">Folder: <code>${escapeHtml(s.folder_name)}</code></p>
           <div class="detail-actions">
+            <button type="button" class="btn small primary" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search Releases</span></button>
             <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Refresh Metadata</span></button>
             <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan Folder</span></button>
-            <button type="button" class="btn small primary" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search Releases</span></button>
             <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit Series</span></button>
             <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove Series</span></button>
           </div>
@@ -645,9 +642,6 @@ function renderSeriesDetail(detail) {
                 )
                 .join("")}
             </select>
-          </label>
-          <label>Total Volumes
-            <input name="total_volumes" type="number" min="1" value="${s.total_volumes ?? ""}" />
           </label>
           <label>Folder Name
             <input name="folder_name" value="${escapeHtml(s.folder_name)}" />
@@ -1555,13 +1549,11 @@ document.getElementById("series-detail-view").addEventListener("submit", async (
   if (e.target.id !== "detail-edit-form" || !currentDetailSeriesId) return;
   e.preventDefault();
   const form = e.target;
-  const totalRaw = form.elements.total_volumes.value.trim();
   const submitBtn = form.querySelector('button[type="submit"]');
   if (submitBtn) submitBtn.disabled = true;
   const payload = {
     profile_id: form.elements.profile_id.value,
     folder_name: form.elements.folder_name.value.trim() || null,
-    total_volumes: totalRaw ? Number(totalRaw) : null,
   };
   try {
     await api(`/api/v1/series/${currentDetailSeriesId}`, {
@@ -1583,13 +1575,11 @@ document.getElementById("series-list").addEventListener("submit", async (e) => {
   if (!form) return;
   e.preventDefault();
   const id = Number(form.dataset.seriesEdit);
-  const totalRaw = form.elements.total_volumes.value.trim();
   const submitBtn = form.querySelector('button[type="submit"]');
   if (submitBtn) submitBtn.disabled = true;
   const payload = {
     profile_id: form.elements.profile_id.value,
     folder_name: form.elements.folder_name.value.trim() || null,
-    total_volumes: totalRaw ? Number(totalRaw) : null,
   };
   try {
     await api(`/api/v1/series/${id}`, {
