@@ -242,93 +242,92 @@ async function loadSchedulerStatus() {
   }
 }
 
-async function loadSystemTab() {
-  const dlEl = document.getElementById("downloads-list");
+async function loadSystemStatusSections() {
   const jobsEl = document.getElementById("scheduler-jobs-list");
   const intEl = document.getElementById("integrations-list");
   const pathsEl = document.getElementById("paths-list");
+  try {
+    const statusData = await api("/api/v1/system/status");
 
-  const statusTask = (async () => {
-    try {
-      const statusData = await api("/api/v1/system/status");
-
-      // Scheduler jobs
-      const autoRemoveToggle = document.getElementById("auto-remove-torrents-toggle");
-      if (autoRemoveToggle) {
-        autoRemoveToggle.checked = Boolean(statusData.scheduler.remove_completed_torrents);
-      }
-      const jobs = statusData.scheduler.jobs || [];
-      jobsEl.innerHTML = `<table><thead><tr><th>Job</th><th>Schedule</th><th>Interval</th><th>State</th><th>Last Run</th><th>Last Result</th><th>Action</th></tr></thead><tbody>${jobs
-        .map((j) => {
-          const isEnabled = j.enabled !== false;
-          return `<tr>
-          <td><strong>${escapeHtml(j.name)}</strong></td>
-          <td><button type="button" class="btn small ${isEnabled ? "job-toggle-on" : "job-toggle-off"}" data-toggle-job="${escapeHtml(j.name)}" data-enabled="${isEnabled ? "true" : "false"}" aria-pressed="${isEnabled ? "true" : "false"}">${isEnabled ? "Enabled" : "Paused"}</button></td>
-          <td>${Math.round(j.interval_seconds / 60)}m</td>
-          <td>${j.running ? "Running" : "Idle"}</td>
-          <td>${escapeHtml(formatDate(j.last_run))}</td>
-          <td class="${j.last_error ? "status-bad" : "muted"}">${escapeHtml(j.last_error || summarizeJobResult(j.name, j.last_result))}</td>
-          <td><button type="button" class="btn small" data-run-job="${escapeHtml(j.name)}"${j.running ? " disabled" : ""}>Run Now</button></td>
-        </tr>`;
-        })
-        .join("")}</tbody></table>`;
-
-      // Integrations
-      intEl.innerHTML = Object.entries(statusData.integrations)
-        .map(
-          ([name, ok]) =>
-            `<div class="status-pill ${ok ? "health-online" : "health-offline"}"><span>${escapeHtml(name)}</span><strong>${ok ? "configured" : "unset"}</strong></div>`
-        )
-        .join("");
-
-      // Paths
-      pathsEl.innerHTML = `<table><thead><tr><th>Setting</th><th>Path</th><th>Exists</th></tr></thead><tbody>${statusData.paths
-        .map(
-          (p) =>
-            `<tr><td>${escapeHtml(p.name)}</td><td><code>${escapeHtml(p.path)}</code></td><td class="${p.exists ? "status-ok" : "status-bad"}">${p.exists ? "yes" : "no"}</td></tr>`
-        )
-        .join("")}</tbody></table>`;
-    } catch (err) {
-      showToast(`Failed to load system status: ${err.message}`, "error");
+    // Scheduler jobs
+    const autoRemoveToggle = document.getElementById("auto-remove-torrents-toggle");
+    if (autoRemoveToggle) {
+      autoRemoveToggle.checked = Boolean(statusData.scheduler.remove_completed_torrents);
     }
-  })();
+    const jobs = statusData.scheduler.jobs || [];
+    jobsEl.innerHTML = `<table><thead><tr><th>Job</th><th>Schedule</th><th>Interval</th><th>State</th><th>Last Run</th><th>Last Result</th><th>Action</th></tr></thead><tbody>${jobs
+      .map((j) => {
+        const isEnabled = j.enabled !== false;
+        return `<tr>
+        <td><strong>${escapeHtml(j.name)}</strong></td>
+        <td><button type="button" class="btn small ${isEnabled ? "job-toggle-on" : "job-toggle-off"}" data-toggle-job="${escapeHtml(j.name)}" data-enabled="${isEnabled ? "true" : "false"}" aria-pressed="${isEnabled ? "true" : "false"}">${isEnabled ? "Enabled" : "Paused"}</button></td>
+        <td>${Math.round(j.interval_seconds / 60)}m</td>
+        <td>${j.running ? "Running" : "Idle"}</td>
+        <td>${escapeHtml(formatDate(j.last_run))}</td>
+        <td class="${j.last_error ? "status-bad" : "muted"}">${escapeHtml(j.last_error || summarizeJobResult(j.name, j.last_result))}</td>
+        <td><button type="button" class="btn small" data-run-job="${escapeHtml(j.name)}"${j.running ? " disabled" : ""}>Run Now</button></td>
+      </tr>`;
+      })
+      .join("")}</tbody></table>`;
 
-  const downloadsTask = (async () => {
-    if (!dlEl.innerHTML.trim()) {
-      dlEl.innerHTML = `<p class="muted">Loading downloads…</p>`;
-    }
-    try {
-      const downloads = await api("/api/v1/downloads");
-      const dlRows = downloads.items || [];
-      const dlErr = (downloads.errors || []).length
-        ? `<p class="status-bad">${escapeHtml(downloads.errors.join(" | "))}</p>`
-        : "";
-      dlEl.innerHTML =
-        dlErr +
-        (dlRows.length
-          ? `<table><thead><tr><th>Client</th><th>Status</th><th>Progress</th><th>Size</th><th>Speed / Peers</th><th>Name</th><th>Action</th></tr></thead><tbody>${dlRows
-              .map((d) => {
-                const rateStr = d.rate_bps ? `${(d.rate_bps / 1024).toFixed(0)} KB/s` : "—";
-                const peerStr = d.peers != null ? `${d.peers}p` : "";
-                const bad = ["failed", "aborted"].includes(d.status.toLowerCase());
-                return `<tr>
-                  <td>${escapeHtml(d.client)}</td>
-                  <td class="${bad ? "status-bad" : ""}">${escapeHtml(d.status)}${d.fail_message ? `<div class="muted">${escapeHtml(d.fail_message)}</div>` : ""}</td>
-                  <td><div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, Math.max(0, d.progress_pct))}%"></div></div> ${d.progress_pct}%</td>
-                  <td>${escapeHtml(d.size)}</td>
-                  <td>${escapeHtml([rateStr, peerStr].filter(Boolean).join(" · "))}</td>
-                  <td>${escapeHtml(d.name)}</td>
-                  <td><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${d.progress_pct}">Delete</button></td>
-                </tr>`;
-              })
-              .join("")}</tbody></table>`
-          : `<p class="muted">No active or failed downloads.</p>`);
-    } catch (err) {
-      dlEl.innerHTML = `<p class="status-bad">Could not load downloads: ${escapeHtml(err.message)}</p>`;
-    }
-  })();
+    // Integrations
+    intEl.innerHTML = Object.entries(statusData.integrations)
+      .map(
+        ([name, ok]) =>
+          `<div class="status-pill ${ok ? "health-online" : "health-offline"}"><span>${escapeHtml(name)}</span><strong>${ok ? "configured" : "unset"}</strong></div>`
+      )
+      .join("");
 
-  await Promise.allSettled([statusTask, downloadsTask]);
+    // Paths
+    pathsEl.innerHTML = `<table><thead><tr><th>Setting</th><th>Path</th><th>Exists</th></tr></thead><tbody>${statusData.paths
+      .map(
+        (p) =>
+          `<tr><td>${escapeHtml(p.name)}</td><td><code>${escapeHtml(p.path)}</code></td><td class="${p.exists ? "status-ok" : "status-bad"}">${p.exists ? "yes" : "no"}</td></tr>`
+      )
+      .join("")}</tbody></table>`;
+  } catch (err) {
+    showToast(`Failed to load system status: ${err.message}`, "error");
+  }
+}
+
+async function loadDownloadsSection() {
+  const dlEl = document.getElementById("downloads-list");
+  if (!dlEl.innerHTML.trim()) {
+    dlEl.innerHTML = `<p class="muted">Loading downloads…</p>`;
+  }
+  try {
+    const downloads = await api("/api/v1/downloads");
+    const dlRows = downloads.items || [];
+    const dlErr = (downloads.errors || []).length
+      ? `<p class="status-bad">${escapeHtml(downloads.errors.join(" | "))}</p>`
+      : "";
+    dlEl.innerHTML =
+      dlErr +
+      (dlRows.length
+        ? `<table><thead><tr><th>Client</th><th>Status</th><th>Progress</th><th>Size</th><th>Speed / Peers</th><th>Name</th><th>Action</th></tr></thead><tbody>${dlRows
+            .map((d) => {
+              const rateStr = d.rate_bps ? `${(d.rate_bps / 1024).toFixed(0)} KB/s` : "—";
+              const peerStr = d.peers != null ? `${d.peers}p` : "";
+              const bad = ["failed", "aborted"].includes(d.status.toLowerCase());
+              return `<tr>
+                <td>${escapeHtml(d.client)}</td>
+                <td class="${bad ? "status-bad" : ""}">${escapeHtml(d.status)}${d.fail_message ? `<div class="muted">${escapeHtml(d.fail_message)}</div>` : ""}</td>
+                <td><div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, Math.max(0, d.progress_pct))}%"></div></div> ${d.progress_pct}%</td>
+                <td>${escapeHtml(d.size)}</td>
+                <td>${escapeHtml([rateStr, peerStr].filter(Boolean).join(" · "))}</td>
+                <td>${escapeHtml(d.name)}</td>
+                <td><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${d.progress_pct}">Delete</button></td>
+              </tr>`;
+            })
+            .join("")}</tbody></table>`
+        : `<p class="muted">No active or failed downloads.</p>`);
+  } catch (err) {
+    dlEl.innerHTML = `<p class="status-bad">Could not load downloads: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function loadSystemTab() {
+  await Promise.allSettled([loadSystemStatusSections(), loadDownloadsSection()]);
 }
 
 function renderProfiles() {
@@ -908,7 +907,7 @@ function syncRouteFromHash() {
   const m = /^#series\/(\d+)$/.exec(hash);
   if (m || hash === "#add") {
     if (activeTab !== "library") {
-      document.querySelectorAll(".tab").forEach((b) => {
+      document.querySelectorAll(".nav-item").forEach((b) => {
         const isLib = b.dataset.tab === "library";
         b.classList.toggle("active", isLib);
         b.setAttribute("aria-selected", String(isLib));
@@ -1137,7 +1136,8 @@ async function runSchedulerJob(job, btn) {
     await Promise.allSettled([
       loadSchedulerStatus(),
       loadSeries(),
-      ...(activeTab === "system" ? [loadSystemTab()] : []),
+      ...(activeTab === "automation" || activeTab === "settings" ? [loadSystemStatusSections()] : []),
+      ...(activeTab === "downloads" ? [loadDownloadsSection()] : []),
     ]);
   } catch (err) {
     showToast(`${job} sweep failed: ${err.message}`, "error");
@@ -1146,10 +1146,27 @@ async function runSchedulerJob(job, btn) {
   }
 }
 
-// Tabs
-document.querySelectorAll(".tab").forEach((btn) => {
+// Sidebar navigation & mobile drawer
+const sidebar = document.getElementById("sidebar");
+const sidebarBackdrop = document.getElementById("sidebar-backdrop");
+const sidebarToggleBtn = document.getElementById("sidebar-toggle-btn");
+function closeSidebar() {
+  sidebar.classList.remove("open");
+  sidebarBackdrop.classList.add("hidden");
+  sidebarToggleBtn.setAttribute("aria-expanded", "false");
+}
+sidebarToggleBtn.addEventListener("click", () => {
+  const isOpen = sidebar.classList.toggle("open");
+  sidebarBackdrop.classList.toggle("hidden", !isOpen);
+  sidebarToggleBtn.setAttribute("aria-expanded", String(isOpen));
+});
+sidebarBackdrop.addEventListener("click", closeSidebar);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && sidebar.classList.contains("open")) closeSidebar();
+});
+document.querySelectorAll(".nav-item").forEach((btn) => {
   btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((b) => {
+    document.querySelectorAll(".nav-item").forEach((b) => {
       b.classList.remove("active");
       b.setAttribute("aria-selected", "false");
     });
@@ -1159,8 +1176,10 @@ document.querySelectorAll(".tab").forEach((btn) => {
     activeTab = btn.dataset.tab;
     document.getElementById(`tab-${activeTab}`).classList.add("active");
     if (activeTab === "history") loadHistory();
-    if (activeTab === "system") loadSystemTab();
+    if (activeTab === "downloads") loadDownloadsSection();
+    if (activeTab === "automation" || activeTab === "settings") loadSystemStatusSections();
     closeSeriesDetail({ updateHash: true });
+    closeSidebar();
   });
 });
 
@@ -1192,8 +1211,10 @@ document.addEventListener("click", (e) => {
   if (jobBtn) runSchedulerJob(jobBtn.dataset.runJob, jobBtn);
 });
 
-// System tab actions
-document.getElementById("refresh-system-btn").addEventListener("click", loadSystemTab);
+// Section refresh buttons
+document.getElementById("refresh-downloads-btn").addEventListener("click", loadDownloadsSection);
+document.getElementById("refresh-automation-btn").addEventListener("click", loadSystemStatusSections);
+document.getElementById("refresh-settings-btn").addEventListener("click", loadSystemStatusSections);
 
 const toggleConfigBtn = document.getElementById("toggle-config-btn");
 const systemConfigForm = document.getElementById("system-config-form");
@@ -2190,7 +2211,8 @@ document.getElementById("score-btn").addEventListener("click", async (e) => {
 setInterval(() => {
   if (document.hidden) return;
   loadSchedulerStatus();
-  if (activeTab === "system") loadSystemTab();
+  if (activeTab === "downloads") loadDownloadsSection();
+  if (activeTab === "automation" || activeTab === "settings") loadSystemStatusSections();
 }, 20000);
 
 document.getElementById("logout-btn").addEventListener("click", async () => {
