@@ -178,9 +178,48 @@
         </div>
 
         <div class="card">
-          <h3>Integrations &amp; Storage Paths</h3>
+          <div class="drawer-head">
+            <h3>Integrations &amp; Storage Paths</h3>
+            <button type="button" id="toggle-config-btn" class="btn small" aria-expanded="false" aria-controls="system-config-form">Edit Settings</button>
+          </div>
           <div id="integrations-list" class="status-grid"></div>
           <div id="paths-list" class="table-wrap" style="margin-top: 0.9rem;"></div>
+          <form id="system-config-form" class="card-drawer hidden">
+            <h4 class="config-section-title">Indexers &amp; Download Clients</h4>
+            <div class="form-grid">
+              <label>Prowlarr URL <input name="prowlarr_url" placeholder="http://prowlarr:9696" /></label>
+              <label>Prowlarr API Key <input name="prowlarr_api_key" type="password" autocomplete="off" /></label>
+              <label>SABnzbd URL <input name="sabnzbd_url" placeholder="https://sabnzbd:8080" /></label>
+              <label>SABnzbd API Key <input name="sabnzbd_api_key" type="password" autocomplete="off" /></label>
+              <label>SABnzbd Category <input name="sabnzbd_category" placeholder="comics" /></label>
+              <label class="checkbox-row"><input name="sabnzbd_verify_ssl" type="checkbox" /> Verify SABnzbd SSL</label>
+              <label>Transmission URL <input name="transmission_url" placeholder="http://transmission:9091/transmission/rpc" /></label>
+              <label>Transmission User <input name="transmission_username" autocomplete="off" /></label>
+              <label>Transmission Password <input name="transmission_password" type="password" autocomplete="off" /></label>
+              <label>Transmission Labels <input name="transmission_labels" placeholder="comics,manga" /></label>
+            </div>
+            <h4 class="config-section-title">Library, Metadata &amp; Notifications</h4>
+            <div class="form-grid">
+              <label>Komga URL <input name="komga_url" placeholder="http://komga:25600" /></label>
+              <label>Komga API Key <input name="komga_api_key" type="password" autocomplete="off" /></label>
+              <label>AniList Token <input name="anilist_token" type="password" autocomplete="off" /></label>
+              <label>ComicVine API Key <input name="comicvine_api_key" type="password" autocomplete="off" /></label>
+              <label>Telegram Bot Token <input name="telegram_bot_token" type="password" autocomplete="off" /></label>
+              <label>Telegram Chat ID <input name="telegram_chat_id" placeholder="123456789" /></label>
+            </div>
+            <h4 class="config-section-title">Storage Paths</h4>
+            <div class="form-grid">
+              <label>Comics Root <input name="comics_root" required /></label>
+              <label>Manga Root <input name="manga_root" required /></label>
+              <label>SABnzbd Download Dir <input name="sabnzbd_download_dir" required /></label>
+              <label>Transmission Download Dir <input name="transmission_download_dir" required /></label>
+            </div>
+            <p class="muted">Secret fields are write-only and stored in SQLite. Leave any secret blank to keep the existing value.</p>
+            <div class="form-actions">
+              <button type="submit" id="save-config-btn" class="btn primary">Save Settings</button>
+              <button type="button" id="cancel-config-btn" class="btn">Cancel</button>
+            </div>
+          </form>
         </div>
       </section>
 

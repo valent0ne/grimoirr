@@ -23,7 +23,7 @@ from grimoirr.auth import (
     create_session_token,
     verify_credentials,
 )
-from grimoirr.config import GrimoirrSettings
+from grimoirr.config import GrimoirrSettings, apply_persisted_settings
 from grimoirr.db import GrimoirrRepository, create_session_factory, create_sqlite_engine, init_db
 from grimoirr.scheduler import AutomationScheduler
 
@@ -46,6 +46,7 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         init_db(engine)
         repo = GrimoirrRepository(create_session_factory(engine))
         repo.seed_default_profiles()
+        apply_persisted_settings(cfg, repo)
         application.state.settings = cfg
         application.state.engine = engine
         application.state.repo = repo

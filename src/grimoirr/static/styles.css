@@ -301,6 +301,14 @@ dialog.confirm-modal::backdrop {
 .confirm-modal-body h3 { margin: 0 0 0.55rem; font-size: 1.05rem; }
 .confirm-modal-body p { margin: 0 0 1.15rem; font-size: 0.9rem; line-height: 1.45; }
 .confirm-modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
+.config-section-title {
+  margin: 0.95rem 0 0.5rem;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.config-section-title:first-child { margin-top: 0; }
 .card-title-row {
   display: flex;
   justify-content: space-between;

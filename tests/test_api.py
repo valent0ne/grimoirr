@@ -812,3 +812,66 @@ def test_api_refresh_series_metadata(tmp_path: Path, monkeypatch) -> None:
 
         detail = client.get(f"/api/v1/series/{s['id']}").json()
         assert detail["series"]["authors"] == "Hideo Yamamoto"
+
+
+def test_api_system_config_get_patch_and_persist(tmp_path: Path) -> None:
+    db_file = tmp_path / "cfg.db"
+    comics = tmp_path / "comics"
+    manga = tmp_path / "manga"
+    new_comics = tmp_path / "new_comics"
+    new_comics.mkdir()
+
+    settings = GrimoirrSettings(
+        db_path=db_file,
+        comics_root=comics,
+        manga_root=manga,
+        prowlarr_url="http://prowlarr.local:9696",
+        prowlarr_api_key="SECRET-KEY-123",
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        raw = client.get("/api/v1/system/config")
+        assert raw.status_code == 200
+        assert "SECRET-KEY-123" not in raw.text
+        data = raw.json()
+        assert data["prowlarr_url"] == "http://prowlarr.local:9696"
+        assert data["has_prowlarr_api_key"] is True
+        assert data["has_komga_api_key"] is False
+
+        # Reject invalid URL scheme
+        bad = client.patch("/api/v1/system/config", json={"komga_url": "javascript:alert(1)"})
+        assert bad.status_code == 422
+
+        # Update URL, path, and secret; blank prowlarr_api_key preserves existing secret
+        upd = client.patch(
+            "/api/v1/system/config",
+            json={
+                "prowlarr_api_key": "",
+                "komga_url": "http://komga.local:25600",
+                "komga_api_key": "KOMGA-NEW-SECRET",
+                "comics_root": str(new_comics),
+                "sabnzbd_verify_ssl": False,
+            },
+        )
+        assert upd.status_code == 200
+        assert "KOMGA-NEW-SECRET" not in upd.text
+        ub = upd.json()
+        assert ub["has_prowlarr_api_key"] is True
+        assert ub["has_komga_api_key"] is True
+        assert ub["komga_url"] == "http://komga.local:25600"
+        assert ub["comics_root"] == str(new_comics)
+        assert ub["sabnzbd_verify_ssl"] is False
+
+    # Verify persistence across a fresh app restart with empty env settings
+    fresh = GrimoirrSettings(
+        db_path=db_file,
+        comics_root=comics,
+        manga_root=manga,
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(fresh)) as client:
+        reloaded = client.get("/api/v1/system/config").json()
+        assert reloaded["komga_url"] == "http://komga.local:25600"
+        assert reloaded["has_komga_api_key"] is True
+        assert reloaded["comics_root"] == str(new_comics)
+        assert reloaded["sabnzbd_verify_ssl"] is False

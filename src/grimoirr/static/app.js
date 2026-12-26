@@ -1014,6 +1014,105 @@ document.addEventListener("click", (e) => {
 
 // System tab actions
 document.getElementById("refresh-system-btn").addEventListener("click", loadSystemTab);
+
+const toggleConfigBtn = document.getElementById("toggle-config-btn");
+const systemConfigForm = document.getElementById("system-config-form");
+const CONFIG_SECRET_FIELDS = [
+  "prowlarr_api_key",
+  "sabnzbd_api_key",
+  "transmission_password",
+  "komga_api_key",
+  "anilist_token",
+  "comicvine_api_key",
+  "telegram_bot_token",
+];
+
+async function loadSystemConfigForm() {
+  try {
+    const cfg = await api("/api/v1/system/config");
+    for (const key of [
+      "prowlarr_url",
+      "sabnzbd_url",
+      "sabnzbd_category",
+      "transmission_url",
+      "transmission_username",
+      "transmission_labels",
+      "komga_url",
+      "telegram_chat_id",
+      "comics_root",
+      "manga_root",
+      "sabnzbd_download_dir",
+      "transmission_download_dir",
+    ]) {
+      const el = systemConfigForm.elements[key];
+      if (el) el.value = cfg[key] ?? "";
+    }
+    const sslEl = systemConfigForm.elements.sabnzbd_verify_ssl;
+    if (sslEl) sslEl.checked = Boolean(cfg.sabnzbd_verify_ssl);
+    for (const secretKey of CONFIG_SECRET_FIELDS) {
+      const el = systemConfigForm.elements[secretKey];
+      if (!el) continue;
+      el.value = "";
+      el.placeholder = cfg[`has_${secretKey}`]
+        ? "•••••••• (configured — leave blank to keep)"
+        : "Not set";
+    }
+  } catch (err) {
+    showToast(`Failed to load settings: ${err.message}`, "error");
+  }
+}
+
+toggleConfigBtn.addEventListener("click", async () => {
+  const nowHidden = systemConfigForm.classList.toggle("hidden");
+  toggleConfigBtn.setAttribute("aria-expanded", String(!nowHidden));
+  if (!nowHidden) await loadSystemConfigForm();
+});
+document.getElementById("cancel-config-btn").addEventListener("click", () => {
+  systemConfigForm.classList.add("hidden");
+  toggleConfigBtn.setAttribute("aria-expanded", "false");
+});
+systemConfigForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = {
+    sabnzbd_verify_ssl: systemConfigForm.elements.sabnzbd_verify_ssl.checked,
+  };
+  for (const key of [
+    "prowlarr_url",
+    "sabnzbd_url",
+    "sabnzbd_category",
+    "transmission_url",
+    "transmission_username",
+    "transmission_labels",
+    "komga_url",
+    "telegram_chat_id",
+    "comics_root",
+    "manga_root",
+    "sabnzbd_download_dir",
+    "transmission_download_dir",
+  ]) {
+    payload[key] = systemConfigForm.elements[key].value.trim();
+  }
+  for (const secretKey of CONFIG_SECRET_FIELDS) {
+    const val = systemConfigForm.elements[secretKey].value.trim();
+    if (val) payload[secretKey] = val;
+  }
+  const btn = document.getElementById("save-config-btn");
+  btn.disabled = true;
+  try {
+    await api("/api/v1/system/config", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    systemConfigForm.classList.add("hidden");
+    toggleConfigBtn.setAttribute("aria-expanded", "false");
+    showToast("Settings saved and applied live.", "success");
+    await loadSystemTab();
+  } catch (err) {
+    showToast(`Save failed: ${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
 document.getElementById("auto-remove-torrents-toggle").addEventListener("change", async (e) => {
   const cb = e.currentTarget;
   const enabled = cb.checked;
