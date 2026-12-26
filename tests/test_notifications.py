@@ -25,3 +25,28 @@ def test_telegram_notifier_sends_messages() -> None:
     assert len(sent) == 4
     assert all(msg["chat_id"] == "12345" for msg in sent)
     assert "Grabbed: Example" in sent[0]["text"]
+
+
+def test_telegram_truncates_and_redacts_token_on_error() -> None:
+    import pytest
+
+    sent: list[dict] = []
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True})
+
+    def err_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"failed calling {request.url}")
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as http:
+            await TelegramNotifier("SECRET-TOK", "12345", client=http).send("x" * 5000)
+        assert len(sent[0]["text"]) == 4096
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as http:
+            with pytest.raises(RuntimeError) as exc_info:
+                await TelegramNotifier("SECRET-TOK", "12345", client=http).send("hi")
+            assert "SECRET-TOK" not in str(exc_info.value)
+
+    asyncio.run(run())

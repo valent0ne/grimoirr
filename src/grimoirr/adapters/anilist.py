@@ -70,8 +70,8 @@ class AniListClient:
         matches: list[MetadataMatch] = []
         seen_ids: set[str] = set()
         for lst in lists:
-            for entry in lst.get("entries", []):
-                media = entry.get("media", {})
+            for entry in (lst.get("entries") or []):
+                media = entry.get("media") or {}
                 mid = str(media.get("id", ""))
                 if not mid or mid in seen_ids:
                     continue

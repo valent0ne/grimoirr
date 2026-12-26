@@ -1,5 +1,7 @@
 """SABnzbd async API client with optional self-signed TLS support."""
 
+from urllib.parse import quote, quote_plus
+
 import httpx
 from pydantic import BaseModel
 
@@ -86,7 +88,15 @@ class SabnzbdClient:
                     resp.raise_for_status()
                     data = resp.json()
         except httpx.HTTPError as exc:
-            sanitized = str(exc).replace(self._api_key, "***") if self._api_key else str(exc)
+            sanitized = str(exc)
+            if self._api_key:
+                for variant in (
+                    self._api_key,
+                    quote_plus(self._api_key),
+                    quote(self._api_key, safe=""),
+                ):
+                    if variant:
+                        sanitized = sanitized.replace(variant, "***")
             raise RuntimeError(f"SABnzbd request failed: {sanitized}") from None
         if data.get("status") is False and data.get("error"):
             raise RuntimeError(f"SABnzbd API error: {data['error']}")

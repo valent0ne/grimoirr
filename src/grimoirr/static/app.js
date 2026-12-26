@@ -27,9 +27,12 @@ async function api(path, opts = {}) {
 }
 
 function escapeHtml(text) {
-  const div = document.createElement("div");
-  div.textContent = text ?? "";
-  return div.innerHTML;
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function formatBytes(bytes) {
@@ -136,10 +139,30 @@ async function loadSeries() {
   }
 }
 
+async function loadVolumesDrawer(id, drawer) {
+  const vols = await api(`/api/v1/series/${id}/volumes`);
+  drawer.dataset.mode = "volumes";
+  drawer.classList.remove("hidden");
+  const closeBtn = `<div class="drawer-head"><span class="muted">Owned Volumes (${vols.length})</span><button type="button" class="btn small" data-action="close-drawer" data-id="${id}">Close</button></div>`;
+  drawer.innerHTML = vols.length
+    ? `${closeBtn}<div class="table-wrap"><table><thead><tr><th>Volume</th><th>Format</th><th>Score</th><th>Size</th></tr></thead><tbody>${vols
+        .map(
+          (v) =>
+            `<tr><td title="${escapeHtml(v.filename)}">${escapeHtml(v.volume_label)}</td><td>${escapeHtml(v.archive_format)}</td><td>${v.score}</td><td>${formatBytes(v.size_bytes)}</td></tr>`
+        )
+        .join("")}</tbody></table></div>`
+    : `${closeBtn}<p class="muted">No owned volumes recorded yet. Try "Scan".</p>`;
+}
+
 async function handleSeriesAction(btn) {
   const action = btn.dataset.action;
   const id = Number(btn.dataset.id);
   const drawer = document.getElementById(`drawer-${id}`);
+
+  if (action === "close-drawer") {
+    drawer.classList.add("hidden");
+    return;
+  }
 
   if (action === "remove") {
     const title = btn.dataset.title || `series #${id}`;
@@ -163,17 +186,7 @@ async function handleSeriesAction(btn) {
     }
     btn.disabled = true;
     try {
-      const vols = await api(`/api/v1/series/${id}/volumes`);
-      drawer.dataset.mode = "volumes";
-      drawer.classList.remove("hidden");
-      drawer.innerHTML = vols.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Volume</th><th>Format</th><th>Score</th><th>Size</th></tr></thead><tbody>${vols
-            .map(
-              (v) =>
-                `<tr><td title="${escapeHtml(v.filename)}">${escapeHtml(v.volume_label)}</td><td>${escapeHtml(v.archive_format)}</td><td>${v.score}</td><td>${formatBytes(v.size_bytes)}</td></tr>`
-            )
-            .join("")}</tbody></table></div>`
-        : `<p class="muted">No owned volumes recorded yet. Try "Scan".</p>`;
+      await loadVolumesDrawer(id, drawer);
     } catch (err) {
       showToast(`Failed to load volumes: ${err.message}`, "error");
     } finally {
@@ -190,6 +203,9 @@ async function handleSeriesAction(btn) {
         `Scan complete: ${res.scanned_files} found, ${res.added_files} added (${res.total_volumes_owned} total).`,
         "success"
       );
+      if (!drawer.classList.contains("hidden") && drawer.dataset.mode === "volumes") {
+        await loadVolumesDrawer(id, drawer);
+      }
     } catch (err) {
       showToast(`Scan failed: ${err.message}`, "error");
     } finally {
@@ -204,8 +220,9 @@ async function handleSeriesAction(btn) {
       const results = await api(`/api/v1/series/${id}/search`, { method: "POST" });
       drawer.dataset.mode = "search";
       drawer.classList.remove("hidden");
+      const closeBtn = `<div class="drawer-head"><span class="muted">Search Results (${Math.min(results.length, 10)} of ${results.length})</span><button type="button" class="btn small" data-action="close-drawer" data-id="${id}">Close</button></div>`;
       drawer.innerHTML = results.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Score</th><th>Release</th><th>Action</th></tr></thead><tbody>${results
+        ? `${closeBtn}<div class="table-wrap"><table><thead><tr><th>Score</th><th>Release</th><th>Action</th></tr></thead><tbody>${results
             .slice(0, 10)
             .map((r) => {
               const canGrab = r.accepted && r.candidate.guid && r.candidate.indexer_id != null;
@@ -220,7 +237,7 @@ async function handleSeriesAction(btn) {
               </tr>`;
             })
             .join("")}</tbody></table></div>`
-        : `<p class="muted">No releases returned by Prowlarr.</p>`;
+        : `${closeBtn}<p class="muted">No releases returned by Prowlarr.</p>`;
     } catch (err) {
       showToast(`Search failed: ${err.message}`, "error");
     } finally {
@@ -368,8 +385,13 @@ document.getElementById("cancel-add-btn").addEventListener("click", () => {
 addForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const title = document.getElementById("series-title").value.trim();
+  const profileId = document.getElementById("series-profile").value;
   if (!title) {
     showToast("Series title cannot be blank.", "error");
+    return;
+  }
+  if (!profileId) {
+    showToast("No quality profile available.", "error");
     return;
   }
   const saveBtn = document.getElementById("save-series-btn");
@@ -381,7 +403,7 @@ addForm.addEventListener("submit", async (e) => {
       body: JSON.stringify({
         title,
         media_type: document.getElementById("series-type").value,
-        profile_id: document.getElementById("series-profile").value,
+        profile_id: profileId,
         total_volumes: volsVal ? Number(volsVal) : null,
       }),
     });
@@ -408,6 +430,11 @@ document.getElementById("score-btn").addEventListener("click", async (e) => {
     showToast("Enter at least one candidate release title.", "error");
     return;
   }
+  const scoreProfileId = document.getElementById("score-profile").value;
+  if (!scoreProfileId) {
+    showToast("No quality profile available.", "error");
+    return;
+  }
   const protocol = document.getElementById("score-protocol").value;
   const sizeMb = Math.max(0, Number(document.getElementById("score-size-mb").value) || 0);
   const seeders = Math.max(0, Number(document.getElementById("score-seeders").value) || 0);
@@ -417,7 +444,7 @@ document.getElementById("score-btn").addEventListener("click", async (e) => {
     const results = await api("/api/v1/scoring/preview", {
       method: "POST",
       body: JSON.stringify({
-        profile_id: document.getElementById("score-profile").value,
+        profile_id: scoreProfileId,
         candidates: lines.map((title) => ({
           title,
           protocol,

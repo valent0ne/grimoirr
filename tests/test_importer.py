@@ -171,3 +171,100 @@ def test_importer_auto_scores_and_normalizes_zip_to_cbz(tmp_path: Path) -> None:
     assert report.imported_files == ["Auto Score Omnibus (2024) (Digital).cbz"]
     owned = repo.list_owned_volumes(series.id)
     assert len(owned) == 1 and owned[0].score > 0
+
+
+def test_validator_encrypted_zip_rar4_rar5_and_unreadable(tmp_path: Path) -> None:
+    validator = ArchiveValidator(min_size_bytes=50)
+
+    rar4 = tmp_path / "r4.cbr"
+    rar4.write_bytes(b"Rar!\x1a\x07\x00" + b"0" * 100)
+    res4 = validator.validate(rar4)
+    assert res4.valid is True and res4.archive_format == ArchiveFormat.CBR
+
+    rar5 = tmp_path / "r5.cbr"
+    rar5.write_bytes(b"Rar!\x1a\x07\x01\x00" + b"0" * 100)
+    res5 = validator.validate(rar5)
+    assert res5.valid is True and res5.archive_format == ArchiveFormat.CBR
+
+    enc = tmp_path / "enc.cbz"
+    with zipfile.ZipFile(enc, "w") as zf:
+        zf.writestr("001.jpg", b"x" * 200)
+    # zipfile.writestr clears flag bit 0 when writing unencrypted data; set it in binary headers.
+    raw = bytearray(enc.read_bytes())
+    raw[6] |= 0x1  # local file header general-purpose bit flag
+    cd_offset = raw.find(b"PK\x01\x02")
+    raw[cd_offset + 8] |= 0x1  # central directory general-purpose bit flag
+    enc.write_bytes(bytes(raw))
+    res_enc = validator.validate(enc)
+    assert res_enc.valid is False and "encrypted" in (res_enc.reason or "")
+
+
+def test_importer_zip_bomb_cap_move_self_guard_and_pdf_wrapper(tmp_path: Path) -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from grimoirr.models import sanitize_folder_name
+
+    assert sanitize_folder_name("../escape") == ".._escape"
+    with pytest.raises(ValueError):
+        sanitize_folder_name("..")
+    with pytest.raises(ValidationError):
+        SeriesCreate(
+            title="..",
+            media_type=MediaType.COMICS,
+            profile_id=DEFAULT_COMICS_PROFILE_ID,
+        )
+
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="Bomb Test",
+            media_type=MediaType.COMICS,
+            profile_id=DEFAULT_COMICS_PROFILE_ID,
+        )
+    )
+    comics_root = tmp_path / "media" / "comics"
+    dest_dir = comics_root / "Bomb Test"
+    dest_dir.mkdir(parents=True)
+
+    # MOVE self-guard: file already in dest_dir must NOT be deleted
+    in_place = dest_dir / "Existing v01.cbz"
+    _write_fake_cbz(in_place, b"k" * 150)
+
+    importer = ArchiveImporter(
+        repo,
+        comics_root,
+        tmp_path / "media" / "manga",
+        validator=ArchiveValidator(min_size_bytes=50),
+        max_member_bytes=120,
+        max_total_bytes=200,
+    )
+    r_self = importer.import_path(series.id, in_place, mode=ImportMode.MOVE)
+    assert in_place.exists()
+    assert r_self.skipped_files == ["Existing v01.cbz"]
+
+    # Wrapper ZIP member exceeding max_member_bytes is rejected and leaves no .tmp behind
+    big_inner = tmp_path / "Big.cbz"
+    _write_fake_cbz(big_inner, b"z" * 400)
+    bomb_zip = tmp_path / "bomb.zip"
+    with zipfile.ZipFile(bomb_zip, "w") as zf:
+        zf.write(big_inner, arcname="Big.cbz")
+    r_bomb = importer.import_path(series.id, bomb_zip, mode=ImportMode.COPY)
+    assert len(r_bomb.rejected_files) == 1
+    assert "size limit" in r_bomb.rejected_files[0][1]
+    assert list(dest_dir.glob("*.grimoirr.tmp")) == []
+
+    # Wrapper ZIP containing a PDF extracts as .pdf (not forced to .cbz)
+    pdf_inner = tmp_path / "Book.pdf"
+    pdf_inner.write_bytes(b"%PDF-1.7\n" + b"0" * 80 + b"\n%%EOF\n")
+    pdf_zip = tmp_path / "pdfpack.zip"
+    with zipfile.ZipFile(pdf_zip, "w") as zf:
+        zf.write(pdf_inner, arcname="Book.pdf")
+    importer_big = ArchiveImporter(
+        repo,
+        comics_root,
+        tmp_path / "media" / "manga",
+        validator=ArchiveValidator(min_size_bytes=50),
+    )
+    r_pdf = importer_big.import_path(series.id, pdf_zip, mode=ImportMode.COPY)
+    assert r_pdf.imported_files == ["Book.pdf"]

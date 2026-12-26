@@ -2,7 +2,8 @@
 
 import json
 
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from grimoirr.db.tables import (
@@ -82,11 +83,9 @@ class GrimoirrRepository:
         """Ensure default comics and manga quality profiles exist."""
         with self._session_factory() as session:
             for profile in DEFAULT_PROFILES:
-                existing = session.get(QualityProfileTable, profile.id)
-                if existing is not None:
-                    continue
-                session.add(
-                    QualityProfileTable(
+                stmt = (
+                    sqlite_insert(QualityProfileTable)
+                    .values(
                         id=profile.id,
                         name=profile.name,
                         media_type=profile.media_type.value,
@@ -101,7 +100,9 @@ class GrimoirrRepository:
                             [rule.model_dump() for rule in profile.custom_formats]
                         ),
                     )
+                    .on_conflict_do_nothing(index_elements=["id"])
                 )
+                session.execute(stmt)
             session.commit()
 
     def list_profiles(self) -> list[QualityProfile]:
@@ -149,50 +150,52 @@ class GrimoirrRepository:
 
     def delete_series(self, series_id: int) -> bool:
         with self._session_factory() as session:
-            row = session.get(SeriesTable, series_id)
-            if row is None:
-                return False
-            session.delete(row)
+            res = session.execute(delete(SeriesTable).where(SeriesTable.id == series_id))
             session.commit()
-            return True
+            return (res.rowcount or 0) > 0
 
     def update_series_total_volumes(self, series_id: int, total_volumes: int | None) -> bool:
         with self._session_factory() as session:
-            row = session.get(SeriesTable, series_id)
-            if row is None:
-                return False
-            row.total_volumes = total_volumes
+            res = session.execute(
+                update(SeriesTable)
+                .where(SeriesTable.id == series_id)
+                .values(total_volumes=total_volumes)
+            )
             session.commit()
-            return True
+            return (res.rowcount or 0) > 0
 
     def add_owned_volume(self, volume: OwnedVolume) -> OwnedVolume:
         with self._session_factory() as session:
-            stmt = select(OwnedVolumeTable).where(
-                OwnedVolumeTable.series_id == volume.series_id,
-                OwnedVolumeTable.filename == volume.filename,
+            stmt = (
+                sqlite_insert(OwnedVolumeTable)
+                .values(
+                    series_id=volume.series_id,
+                    volume_label=volume.volume_label,
+                    filename=volume.filename,
+                    archive_format=volume.archive_format.value,
+                    edition_tier=volume.edition_tier.value,
+                    score=volume.score,
+                    size_bytes=volume.size_bytes,
+                )
+                .on_conflict_do_update(
+                    index_elements=["series_id", "filename"],
+                    set_={
+                        "volume_label": volume.volume_label,
+                        "archive_format": volume.archive_format.value,
+                        "edition_tier": volume.edition_tier.value,
+                        "score": volume.score,
+                        "size_bytes": volume.size_bytes,
+                    },
+                )
             )
-            existing = session.scalars(stmt).first()
-            if existing is not None:
-                existing.volume_label = volume.volume_label
-                existing.archive_format = volume.archive_format.value
-                existing.edition_tier = volume.edition_tier.value
-                existing.score = volume.score
-                existing.size_bytes = volume.size_bytes
-                session.commit()
-                session.refresh(existing)
-                return OwnedVolume.model_validate(existing)
-            row = OwnedVolumeTable(
-                series_id=volume.series_id,
-                volume_label=volume.volume_label,
-                filename=volume.filename,
-                archive_format=volume.archive_format.value,
-                edition_tier=volume.edition_tier.value,
-                score=volume.score,
-                size_bytes=volume.size_bytes,
-            )
-            session.add(row)
+            session.execute(stmt)
             session.commit()
-            session.refresh(row)
+            row = session.scalars(
+                select(OwnedVolumeTable).where(
+                    OwnedVolumeTable.series_id == volume.series_id,
+                    OwnedVolumeTable.filename == volume.filename,
+                )
+            ).one()
             return OwnedVolume.model_validate(row)
 
     def is_blocklisted(self, release_title: str, series_id: int | None = None) -> bool:
@@ -208,12 +211,9 @@ class GrimoirrRepository:
 
     def delete_blocklist_entry(self, entry_id: int) -> bool:
         with self._session_factory() as session:
-            row = session.get(BlocklistTable, entry_id)
-            if row is None:
-                return False
-            session.delete(row)
+            res = session.execute(delete(BlocklistTable).where(BlocklistTable.id == entry_id))
             session.commit()
-            return True
+            return (res.rowcount or 0) > 0
 
     def add_blocklist_entry(
         self,

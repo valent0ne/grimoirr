@@ -1,10 +1,22 @@
 """ComicVine async API client for Western comic metadata."""
 
+from urllib.parse import quote, quote_plus
+
 import httpx
 
 from grimoirr.models import MediaType, MetadataMatch
 
 COMICVINE_BASE_URL = "https://comicvine.gamespot.com/api"
+
+
+def _scrub_secret(text: str, secret: str) -> str:
+    if not secret:
+        return text
+    out = text
+    for variant in (secret, quote_plus(secret), quote(secret, safe="")):
+        if variant:
+            out = out.replace(variant, "***")
+    return out
 
 
 class ComicVineClient:
@@ -29,15 +41,19 @@ class ComicVineClient:
         }
         headers = {"User-Agent": "grimoirr/0.1"}
         url = f"{COMICVINE_BASE_URL}/search/"
-        if self._client is not None:
-            resp = await self._client.get(url, params=params, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
-        else:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.get(url, params=params, headers=headers)
+        try:
+            if self._client is not None:
+                resp = await self._client.get(url, params=params, headers=headers)
                 resp.raise_for_status()
                 data = resp.json()
+            else:
+                async with httpx.AsyncClient(timeout=20.0) as client:
+                    resp = await client.get(url, params=params, headers=headers)
+                    resp.raise_for_status()
+                    data = resp.json()
+        except httpx.HTTPError as exc:
+            sanitized = _scrub_secret(str(exc), self._api_key)
+            raise RuntimeError(f"ComicVine request failed: {sanitized}") from None
 
         if data.get("status_code") != 1:
             raise RuntimeError(

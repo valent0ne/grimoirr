@@ -21,14 +21,14 @@
     <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
 
     <nav class="tabs" role="tablist" aria-label="Main sections">
-      <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="library">Library &amp; Wanted</button>
-      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="scoring">Scoring Preview</button>
-      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="history">History &amp; Blocklist</button>
-      <button type="button" class="tab" role="tab" aria-selected="false" data-tab="profiles">Quality Profiles</button>
+      <button type="button" id="tab-btn-library" class="tab active" role="tab" aria-selected="true" aria-controls="tab-library" data-tab="library">Library &amp; Wanted</button>
+      <button type="button" id="tab-btn-scoring" class="tab" role="tab" aria-selected="false" aria-controls="tab-scoring" data-tab="scoring">Scoring Preview</button>
+      <button type="button" id="tab-btn-history" class="tab" role="tab" aria-selected="false" aria-controls="tab-history" data-tab="history">History &amp; Blocklist</button>
+      <button type="button" id="tab-btn-profiles" class="tab" role="tab" aria-selected="false" aria-controls="tab-profiles" data-tab="profiles">Quality Profiles</button>
     </nav>
 
     <main class="container">
-      <section id="tab-library" class="panel active" role="tabpanel">
+      <section id="tab-library" class="panel active" role="tabpanel" aria-labelledby="tab-btn-library">
         <div class="panel-head">
           <div class="filters" role="group" aria-label="Filter by media type">
             <button type="button" class="chip active" aria-pressed="true" data-filter="all">All</button>
@@ -37,7 +37,7 @@
           </div>
           <div class="toolbar-actions">
             <button type="button" id="sync-anilist-btn" class="btn">Sync AniList</button>
-            <button type="button" id="toggle-add-btn" class="btn primary" aria-expanded="false">+ Add Series</button>
+            <button type="button" id="toggle-add-btn" class="btn primary" aria-expanded="false" aria-controls="add-form">+ Add Series</button>
           </div>
         </div>
 
@@ -67,7 +67,7 @@
         <div id="series-list" class="grid"></div>
       </section>
 
-      <section id="tab-scoring" class="panel" role="tabpanel">
+      <section id="tab-scoring" class="panel" role="tabpanel" aria-labelledby="tab-btn-scoring">
         <div class="card">
           <h3>Test Release Scoring</h3>
           <p class="muted">Paste one release title per line to inspect parsed edition tiers, format scores, matched custom formats, and rejections.</p>
@@ -99,7 +99,7 @@
         <div id="score-results"></div>
       </section>
 
-      <section id="tab-history" class="panel" role="tabpanel">
+      <section id="tab-history" class="panel" role="tabpanel" aria-labelledby="tab-btn-history">
         <div class="panel-head">
           <h2 class="section-title">History &amp; Blocklist</h2>
           <button type="button" id="refresh-history-btn" class="btn">Refresh</button>
@@ -114,7 +114,7 @@
         </div>
       </section>
 
-      <section id="tab-profiles" class="panel" role="tabpanel">
+      <section id="tab-profiles" class="panel" role="tabpanel" aria-labelledby="tab-btn-profiles">
         <div id="profiles-list" class="grid"></div>
       </section>
     </main>
