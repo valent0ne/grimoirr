@@ -502,11 +502,12 @@ async function loadVolumesDrawer(id, drawer) {
     : `${closeBtn}<p class="muted">No owned volumes recorded yet. Try "Scan".</p>`;
 }
 
-function renderSearchDrawer(id, drawer, results, showAll = false) {
+function renderSearchDrawer(id, drawer, results, showAll = false, headingLabel = "Results") {
   const visible = showAll ? results : results.slice(0, 12);
-  const closeBtn = `<div class="drawer-head"><span class="muted">Results (${visible.length} of ${results.length})</span><div class="toolbar-actions">${results.length > 12 && !showAll ? `<button type="button" class="btn small" data-action="search-all" data-id="${id}">Show All</button>` : ""}<button type="button" class="btn small" data-action="close-drawer" data-id="${id}">Close</button></div></div>`;
+  const closeBtn = `<div class="drawer-head"><span class="muted">${escapeHtml(headingLabel)} (${visible.length} of ${results.length})</span><div class="toolbar-actions">${results.length > 12 && !showAll ? `<button type="button" class="btn small" data-action="search-all" data-id="${id}">Show All</button>` : ""}<button type="button" class="btn small" data-action="close-drawer" data-id="${id}">Close</button></div></div>`;
   drawer.dataset.mode = "search";
   drawer._searchResults = results;
+  drawer._searchHeading = headingLabel;
   drawer.classList.remove("hidden");
   drawer.innerHTML = visible.length
     ? `${closeBtn}<div class="table-wrap"><table><thead><tr><th>Score</th><th>Tier/Fmt</th><th>Proto</th><th>Size</th><th>Seed</th><th>Release</th><th>Action</th></tr></thead><tbody>${visible
@@ -674,7 +675,7 @@ function renderSeriesDetail(detail) {
                 <td>${
                   v.files && v.files.length
                     ? `<div class="vol-file-list">${v.files.map((f) => renderVolumeFileRow(s.id, f)).join("")}</div>`
-                    : `<span class="muted">—</span>`
+                    : `<div class="vol-file-item"><span class="muted">Not downloaded</span><button type="button" class="btn small vol-delete-btn" data-detail-action="search-volume" data-volume-number="${v.volume_number}" title="Search Vol. ${String(v.volume_number).padStart(2, "0")}" aria-label="Search Volume ${v.volume_number}">${ICONS.search}</button></div>`
                 }</td>
               </tr>`
               )
@@ -1400,7 +1401,13 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   if (btn.dataset.action === "search-all") {
     const drawer = document.getElementById("detail-search-drawer");
     if (drawer && drawer._searchResults && currentDetailSeriesId) {
-      renderSearchDrawer(currentDetailSeriesId, drawer, drawer._searchResults, true);
+      renderSearchDrawer(
+        currentDetailSeriesId,
+        drawer,
+        drawer._searchResults,
+        true,
+        drawer._searchHeading || "Results"
+      );
     }
     return;
   }
@@ -1467,7 +1474,27 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     try {
       const results = await api(`/api/v1/series/${id}/search`, { method: "POST" });
       const drawer = document.getElementById("detail-search-drawer");
-      if (drawer) renderSearchDrawer(id, drawer, results, false);
+      if (drawer) renderSearchDrawer(id, drawer, results, false, "Results");
+    } catch (err) {
+      showToast(`Search failed: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+  if (action === "search-volume") {
+    const volNum = Number(btn.dataset.volumeNumber);
+    const pad = String(volNum).padStart(2, "0");
+    btn.disabled = true;
+    try {
+      const results = await api(`/api/v1/series/${id}/search?volume=${volNum}`, {
+        method: "POST",
+      });
+      const drawer = document.getElementById("detail-search-drawer");
+      if (drawer) {
+        renderSearchDrawer(id, drawer, results, false, `Vol. ${pad} Results`);
+        drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
     } catch (err) {
       showToast(`Search failed: ${err.message}`, "error");
     } finally {
