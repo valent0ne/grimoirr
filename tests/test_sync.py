@@ -131,3 +131,65 @@ def test_anilist_sync_updates_total_volumes(tmp_path: Path) -> None:
     asyncio.run(run())
     found = repo.find_series_by_external_id("anilist", "888")
     assert found is not None and found.total_volumes == 14
+
+
+def test_anilist_sync_handles_folder_collision_and_zero_volumes(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    # Manually pre-added series without external_id
+    repo.create_series(
+        SeriesCreate(
+            title="Existing Manga",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+        )
+    )
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "MediaListCollection": {
+                        "lists": [
+                            {
+                                "entries": [
+                                    {
+                                        "status": "PLANNING",
+                                        "media": {
+                                            "id": 991,
+                                            "status": "RELEASING",
+                                            "volumes": 0,
+                                            "title": {"english": "Existing Manga", "romaji": ""},
+                                            "startDate": {"year": 2023},
+                                            "coverImage": {"large": None},
+                                        },
+                                    },
+                                    {
+                                        "status": "PLANNING",
+                                        "media": {
+                                            "id": 992,
+                                            "status": "RELEASING",
+                                            "volumes": 0,
+                                            "title": {"english": "Fresh Zero Vols", "romaji": ""},
+                                            "startDate": {"year": 2024},
+                                            "coverImage": {"large": None},
+                                        },
+                                    },
+                                ]
+                            }
+                        ]
+                    }
+                }
+            },
+        )
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            svc = AniListSyncService(repo, AniListClient("tok", client=http))
+            res = await svc.sync_user(user_id=1)
+            assert "Existing Manga" in res.existing
+            assert res.added == ["Fresh Zero Vols"]
+
+    asyncio.run(run())
+    fresh = repo.find_series_by_external_id("anilist", "992")
+    assert fresh is not None and fresh.total_volumes is None

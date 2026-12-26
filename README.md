@@ -86,6 +86,13 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI (**Library & Wan
 - `POST /api/v1/series/{series_id}/search` — search Prowlarr and rank candidates against the series profile
 - `POST /api/v1/series/{series_id}/grab` — grab a ranked release via Prowlarr
 - `POST /api/v1/sync/anilist` — sync wanted manga (`PLANNING` / `CURRENT`) from AniList
+- `GET /api/v1/system/status` — non-secret integration, storage path, and scheduler health
+- `GET /api/v1/downloads` — unified live SABnzbd & Transmission queue view
+- `DELETE /api/v1/downloads/{client}/{item_id}` — remove a download queue/history item
+- `GET /api/v1/library/discover` — discover untracked library folders on disk
+- `POST /api/v1/library/import` — bulk-register discovered folders and scan owned volumes
+- `POST /api/v1/library/scan-all` — rescan all tracked series folders
+- `POST /api/v1/komga/scan` — trigger Komga library scan
 - `GET /api/v1/scheduler/status` — inspect background automation job status
 - `POST /api/v1/scheduler/run/{job}` — trigger `import`, `watchdog`, or `search` sweep on demand
 - `GET /api/v1/history` — list recent imports

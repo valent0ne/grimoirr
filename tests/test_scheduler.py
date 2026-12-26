@@ -120,3 +120,22 @@ def test_scheduler_wanted_search_grabs_best_and_marks_downloading(tmp_path: Path
     assert result["grabbed"] == ["Homunculus v09-10 (2024) (Digital) (DigitalGroup)"]
     assert grabbed[0].guid == "good"
     assert repo.get_series(series.id).status == SeriesStatus.DOWNLOADING
+
+
+def test_resolve_under_blocks_traversal_and_symlinks(tmp_path: Path) -> None:
+    from grimoirr.scheduler import _resolve_under
+
+    base = tmp_path / "dl"
+    base.mkdir()
+    outside = tmp_path / "secret.cbz"
+    outside.write_bytes(b"secret")
+    link = base / "link.cbz"
+    link.symlink_to(outside)
+    good = base / "ok.cbz"
+    good.write_bytes(b"ok")
+
+    assert _resolve_under(base, str(outside), "secret.cbz") is None
+    assert _resolve_under(base, None, "../secret.cbz") is None
+    assert _resolve_under(base, str(base), ".") is None
+    assert _resolve_under(base, str(link), "link.cbz") is None
+    assert _resolve_under(base, str(good), "ok.cbz") == good
