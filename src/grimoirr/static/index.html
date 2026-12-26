@@ -33,6 +33,7 @@
 
     <main class="container">
       <section id="tab-library" class="panel active" role="tabpanel" aria-labelledby="tab-btn-library">
+        <div id="library-list-view">
         <div class="card automation-bar">
           <div class="automation-meta">
             <strong>Automation</strong>
@@ -63,9 +64,9 @@
           <input id="series-search-input" type="search" placeholder="Filter by title or folder…" aria-label="Filter series by title or folder" />
           <select id="series-status-filter" aria-label="Filter series by monitoring status">
             <option value="all">All statuses</option>
-            <option value="wanted">Wanted (Auto-Search)</option>
+            <option value="wanted">Monitored</option>
+            <option value="complete">Unmonitored</option>
             <option value="downloading">Downloading</option>
-            <option value="complete">Complete</option>
             <option value="manual_required">Manual Action</option>
           </select>
         </div>
@@ -92,9 +93,8 @@
           <div class="form-grid">
             <label>Default Monitoring
               <select id="discover-status">
-                <option value="complete">Complete</option>
-                <option value="wanted">Wanted (Auto-Search)</option>
-                <option value="downloading">Downloading</option>
+                <option value="complete">Unmonitored</option>
+                <option value="wanted">Monitored (Auto-Search)</option>
               </select>
             </label>
             <label>Comics Profile <select id="discover-comics-profile"></select></label>
@@ -124,12 +124,10 @@
             <label>Quality Profile
               <select id="series-profile"></select>
             </label>
-            <label title="Wanted: automatically search for new volumes. Complete: stop searching.">Monitoring
+            <label title="Monitored: automatically search for missing volumes. Unmonitored: do not search.">Monitoring
               <select id="series-status">
-                <option value="wanted">Wanted (Auto-Search)</option>
-                <option value="complete">Complete</option>
-                <option value="downloading">Downloading</option>
-                <option value="manual_required">Manual Action</option>
+                <option value="wanted">Monitored (Auto-Search)</option>
+                <option value="complete">Unmonitored</option>
               </select>
             </label>
             <label>Total Volumes (optional)
@@ -148,6 +146,8 @@
         </form>
 
         <div id="series-list" class="grid"></div>
+        </div>
+        <div id="series-detail-view" class="hidden"></div>
       </section>
 
       <section id="tab-system" class="panel" role="tabpanel" aria-labelledby="tab-btn-system">

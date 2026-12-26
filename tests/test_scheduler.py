@@ -203,3 +203,63 @@ def test_match_series_strict_and_watchdog_resets_downloading(tmp_path: Path) -> 
     sched = AutomationScheduler(settings, repo)
     asyncio.run(sched.run_wanted_search(prowlarr_client=FakeProwlarr()))
     assert [c.guid for c in grabbed] == ["g2"]
+
+
+def test_wanted_search_respects_per_volume_monitoring(tmp_path: Path) -> None:
+    from grimoirr.models import ArchiveFormat, EditionTier, OwnedVolume
+
+    repo = _make_repo(tmp_path)
+    manga = repo.create_series(
+        SeriesCreate(
+            title="MonTest",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+            status=SeriesStatus.WANTED,
+            total_volumes=3,
+        )
+    )
+    repo.add_owned_volume(
+        OwnedVolume(
+            series_id=manga.id,
+            volume_label="v01",
+            filename="MonTest v01 (2024).cbz",
+            archive_format=ArchiveFormat.CBZ,
+            edition_tier=EditionTier.VOLUME,
+            score=900,
+            size_bytes=500_000_000,
+        )
+    )
+    # Explicitly unmonitor missing volume 2; volume 3 remains monitored
+    repo.set_volume_monitored(manga.id, 2, False)
+
+    grabbed: list[ReleaseCandidate] = []
+
+    class FakeProwlarr:
+        async def search(self, query: str):
+            return [
+                ReleaseCandidate(
+                    title="MonTest v02 (2024) (Digital).cbz",
+                    protocol=ReleaseProtocol.USENET,
+                    guid="skip-v2",
+                    indexer_id=1,
+                    size_bytes=500_000_000,
+                ),
+                ReleaseCandidate(
+                    title="MonTest v03 (2024) (Digital).cbz",
+                    protocol=ReleaseProtocol.TORRENT,
+                    seeders=5,
+                    guid="grab-v3",
+                    indexer_id=1,
+                    size_bytes=500_000_000,
+                ),
+            ]
+
+        async def grab(self, candidate: ReleaseCandidate) -> None:
+            grabbed.append(candidate)
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "mon.db", scheduler_enabled=False, search_delay_seconds=0
+    )
+    sched = AutomationScheduler(settings, repo)
+    asyncio.run(sched.run_wanted_search(prowlarr_client=FakeProwlarr()))
+    assert [c.guid for c in grabbed] == ["grab-v3"]

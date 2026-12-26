@@ -110,3 +110,17 @@ class ImportHistoryTable(Base):
     imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, index=True
     )
+
+
+class VolumeMonitorTable(Base):
+    __tablename__ = "series_volume_monitors"
+    __table_args__ = (
+        UniqueConstraint("series_id", "volume_number", name="uq_volume_monitors_series_vol"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    series_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("series.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    volume_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    monitored: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

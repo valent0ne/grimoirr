@@ -5,6 +5,7 @@ import zipfile
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi import Path as FastApiPath
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 
@@ -29,9 +30,12 @@ from grimoirr.models import (
     ReleaseProtocol,
     ScoredRelease,
     SeriesCreate,
+    SeriesDetailResponse,
     SeriesResponse,
     SeriesStatus,
     SeriesUpdate,
+    VolumeDetailItem,
+    VolumeMonitorUpdate,
 )
 from grimoirr.notifications import TelegramNotifier
 from grimoirr.scheduler import AutomationScheduler, SchedulerStatus, _matches_komga_library
@@ -838,6 +842,129 @@ def list_series_volumes(request: Request, series_id: int) -> list[OwnedVolume]:
             detail=f"Series not found: {series_id}",
         )
     return repo.list_owned_volumes(series_id)
+
+
+@router.get("/series/{series_id}", response_model=SeriesDetailResponse)
+def get_series_detail(request: Request, series_id: int) -> SeriesDetailResponse:
+    repo = _repo(request)
+    series = repo.get_series(series_id)
+    if series is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    profile = repo.get_profile(series.profile_id)
+    owned = repo.list_owned_volumes(series_id)
+    monitors = repo.get_volume_monitors(series_id)
+
+    by_vol: dict[int, list[OwnedVolume]] = {}
+    unnumbered_files: list[OwnedVolume] = []
+    for vol in owned:
+        parsed = _scorer._parser.parse(vol.filename)
+        if not parsed.volumes:
+            unnumbered_files.append(vol)
+            continue
+        for num in parsed.volumes:
+            if 1 <= num <= 2000:
+                by_vol.setdefault(num, []).append(vol)
+
+    max_vol = min(
+        2000,
+        max(
+            [series.total_volumes or 0, *by_vol.keys(), *monitors.keys()],
+            default=0,
+        ),
+    )
+    volumes = [
+        VolumeDetailItem(
+            volume_number=n,
+            monitored=monitors.get(n, True),
+            owned=bool(by_vol.get(n)),
+            files=by_vol.get(n, []),
+        )
+        for n in range(1, max_vol + 1)
+    ]
+    return SeriesDetailResponse(
+        series=series,
+        profile_name=profile.name if profile else series.profile_id,
+        volumes=volumes,
+        unnumbered_files=unnumbered_files,
+    )
+
+
+@router.patch("/series/{series_id}/volumes/{volume_number}/monitor")
+def update_volume_monitor(
+    request: Request,
+    series_id: int,
+    payload: VolumeMonitorUpdate,
+    volume_number: int = FastApiPath(ge=1, le=2000),
+) -> dict[str, int | bool]:
+    repo = _repo(request)
+    if repo.get_series(series_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    repo.set_volume_monitored(series_id, volume_number, payload.monitored)
+    return {
+        "series_id": series_id,
+        "volume_number": volume_number,
+        "monitored": payload.monitored,
+    }
+
+
+@router.delete("/series/{series_id}/volumes/{volume_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_series_volume(
+    request: Request,
+    series_id: int,
+    volume_id: int,
+    delete_file: bool = True,
+) -> None:
+    repo = _repo(request)
+    series = repo.get_series(series_id)
+    if series is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    vol = repo.get_owned_volume(series_id, volume_id)
+    if vol is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Volume not found: {volume_id}",
+        )
+    if delete_file:
+        cfg = _settings(request)
+        media_root = (
+            cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
+        ).resolve()
+        series_dir = (media_root / series.folder_name).resolve()
+        if not series_dir.is_relative_to(media_root) or series_dir == media_root:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Invalid series directory path.",
+            )
+        target = series_dir / vol.filename
+        if target.is_symlink():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Refusing to delete symlinked volume file.",
+            )
+        resolved_target = target.resolve()
+        if not resolved_target.is_relative_to(series_dir) or resolved_target == series_dir:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Volume filename escapes series directory.",
+            )
+        if resolved_target.is_file():
+            try:
+                resolved_target.unlink()
+            except OSError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=f"Failed to delete file from disk: {exc}",
+                ) from None
+    repo.delete_owned_volume(series_id, volume_id)
 
 
 def _extract_cover_from_folder(folder: os.PathLike[str] | str) -> tuple[bytes, str] | None:
