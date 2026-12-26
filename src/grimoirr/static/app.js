@@ -7,6 +7,28 @@ let discoveredCache = [];
 let seriesAbortController = null;
 let activeTab = "library";
 const DEFAULT_PROFILE_IDS = new Set(["comics-collected-default", "manga-tankobon-default"]);
+const STATUS_LABELS = {
+  wanted: "Wanted (Auto-Search)",
+  downloading: "Downloading",
+  complete: "Complete",
+  manual_required: "Manual Action",
+};
+const ICONS = {
+  volumes: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
+  scan: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
+  search: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+  edit: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`,
+  remove: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
+};
+
+function statusLabel(value) {
+  return STATUS_LABELS[value] || value;
+}
+
+function getInitials(title) {
+  const words = String(title || "?").trim().split(/\s+/).filter(Boolean);
+  return (words.length >= 2 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase();
+}
 
 async function api(path, opts = {}) {
   const { signal, headers, ...rest } = opts;
@@ -289,29 +311,41 @@ function renderSeriesList() {
         ? `${s.owned_volumes} / ${s.total_volumes} vols`
         : `${s.owned_volumes} owned`;
       const compatibleProfiles = profilesCache.filter((p) => p.media_type === s.media_type);
+      const safeFallback =
+        s.cover_url && s.cover_url.startsWith("https://") ? s.cover_url : "";
       return `
-      <div class="card" data-series-id="${s.id}">
-        <div class="card-title-row">
-          <h3>${escapeHtml(s.title)}</h3>
-          <span class="badge">${escapeHtml(volText)}</span>
+      <div class="card series-card" data-series-id="${s.id}">
+        <div class="series-top">
+          <div class="cover-box" data-initials="${escapeHtml(getInitials(s.title))}">
+            <img class="cover-img" src="/api/v1/series/${s.id}/cover" alt="${escapeHtml(s.title)} cover" loading="lazy" data-fallback-cover="${escapeHtml(safeFallback)}" />
+            <span class="cover-fallback" aria-hidden="true">${escapeHtml(getInitials(s.title))}</span>
+          </div>
+          <div class="series-meta">
+            <div class="card-title-row">
+              <h3>${escapeHtml(s.title)}</h3>
+              <span class="badge">${escapeHtml(volText)}</span>
+            </div>
+            <p class="muted series-sub">${escapeHtml(s.media_type === "comics" ? "Comics" : "Manga")}${s.external_provider ? ` · ${escapeHtml(s.external_provider)}` : ""}</p>
+            <label class="inline-status" title="Controls automatic searching: Wanted searches for new volumes; Complete stops searching.">
+              <span class="status-dot status-dot-${escapeHtml(s.status)}" aria-hidden="true"></span>
+              <span class="sr-only">Monitoring status</span>
+              <select data-action="status" data-id="${s.id}">
+                ${Object.entries(STATUS_LABELS)
+                  .map(
+                    ([st, label]) =>
+                      `<option value="${st}"${s.status === st ? " selected" : ""}>${escapeHtml(label)}</option>`
+                  )
+                  .join("")}
+              </select>
+            </label>
+          </div>
         </div>
-        <p class="muted">${escapeHtml(s.media_type)} · ${escapeHtml(s.profile_id)}${s.external_provider ? ` · ${escapeHtml(s.external_provider)}` : ""}</p>
-        <label class="inline-status">Status
-          <select data-action="status" data-id="${s.id}">
-            ${["wanted", "downloading", "complete", "manual_required"]
-              .map(
-                (st) =>
-                  `<option value="${st}"${s.status === st ? " selected" : ""}>${st}</option>`
-              )
-              .join("")}
-          </select>
-        </label>
-        <div class="card-actions">
-          <button type="button" class="btn small" data-action="volumes" data-id="${s.id}">Volumes</button>
-          <button type="button" class="btn small" data-action="scan" data-id="${s.id}">Scan</button>
-          <button type="button" class="btn small" data-action="search" data-id="${s.id}">Search</button>
-          <button type="button" class="btn small" data-action="edit" data-id="${s.id}">Edit</button>
-          <button type="button" class="btn small danger" data-action="remove" data-id="${s.id}" data-title="${escapeHtml(s.title)}">Remove</button>
+        <div class="icon-actions" role="group" aria-label="Actions for ${escapeHtml(s.title)}">
+          <button type="button" class="btn icon-btn" data-action="volumes" data-id="${s.id}" title="Owned volumes" aria-label="Owned volumes">${ICONS.volumes}</button>
+          <button type="button" class="btn icon-btn" data-action="scan" data-id="${s.id}" title="Scan folder" aria-label="Scan folder">${ICONS.scan}</button>
+          <button type="button" class="btn icon-btn" data-action="search" data-id="${s.id}" title="Search releases" aria-label="Search releases">${ICONS.search}</button>
+          <button type="button" class="btn icon-btn" data-action="edit" data-id="${s.id}" title="Edit series" aria-label="Edit series">${ICONS.edit}</button>
+          <button type="button" class="btn icon-btn danger" data-action="remove" data-id="${s.id}" data-title="${escapeHtml(s.title)}" title="Remove series" aria-label="Remove series">${ICONS.remove}</button>
         </div>
         <form class="card-drawer hidden" id="edit-${s.id}" data-series-edit="${s.id}">
           <div class="form-grid">
@@ -341,6 +375,20 @@ function renderSeriesList() {
       </div>`;
     })
     .join("");
+  el.querySelectorAll("img.cover-img").forEach((img) => {
+    img.addEventListener("error", () => {
+      const fb = img.dataset.fallbackCover;
+      if (fb && img.src !== fb) {
+        img.dataset.fallbackCover = "";
+        img.src = fb;
+        return;
+      }
+      img.classList.add("cover-missing");
+    });
+    img.addEventListener("load", () => {
+      img.classList.add("cover-loaded");
+    });
+  });
 }
 
 async function loadSeries() {
@@ -802,7 +850,7 @@ document.getElementById("series-list").addEventListener("change", async (e) => {
       method: "PATCH",
       body: JSON.stringify({ status: sel.value }),
     });
-    showToast(`Updated status to ${sel.value}.`, "success");
+    showToast(`Monitoring set to "${statusLabel(sel.value)}".`, "success");
     await loadSeries();
   } catch (err) {
     showToast(`Status update failed: ${err.message}`, "error");
@@ -858,6 +906,7 @@ document.getElementById("series-type").addEventListener("change", () => {
   syncProfileOptionsForType();
   document.getElementById("series-ext-provider").value = "";
   document.getElementById("series-ext-id").value = "";
+  document.getElementById("series-cover-url").value = "";
   document.getElementById("metadata-results").classList.add("hidden");
 });
 const toggleAddBtn = document.getElementById("toggle-add-btn");
@@ -872,6 +921,7 @@ document.getElementById("cancel-add-btn").addEventListener("click", () => {
   metadataResults.classList.add("hidden");
   document.getElementById("series-ext-provider").value = "";
   document.getElementById("series-ext-id").value = "";
+  document.getElementById("series-cover-url").value = "";
   toggleAddBtn.setAttribute("aria-expanded", "false");
 });
 document.getElementById("metadata-search-btn").addEventListener("click", async (e) => {
@@ -892,7 +942,7 @@ document.getElementById("metadata-search-btn").addEventListener("click", async (
       ? matches
           .slice(0, 8)
           .map(
-            (m) => `<button type="button" class="meta-match" data-title="${escapeHtml(m.title)}" data-provider="${escapeHtml(m.provider)}" data-ext-id="${escapeHtml(m.external_id)}" data-vols="${m.volume_count ?? ""}">
+            (m) => `<button type="button" class="meta-match" data-title="${escapeHtml(m.title)}" data-provider="${escapeHtml(m.provider)}" data-ext-id="${escapeHtml(m.external_id)}" data-vols="${m.volume_count ?? ""}" data-cover="${escapeHtml(m.cover_url || "")}">
               <strong>${escapeHtml(m.title)}</strong>
               <span class="muted">${escapeHtml(m.provider)}${m.year ? ` · ${escapeHtml(m.year)}` : ""}${m.volume_count ? ` · ${escapeHtml(m.volume_count)} vols` : ""}${m.status ? ` · ${escapeHtml(m.status)}` : ""}</span>
             </button>`
@@ -912,6 +962,7 @@ metadataResults.addEventListener("click", (e) => {
   document.getElementById("series-ext-provider").value = match.dataset.provider;
   document.getElementById("series-ext-id").value = match.dataset.extId;
   document.getElementById("series-vols").value = match.dataset.vols;
+  document.getElementById("series-cover-url").value = match.dataset.cover || "";
   metadataResults.classList.add("hidden");
   showToast(`Selected "${match.dataset.title}".`, "success");
 });
@@ -933,6 +984,7 @@ addForm.addEventListener("submit", async (e) => {
   const folderVal = document.getElementById("series-folder").value.trim();
   const extProvider = document.getElementById("series-ext-provider").value || null;
   const extId = document.getElementById("series-ext-id").value || null;
+  const coverUrl = document.getElementById("series-cover-url").value || null;
   try {
     await api("/api/v1/series", {
       method: "POST",
@@ -944,12 +996,14 @@ addForm.addEventListener("submit", async (e) => {
         folder_name: folderVal || null,
         external_provider: extProvider,
         external_id: extId,
+        cover_url: coverUrl,
         total_volumes: volsVal ? Number(volsVal) : null,
       }),
     });
     e.target.reset();
     document.getElementById("series-ext-provider").value = "";
     document.getElementById("series-ext-id").value = "";
+    document.getElementById("series-cover-url").value = "";
     metadataResults.classList.add("hidden");
     syncProfileOptionsForType();
     addForm.classList.add("hidden");

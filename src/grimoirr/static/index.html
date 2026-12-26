@@ -61,12 +61,12 @@
 
         <div class="library-controls">
           <input id="series-search-input" type="search" placeholder="Filter by title or folder…" aria-label="Filter series by title or folder" />
-          <select id="series-status-filter" aria-label="Filter series by status">
+          <select id="series-status-filter" aria-label="Filter series by monitoring status">
             <option value="all">All statuses</option>
-            <option value="wanted">wanted</option>
-            <option value="downloading">downloading</option>
-            <option value="complete">complete</option>
-            <option value="manual_required">manual_required</option>
+            <option value="wanted">Wanted (Auto-Search)</option>
+            <option value="downloading">Downloading</option>
+            <option value="complete">Complete</option>
+            <option value="manual_required">Manual Action</option>
           </select>
         </div>
 
@@ -90,11 +90,11 @@
             <button type="button" id="close-discover-btn" class="btn small">Close</button>
           </div>
           <div class="form-grid">
-            <label>Default Status
+            <label>Default Monitoring
               <select id="discover-status">
-                <option value="complete">complete</option>
-                <option value="wanted">wanted</option>
-                <option value="downloading">downloading</option>
+                <option value="complete">Complete</option>
+                <option value="wanted">Wanted (Auto-Search)</option>
+                <option value="downloading">Downloading</option>
               </select>
             </label>
             <label>Comics Profile <select id="discover-comics-profile"></select></label>
@@ -112,6 +112,7 @@
           <h3>Add Series</h3>
           <input type="hidden" id="series-ext-provider" />
           <input type="hidden" id="series-ext-id" />
+          <input type="hidden" id="series-cover-url" />
           <div class="form-grid">
             <label>Title <input id="series-title" required placeholder="e.g. Saga" /></label>
             <label>Type
@@ -123,12 +124,12 @@
             <label>Quality Profile
               <select id="series-profile"></select>
             </label>
-            <label>Initial Status
+            <label title="Wanted: automatically search for new volumes. Complete: stop searching.">Monitoring
               <select id="series-status">
-                <option value="wanted">wanted</option>
-                <option value="complete">complete</option>
-                <option value="downloading">downloading</option>
-                <option value="manual_required">manual_required</option>
+                <option value="wanted">Wanted (Auto-Search)</option>
+                <option value="complete">Complete</option>
+                <option value="downloading">Downloading</option>
+                <option value="manual_required">Manual Action</option>
               </select>
             </label>
             <label>Total Volumes (optional)

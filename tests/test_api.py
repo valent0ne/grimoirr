@@ -562,3 +562,46 @@ def test_api_v040_basic_auth_profile_slug_and_clear_total_volumes(tmp_path: Path
 
         # Telegram test returns 503 when unconfigured
         assert client.post("/api/v1/notifications/test", auth=auth).status_code == 503
+
+
+def test_api_series_cover_extraction_and_404(tmp_path: Path) -> None:
+    import zipfile
+
+    comics = tmp_path / "comics"
+    manga = tmp_path / "manga"
+    (comics / "Cover Book").mkdir(parents=True)
+    with zipfile.ZipFile(comics / "Cover Book" / "v01.cbz", "w") as zf:
+        zf.writestr("__MACOSX/._001.jpg", b"junk")
+        zf.writestr("001.jpg", b"\xff\xd8\xff\xe0fakejpeg")
+    (comics / "Empty Book").mkdir(parents=True)
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "cover.db",
+        comics_root=comics,
+        manga_root=manga,
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        s1 = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Cover Book",
+                "media_type": "comics",
+                "profile_id": DEFAULT_COMICS_PROFILE_ID,
+            },
+        ).json()
+        s2 = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Empty Book",
+                "media_type": "comics",
+                "profile_id": DEFAULT_COMICS_PROFILE_ID,
+            },
+        ).json()
+
+        cov = client.get(f"/api/v1/series/{s1['id']}/cover")
+        assert cov.status_code == 200
+        assert cov.headers["content-type"] == "image/jpeg"
+        assert cov.content.startswith(b"\xff\xd8\xff\xe0")
+        assert client.get(f"/api/v1/series/{s2['id']}/cover").status_code == 404
+        assert client.get("/api/v1/series/9999/cover").status_code == 404
