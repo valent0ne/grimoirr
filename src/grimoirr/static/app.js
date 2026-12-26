@@ -24,6 +24,7 @@ const ICONS = {
   remove: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
   bookmarkOn: `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
   bookmarkOff: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
+  metadata: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`,
   back: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>`,
 };
 
@@ -625,11 +626,11 @@ function renderSeriesDetail(detail) {
           })()}
           <p class="muted detail-folder">Folder: <code>${escapeHtml(s.folder_name)}</code></p>
           <div class="detail-actions">
-            <button type="button" class="btn small" data-detail-action="refresh-metadata">${ICONS.scan}<span>Refresh Metadata</span></button>
-            <button type="button" class="btn small" data-detail-action="scan">${ICONS.scan}<span>Scan Folder</span></button>
-            <button type="button" class="btn small primary" data-detail-action="search">${ICONS.search}<span>Search Releases</span></button>
-            <button type="button" class="btn small" data-detail-action="edit">${ICONS.edit}<span>Edit Series</span></button>
-            <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}">${ICONS.remove}<span>Remove Series</span></button>
+            <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Refresh Metadata</span></button>
+            <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan Folder</span></button>
+            <button type="button" class="btn small primary" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search Releases</span></button>
+            <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit Series</span></button>
+            <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove Series</span></button>
           </div>
         </div>
       </div>
