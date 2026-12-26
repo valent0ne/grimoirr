@@ -489,6 +489,13 @@ class GrimoirrRepository:
             session.execute(stmt)
             session.commit()
 
+    def list_settings(self, prefix: str = "") -> dict[str, str]:
+        with self._session_factory() as session:
+            stmt = select(AppSettingTable.key, AppSettingTable.value)
+            if prefix:
+                stmt = stmt.where(AppSettingTable.key.startswith(prefix))
+            return {str(k): str(v) for k, v in session.execute(stmt).all()}
+
     def list_blocklist(self, limit: int = 200) -> list[BlocklistEntry]:
         with self._session_factory() as session:
             stmt = (

@@ -4,11 +4,12 @@ import logging
 import os
 import stat
 import zipfile
+from pathlib import Path as StdPath
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi import Path as FastApiPath
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator
 from sqlalchemy.exc import IntegrityError
 
 from grimoirr import __version__
@@ -18,7 +19,15 @@ from grimoirr.adapters.komga import KomgaClient
 from grimoirr.adapters.prowlarr import ProwlarrClient
 from grimoirr.adapters.sabnzbd import SabnzbdClient
 from grimoirr.adapters.transmission import TransmissionClient
-from grimoirr.config import GrimoirrSettings
+from grimoirr.config import (
+    EDITABLE_BOOL_FIELDS,
+    EDITABLE_PATH_FIELDS,
+    EDITABLE_SECRET_FIELDS,
+    EDITABLE_STR_FIELDS,
+    EDITABLE_URL_FIELDS,
+    SETTINGS_KEY_PREFIX,
+    GrimoirrSettings,
+)
 from grimoirr.db import GrimoirrRepository
 from grimoirr.models import (
     BlocklistEntry,
@@ -89,6 +98,104 @@ class SystemStatusResponse(BaseModel):
     integrations: dict[str, bool]
     paths: list[PathStatus]
     scheduler: SchedulerStatus
+
+
+class SystemConfigResponse(BaseModel):
+    prowlarr_url: str | None = None
+    sabnzbd_url: str | None = None
+    sabnzbd_verify_ssl: bool = True
+    transmission_url: str | None = None
+    transmission_username: str | None = None
+    komga_url: str | None = None
+    telegram_chat_id: str | None = None
+    comics_root: str
+    manga_root: str
+    sabnzbd_download_dir: str
+    transmission_download_dir: str
+    sabnzbd_category: str | None = None
+    transmission_labels: str = ""
+    has_prowlarr_api_key: bool = False
+    has_sabnzbd_api_key: bool = False
+    has_transmission_password: bool = False
+    has_komga_api_key: bool = False
+    has_anilist_token: bool = False
+    has_comicvine_api_key: bool = False
+    has_telegram_bot_token: bool = False
+
+
+class SystemConfigUpdate(BaseModel):
+    prowlarr_url: str | None = None
+    prowlarr_api_key: str | None = None
+    sabnzbd_url: str | None = None
+    sabnzbd_api_key: str | None = None
+    sabnzbd_verify_ssl: bool | None = None
+    transmission_url: str | None = None
+    transmission_username: str | None = None
+    transmission_password: str | None = None
+    komga_url: str | None = None
+    komga_api_key: str | None = None
+    anilist_token: str | None = None
+    comicvine_api_key: str | None = None
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+    comics_root: str | None = None
+    manga_root: str | None = None
+    sabnzbd_download_dir: str | None = None
+    transmission_download_dir: str | None = None
+    sabnzbd_category: str | None = None
+    transmission_labels: str | None = None
+
+    @field_validator("prowlarr_url", "sabnzbd_url", "transmission_url", "komga_url")
+    @classmethod
+    def _validate_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not cleaned.startswith(("http://", "https://")):
+            raise ValueError("URL must start with http:// or https://.")
+        return cleaned
+
+    @field_validator(
+        "comics_root",
+        "manga_root",
+        "sabnzbd_download_dir",
+        "transmission_download_dir",
+    )
+    @classmethod
+    def _validate_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned or "\x00" in cleaned:
+            raise ValueError("Storage path must not be blank or contain null bytes.")
+        return cleaned
+
+
+def _build_system_config_response(cfg: GrimoirrSettings) -> SystemConfigResponse:
+    return SystemConfigResponse(
+        prowlarr_url=cfg.prowlarr_url,
+        sabnzbd_url=cfg.sabnzbd_url,
+        sabnzbd_verify_ssl=cfg.sabnzbd_verify_ssl,
+        transmission_url=cfg.transmission_url,
+        transmission_username=cfg.transmission_username,
+        komga_url=cfg.komga_url,
+        telegram_chat_id=cfg.telegram_chat_id,
+        comics_root=str(cfg.comics_root),
+        manga_root=str(cfg.manga_root),
+        sabnzbd_download_dir=str(cfg.sabnzbd_download_dir),
+        transmission_download_dir=str(cfg.transmission_download_dir),
+        sabnzbd_category=cfg.sabnzbd_category,
+        transmission_labels=cfg.transmission_labels,
+        has_prowlarr_api_key=bool(cfg.prowlarr_api_key),
+        has_sabnzbd_api_key=bool(cfg.sabnzbd_api_key),
+        has_transmission_password=bool(cfg.transmission_password),
+        has_komga_api_key=bool(cfg.komga_api_key),
+        has_anilist_token=bool(cfg.anilist_token),
+        has_comicvine_api_key=bool(cfg.comicvine_api_key),
+        has_telegram_bot_token=bool(cfg.telegram_bot_token),
+    )
 
 
 class DownloadQueueItem(BaseModel):
@@ -548,6 +655,61 @@ def system_status(request: Request) -> SystemStatusResponse:
         ],
         scheduler=_scheduler(request).status(),
     )
+
+
+@router.get("/system/config", response_model=SystemConfigResponse)
+def get_system_config(request: Request) -> SystemConfigResponse:
+    return _build_system_config_response(_settings(request))
+
+
+@router.patch("/system/config", response_model=SystemConfigResponse)
+def update_system_config(
+    request: Request, payload: SystemConfigUpdate
+) -> SystemConfigResponse:
+    cfg = _settings(request)
+    repo = _repo(request)
+    sent = payload.model_fields_set
+
+    for field in EDITABLE_URL_FIELDS + EDITABLE_STR_FIELDS:
+        if field not in sent:
+            continue
+        raw = getattr(payload, field)
+        cleaned = raw.strip() if isinstance(raw, str) else ""
+        if field == "transmission_labels":
+            setattr(cfg, field, cleaned)
+            repo.set_setting(f"{SETTINGS_KEY_PREFIX}{field}", cleaned)
+        else:
+            setattr(cfg, field, cleaned or None)
+            repo.set_setting(f"{SETTINGS_KEY_PREFIX}{field}", cleaned)
+
+    for field in EDITABLE_BOOL_FIELDS:
+        if field not in sent:
+            continue
+        val = getattr(payload, field)
+        if val is None:
+            continue
+        setattr(cfg, field, bool(val))
+        repo.set_setting(f"{SETTINGS_KEY_PREFIX}{field}", "true" if val else "false")
+
+    for field in EDITABLE_PATH_FIELDS:
+        if field not in sent:
+            continue
+        raw = getattr(payload, field)
+        if raw is None:
+            continue
+        setattr(cfg, field, StdPath(raw))
+        repo.set_setting(f"{SETTINGS_KEY_PREFIX}{field}", raw)
+
+    for field in EDITABLE_SECRET_FIELDS:
+        if field not in sent:
+            continue
+        raw = getattr(payload, field)
+        if isinstance(raw, str) and raw.strip():
+            secret = raw.strip()
+            setattr(cfg, field, SecretStr(secret))
+            repo.set_setting(f"{SETTINGS_KEY_PREFIX}{field}", secret)
+
+    return _build_system_config_response(cfg)
 
 
 @router.get("/downloads", response_model=DownloadsResponse)
