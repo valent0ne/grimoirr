@@ -155,3 +155,119 @@ def test_cli_version_and_doctor() -> None:
     doc = runner.invoke(cli, ["doctor"])
     assert doc.exit_code == 0
     assert "db_path:" in doc.stdout
+
+
+def test_api_configured_integrations_error_mapping_and_validation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import httpx
+    from pydantic import SecretStr
+
+    from grimoirr.adapters.anilist import AniListClient
+    from grimoirr.adapters.prowlarr import ProwlarrClient
+    from grimoirr.models import (
+        MediaType,
+        MetadataMatch,
+        ReleaseCandidate,
+        ReleaseProtocol,
+    )
+    from grimoirr.sync.anilist_sync import AniListSyncResult
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "api3.db",
+        prowlarr_url="http://prowlarr.example.local",
+        prowlarr_api_key=SecretStr("pk"),
+        anilist_token=SecretStr("at"),
+    )
+
+    async def fake_search(self, query: str):
+        return [
+            ReleaseCandidate(
+                title=f"{query} Omnibus (2024) (Digital).cbz",
+                protocol=ReleaseProtocol.USENET,
+                guid="guid-1",
+                indexer_id=3,
+                size_bytes=500_000_000,
+            )
+        ]
+
+    async def fake_grab(self, candidate: ReleaseCandidate) -> None:
+        return None
+
+    async def fake_wanted(self, user_id: int, statuses=("PLANNING", "CURRENT")):
+        return [
+            MetadataMatch(
+                provider="anilist",
+                external_id="4242",
+                title="Synced Manga",
+                media_type=MediaType.MANGA,
+                volume_count=7,
+            )
+        ]
+
+    monkeypatch.setattr(ProwlarrClient, "search", fake_search)
+    monkeypatch.setattr(ProwlarrClient, "grab", fake_grab)
+    monkeypatch.setattr(AniListClient, "get_wanted_manga", fake_wanted)
+
+    with TestClient(create_app(settings)) as client:
+        # Invalid total_volumes=0 rejected with 422
+        bad_vol = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Bad Vol",
+                "media_type": "comics",
+                "profile_id": DEFAULT_COMICS_PROFILE_ID,
+                "total_volumes": 0,
+            },
+        )
+        assert bad_vol.status_code == 422
+
+        created = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Search Me",
+                "media_type": "comics",
+                "profile_id": DEFAULT_COMICS_PROFILE_ID,
+            },
+        )
+        assert created.status_code == 201
+        sid = created.json()["id"]
+
+        # Duplicate folder under same media_type returns 409
+        dup = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Search Me",
+                "media_type": "comics",
+                "profile_id": DEFAULT_COMICS_PROFILE_ID,
+            },
+        )
+        assert dup.status_code == 409
+
+        # Blank guid on grab returns 422
+        bad_grab = client.post(
+            f"/api/v1/series/{sid}/grab",
+            json={"guid": "   ", "indexer_id": 1},
+        )
+        assert bad_grab.status_code == 422
+
+        # Configured search, grab, and AniList sync succeed
+        srch = client.post(f"/api/v1/series/{sid}/search")
+        assert srch.status_code == 200 and srch.json()[0]["accepted"] is True
+
+        grab = client.post(
+            f"/api/v1/series/{sid}/grab",
+            json={"guid": "guid-1", "indexer_id": 3, "title": "Release"},
+        )
+        assert grab.status_code == 200 and grab.json() == {"status": "grabbed"}
+
+        sync = client.post("/api/v1/sync/anilist", json={"user_id": 1})
+        assert sync.status_code == 200
+        assert AniListSyncResult.model_validate(sync.json()).added == ["Synced Manga"]
+
+        # Upstream timeout maps to 504
+        async def timeout_search(self, query: str):
+            raise httpx.TimeoutException("timed out")
+
+        monkeypatch.setattr(ProwlarrClient, "search", timeout_search)
+        assert client.post(f"/api/v1/series/{sid}/search").status_code == 504

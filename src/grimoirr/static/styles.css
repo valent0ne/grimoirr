@@ -5,8 +5,8 @@
   --border: #2c3345;
   --text: #e6e9f2;
   --muted: #939db4;
-  --accent: #7c5cff;
-  --accent-hover: #9075ff;
+  --accent: #6747e6;
+  --accent-hover: #5838d6;
   --ok: #2ecc71;
   --bad: #ff5c72;
 }
@@ -167,13 +167,21 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   border-radius: 12px;
   padding: 1rem 1.2rem;
   margin-bottom: 1rem;
+  min-width: 0;
 }
-.card h3 { margin: 0 0 0.5rem; font-size: 1rem; }
+.card h3 { margin: 0 0 0.5rem; font-size: 1rem; overflow-wrap: anywhere; }
 
 .card-drawer {
   margin-top: 0.85rem;
   padding-top: 0.75rem;
   border-top: 1px solid var(--border);
+}
+.drawer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.5rem;
+  gap: 0.5rem;
 }
 
 .grid {
@@ -181,6 +189,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 1rem;
 }
+.grid .card { margin-bottom: 0; }
 .empty-state { grid-column: 1 / -1; text-align: center; }
 
 .form-grid {

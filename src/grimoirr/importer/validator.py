@@ -32,20 +32,23 @@ class ArchiveValidator:
         self._verify_zip_crc = verify_zip_crc
 
     def validate(self, path: Path) -> ValidationResult:
-        if not path.is_file():
-            return ValidationResult(path=path, valid=False, reason="file does not exist")
+        try:
+            if not path.is_file():
+                return ValidationResult(path=path, valid=False, reason="file does not exist")
 
-        size_bytes = path.stat().st_size
-        if size_bytes < self._min_size_bytes:
-            return ValidationResult(
-                path=path,
-                valid=False,
-                size_bytes=size_bytes,
-                reason=f"file size below minimum ({size_bytes} < {self._min_size_bytes})",
-            )
+            size_bytes = path.stat().st_size
+            if size_bytes < self._min_size_bytes:
+                return ValidationResult(
+                    path=path,
+                    valid=False,
+                    size_bytes=size_bytes,
+                    reason=f"file size below minimum ({size_bytes} < {self._min_size_bytes})",
+                )
 
-        with path.open("rb") as fh:
-            header = fh.read(8)
+            with path.open("rb") as fh:
+                header = fh.read(8)
+        except OSError as exc:
+            return ValidationResult(path=path, valid=False, reason=f"file unreadable: {exc}")
 
         if header.startswith(_ZIP_MAGIC):
             try:

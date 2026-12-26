@@ -268,15 +268,19 @@ def test_adapter_error_handling_and_redaction() -> None:
                 await TransmissionClient("http://tx.example.local/rpc", client=http).list_torrents()
             await KomgaClient("http://komga.example.local", "k", client=http).scan_library("lib/1")
 
-        # SABnzbd HTTP error must redact API key
+        # SABnzbd & ComicVine HTTP errors must redact API key (raw and URL-encoded)
         def fail_http(request: httpx.Request) -> httpx.Response:
             raise httpx.ConnectError(f"boom {request.url}")
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(fail_http)) as http:
             with pytest.raises(RuntimeError) as exc_info:
                 await SabnzbdClient(
-                    "https://sab.example.local", "SUPERSECRETKEY", client=http
+                    "https://sab.example.local", "SUPERSECRET+KEY/1", client=http
                 ).get_queue()
-            assert "SUPERSECRETKEY" not in str(exc_info.value)
+            assert "SUPERSECRET" not in str(exc_info.value)
+
+            with pytest.raises(RuntimeError) as cv_exc:
+                await ComicVineClient("CVSECRET+KEY/2", client=http).search_volumes("x")
+            assert "CVSECRET" not in str(cv_exc.value)
 
     asyncio.run(run())

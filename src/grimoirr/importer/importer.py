@@ -2,6 +2,8 @@
 
 import os
 import shutil
+import stat
+import tempfile
 import zipfile
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -24,10 +26,19 @@ from grimoirr.scoring.engine import QualityScorer
 from grimoirr.scoring.parser import ReleaseParser
 
 _ARCHIVE_SUFFIXES = frozenset({".cbz", ".cbr", ".pdf"})
+_FORMAT_TO_SUFFIX = {
+    ArchiveFormat.CBZ: ".cbz",
+    ArchiveFormat.CBR: ".cbr",
+    ArchiveFormat.PDF: ".pdf",
+}
 _IGNORED_DIRS = frozenset({"covers", "@eadir"})
 _CHUNK_SIZE = 1024 * 1024
 _DEFAULT_MAX_MEMBER_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB
 _DEFAULT_MAX_TOTAL_BYTES = 20 * 1024 * 1024 * 1024  # 20 GiB
+
+
+def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
+    return stat.S_ISLNK(info.external_attr >> 16)
 
 
 class ImportMode(StrEnum):
@@ -117,12 +128,15 @@ class ArchiveImporter:
                 report.rejected_files.append((src_file.name, result.reason or "invalid"))
                 continue
 
-            dst_name = (
-                f"{src_file.stem}.cbz"
-                if src_file.suffix.lower() == ".zip"
-                else src_file.name
-            )
+            if src_file.suffix.lower() == ".zip":
+                mapped_suffix = _FORMAT_TO_SUFFIX.get(result.archive_format, ".cbz")
+                dst_name = f"{src_file.stem}{mapped_suffix}"
+            else:
+                dst_name = src_file.name
             dst_file = dest_dir / dst_name
+            if src_file.resolve() == dst_file.resolve():
+                report.skipped_files.append(dst_name)
+                continue
             if dst_file.is_file() and dst_file.stat().st_size == result.size_bytes:
                 report.skipped_files.append(dst_name)
                 if mode == ImportMode.MOVE:
@@ -150,15 +164,23 @@ class ArchiveImporter:
                 return
             except OSError:
                 pass
-        tmp_file = dst_file.parent / f".{dst_file.name}.grimoirr.tmp"
+        tmp_path: Path | None = None
         try:
-            shutil.copy2(src_file, tmp_file)
-            os.replace(tmp_file, dst_file)
+            with tempfile.NamedTemporaryFile(
+                dir=dst_file.parent,
+                prefix=f".{dst_file.name}.",
+                suffix=".grimoirr.tmp",
+                delete=False,
+            ) as tmp:
+                tmp_path = Path(tmp.name)
+            shutil.copy2(src_file, tmp_path)
+            os.replace(tmp_path, dst_file)
+            tmp_path = None
             if mode == ImportMode.MOVE:
                 src_file.unlink(missing_ok=True)
-        except Exception:
-            tmp_file.unlink(missing_ok=True)
-            raise
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
 
     def _import_wrapper_zip(
         self,
@@ -174,55 +196,78 @@ class ArchiveImporter:
         error_count = 0
         total_written = 0
 
-        with zipfile.ZipFile(zip_path) as zf:
+        try:
+            zf = zipfile.ZipFile(zip_path)
+        except (zipfile.BadZipFile, OSError) as exc:
+            report.rejected_files.append((zip_path.name, f"invalid wrapper zip: {exc}"))
+            return 0, 1
+
+        with zf:
             members = [
-                name
-                for name in zf.namelist()
-                if PurePosixPath(name.replace("\\", "/")).suffix.lower() in {".cbz", ".cbr"}
+                info
+                for info in zf.infolist()
+                if not info.is_dir()
+                and not _is_zip_symlink(info)
+                and PurePosixPath(info.filename.replace("\\", "/")).suffix.lower()
+                in _ARCHIVE_SUFFIXES
             ]
-            for member in sorted(members):
-                filename = PurePosixPath(member.replace("\\", "/")).name
-                if not filename or filename in {".", ".."}:
+            for info in sorted(members, key=lambda i: i.filename):
+                filename = PurePosixPath(info.filename.replace("\\", "/")).name
+                if (
+                    not filename
+                    or filename in {".", ".."}
+                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in filename)
+                ):
                     error_count += 1
-                    report.rejected_files.append((member, "invalid member filename"))
+                    report.rejected_files.append((repr(info.filename), "invalid member filename"))
                     continue
                 dst_file = dest_dir / filename
-                tmp_file = dest_dir / f".{filename}.grimoirr.tmp"
+                tmp_path: Path | None = None
                 member_written = 0
                 try:
-                    with zf.open(member) as src, tmp_file.open("wb") as dst:
-                        while chunk := src.read(_CHUNK_SIZE):
-                            member_written += len(chunk)
-                            total_written += len(chunk)
-                            if member_written > self._max_member_bytes:
-                                raise ValueError(f"member exceeds size limit: {filename}")
-                            if total_written > self._max_total_bytes:
-                                raise ValueError("wrapper zip exceeds total uncompressed size cap")
-                            dst.write(chunk)
+                    with tempfile.NamedTemporaryFile(
+                        dir=dest_dir,
+                        prefix=f".{filename}.",
+                        suffix=".grimoirr.tmp",
+                        delete=False,
+                    ) as dst:
+                        tmp_path = Path(dst.name)
+                        with zf.open(info) as src:
+                            while chunk := src.read(_CHUNK_SIZE):
+                                member_written += len(chunk)
+                                total_written += len(chunk)
+                                if member_written > self._max_member_bytes:
+                                    raise ValueError(f"member exceeds size limit: {filename}")
+                                if total_written > self._max_total_bytes:
+                                    raise ValueError(
+                                        "wrapper zip exceeds total uncompressed size cap"
+                                    )
+                                dst.write(chunk)
+
+                    result = self._validator.validate(tmp_path)
+                    if not result.valid:
+                        error_count += 1
+                        report.rejected_files.append((filename, result.reason or "invalid"))
+                        continue
+
+                    if dst_file.is_file() and dst_file.stat().st_size == result.size_bytes:
+                        report.skipped_files.append(filename)
+                        continue
+
+                    os.replace(tmp_path, dst_file)
+                    tmp_path = None
                 except ValueError as exc:
-                    tmp_file.unlink(missing_ok=True)
                     error_count += 1
                     report.rejected_files.append((filename, str(exc)))
                     continue
                 except Exception as exc:
-                    tmp_file.unlink(missing_ok=True)
                     error_count += 1
                     report.rejected_files.append((filename, f"extraction error: {exc}"))
                     continue
+                finally:
+                    if tmp_path is not None:
+                        tmp_path.unlink(missing_ok=True)
 
-                result = self._validator.validate(tmp_file)
-                if not result.valid:
-                    tmp_file.unlink(missing_ok=True)
-                    error_count += 1
-                    report.rejected_files.append((filename, result.reason or "invalid"))
-                    continue
-
-                if dst_file.is_file() and dst_file.stat().st_size == result.size_bytes:
-                    tmp_file.unlink(missing_ok=True)
-                    report.skipped_files.append(filename)
-                    continue
-
-                os.replace(tmp_file, dst_file)
                 self._apply_ownership(dst_file)
                 effective_score = self._resolve_score(filename, result.size_bytes, score, profile)
                 self._record_import(
@@ -313,8 +358,11 @@ class ArchiveImporter:
         try:
             with zipfile.ZipFile(path) as zf:
                 return any(
-                    PurePosixPath(name.replace("\\", "/")).suffix.lower() in {".cbz", ".cbr"}
-                    for name in zf.namelist()
+                    not info.is_dir()
+                    and not _is_zip_symlink(info)
+                    and PurePosixPath(info.filename.replace("\\", "/")).suffix.lower()
+                    in _ARCHIVE_SUFFIXES
+                    for info in zf.infolist()
                 )
-        except zipfile.BadZipFile:
+        except (zipfile.BadZipFile, OSError):
             return False

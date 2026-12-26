@@ -190,3 +190,68 @@ def test_watchdog_skips_paused_unscoped_and_unknown_age_torrents(tmp_path: Path)
 
     asyncio.run(run())
     assert removed_ids == [4]
+
+
+def test_watchdog_handles_naive_datetimes_and_delete_failure(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    naive_now = datetime(2026, 12, 26, 12, 0)
+    naive_old = naive_now - timedelta(hours=3)
+
+    # SABnzbd delete failure must NOT blocklist or drop needs_fallback
+    def sab_handler(request: httpx.Request) -> httpx.Response:
+        if "name" not in request.url.params:
+            return httpx.Response(
+                200,
+                json={
+                    "history": {
+                        "slots": [
+                            {"nzo_id": "f1", "name": "Retryable.cbz", "status": "Failed"}
+                        ]
+                    }
+                },
+            )
+        return httpx.Response(200, json={"status": False})
+
+    # Transmission skips queued (status=3) and handles naive datetimes
+    removed_ids: list[int] = []
+
+    def tx_handler(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("X-Transmission-Session-Id") != "s1":
+            return httpx.Response(409, headers={"X-Transmission-Session-Id": "s1"})
+        import json
+
+        body = json.loads(request.content)
+        if body["method"] == "torrent-get":
+            return httpx.Response(
+                200,
+                json={
+                    "result": "success",
+                    "arguments": {
+                        "torrents": [
+                            {"id": 1, "name": "Queued", "percentDone": 0.0, "status": 3},
+                            {"id": 2, "name": "Stalled", "percentDone": 0.0, "status": 4},
+                        ]
+                    },
+                },
+            )
+        removed_ids.extend(body["arguments"]["ids"])
+        return httpx.Response(200, json={"result": "success"})
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(sab_handler)) as http:
+            rep = await QueueWatchdog(repo).sweep_sabnzbd(
+                SabnzbdClient("https://sab.example.local", "k", client=http)
+            )
+            assert rep.blocklisted_nzbs == []
+            assert repo.is_blocklisted("Retryable.cbz") is False
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(tx_handler)) as http:
+            rep = await QueueWatchdog(repo, stalled_timeout_minutes=120).sweep_transmission(
+                TransmissionClient("http://tx.example.local/rpc", client=http),
+                added_at_by_id={1: naive_old, 2: naive_old},
+                now=naive_now,
+            )
+            assert rep.removed_torrents == ["Stalled"]
+
+    asyncio.run(run())
+    assert removed_ids == [2]

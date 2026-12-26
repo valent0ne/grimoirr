@@ -87,3 +87,47 @@ def test_komga_local_scan_records_volumes_idempotently(tmp_path: Path) -> None:
     second = svc.scan_series(series.id)
     assert first.discovered == 1 and first.added == 1
     assert second.discovered == 1 and second.added == 0
+
+
+def test_anilist_sync_updates_total_volumes(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    state = {"volumes": 10}
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "MediaListCollection": {
+                        "lists": [
+                            {
+                                "entries": [
+                                    {
+                                        "status": "CURRENT",
+                                        "media": {
+                                            "id": 888,
+                                            "status": "RELEASING",
+                                            "volumes": state["volumes"],
+                                            "title": {"english": "Ongoing Manga", "romaji": ""},
+                                            "startDate": {"year": 2022},
+                                            "coverImage": {"large": "https://img.example/o.jpg"},
+                                        },
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                }
+            },
+        )
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            svc = AniListSyncService(repo, AniListClient("tok", client=http))
+            await svc.sync_user(user_id=1)
+            state["volumes"] = 14
+            await svc.sync_user(user_id=1)
+
+    asyncio.run(run())
+    found = repo.find_series_by_external_id("anilist", "888")
+    assert found is not None and found.total_volumes == 14
