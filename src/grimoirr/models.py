@@ -221,6 +221,7 @@ class SeriesCreate(BaseModel):
     total_volumes: int | None = Field(default=None, ge=1)
     status: SeriesStatus = SeriesStatus.WANTED
     folder_name: str | None = None
+    cover_url: str | None = None
 
     @field_validator("title")
     @classmethod
@@ -266,6 +267,7 @@ class SeriesUpdate(BaseModel):
     profile_id: str | None = None
     total_volumes: int | None = Field(default=None, ge=1)
     folder_name: str | None = None
+    cover_url: str | None = None
 
     @field_validator("folder_name")
     @classmethod
@@ -293,5 +295,6 @@ class SeriesResponse(BaseModel):
     owned_volumes: int = 0
     status: SeriesStatus
     folder_name: str
+    cover_url: str | None = None
     created_at: datetime
     updated_at: datetime
