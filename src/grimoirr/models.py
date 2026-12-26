@@ -1,5 +1,6 @@
 """Typed domain enums and Pydantic models for Grimoirr."""
 
+import math
 import re
 from datetime import datetime
 from enum import StrEnum
@@ -13,7 +14,13 @@ class MetadataRateLimitError(RuntimeError):
 
     def __init__(self, provider: str, retry_after: float = 60.0) -> None:
         self.provider = provider
-        self.retry_after = max(5.0, min(90.0, float(retry_after)))
+        try:
+            parsed = float(retry_after)
+        except (TypeError, ValueError):
+            parsed = 60.0
+        if not math.isfinite(parsed):
+            parsed = 60.0
+        self.retry_after = max(5.0, min(90.0, parsed))
         super().__init__(f"{provider} rate limited (HTTP 429); retry after {self.retry_after:.0f}s")
 
 

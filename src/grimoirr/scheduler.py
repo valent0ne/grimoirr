@@ -1,6 +1,7 @@
 """Background asyncio automation scheduler for import, watchdog, and wanted search sweeps."""
 
 import asyncio
+import json
 import logging
 import re
 from contextlib import suppress
@@ -17,7 +18,13 @@ from grimoirr.adapters.transmission import TransmissionClient
 from grimoirr.config import GrimoirrSettings
 from grimoirr.db import GrimoirrRepository
 from grimoirr.importer import ArchiveImporter, ArchiveValidator, ImportMode
-from grimoirr.models import MediaType, SeriesResponse, SeriesStatus, UpgradeAction
+from grimoirr.models import (
+    MediaType,
+    SeriesResponse,
+    SeriesStatus,
+    UpgradeAction,
+    UpgradeMode,
+)
 from grimoirr.notifications import TelegramNotifier
 from grimoirr.scoring import QualityScorer
 from grimoirr.scoring.engine import protocol_neutral_score, title_matches_expected
@@ -119,6 +126,11 @@ def _parse_bool_setting(raw: str | None, default: bool) -> bool:
     return raw.strip().lower() not in {"false", "0", "no", "off"}
 
 
+_PROCESSED_SETTINGS_KEY = "sched:processed_downloads"
+_PROCESSED_MAX_ENTRIES = 500
+_SEARCH_LAST_RUN_KEY = "sched:last_run:search"
+
+
 class AutomationScheduler:
     """Pure-asyncio periodic automation loop for hands-off comics & manga workflows."""
 
@@ -137,6 +149,15 @@ class AutomationScheduler:
             self._repo.get_setting("remove_completed_torrents"),
             settings.remove_completed_torrents,
         )
+        self._processed_downloads: list[str] = self._load_processed_downloads()
+        self._processed_set: set[str] = set(self._processed_downloads)
+        self._idle_import_mode = False
+        self._on_series_imported = None
+        self._http_client: httpx.AsyncClient | None = None
+        self._tx_client: TransmissionClient | None = None
+        self._tx_fingerprint: tuple[object, ...] | None = None
+        self._sab_client: SabnzbdClient | None = None
+        self._sab_fingerprint: tuple[object, ...] | None = None
         self._jobs = {
             "import": JobStatus(
                 name="import",
@@ -160,14 +181,60 @@ class AutomationScheduler:
                 ),
             ),
         }
+        raw_search_ts = self._repo.get_setting(_SEARCH_LAST_RUN_KEY)
+        if raw_search_ts:
+            with suppress(ValueError):
+                self._jobs["search"].last_run = datetime.fromisoformat(raw_search_ts)
+
+    def _load_processed_downloads(self) -> list[str]:
+        raw = self._repo.get_setting(_PROCESSED_SETTINGS_KEY)
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            return []
+        if not isinstance(data, list):
+            return []
+        return [str(x) for x in data if isinstance(x, str)][-_PROCESSED_MAX_ENTRIES:]
+
+    def _mark_processed(self, key: str) -> None:
+        if key in self._processed_set:
+            return
+        self._processed_downloads.append(key)
+        self._processed_set.add(key)
+        if len(self._processed_downloads) > _PROCESSED_MAX_ENTRIES:
+            overflow = self._processed_downloads[:-_PROCESSED_MAX_ENTRIES]
+            self._processed_downloads = self._processed_downloads[-_PROCESSED_MAX_ENTRIES:]
+            self._processed_set.difference_update(overflow)
+
+    def _flush_processed(self) -> None:
+        self._repo.set_setting(
+            _PROCESSED_SETTINGS_KEY, json.dumps(self._processed_downloads)
+        )
+
+    def set_import_callback(self, callback) -> None:
+        self._on_series_imported = callback
+
+    def notify_download_started(self) -> None:
+        self._idle_import_mode = False
 
     def start(self) -> None:
         if not self._settings.scheduler_enabled or self._tasks:
             return
+        search_delay = 120
+        last_search = self._jobs["search"].last_run
+        if last_search is not None:
+            now = datetime.now(UTC)
+            if last_search.tzinfo is None:
+                last_search = last_search.replace(tzinfo=UTC)
+            elapsed = (now - last_search).total_seconds()
+            remaining = self._jobs["search"].interval_seconds - elapsed
+            search_delay = max(60, int(remaining))
         self._tasks = [
             asyncio.create_task(self._loop("import", initial_delay=15)),
             asyncio.create_task(self._loop("watchdog", initial_delay=45)),
-            asyncio.create_task(self._loop("search", initial_delay=120)),
+            asyncio.create_task(self._loop("search", initial_delay=search_delay)),
         ]
 
     async def stop(self) -> None:
@@ -177,6 +244,14 @@ class AutomationScheduler:
             with suppress(asyncio.CancelledError):
                 await task
         self._tasks.clear()
+        if self._http_client is not None:
+            with suppress(Exception):
+                await self._http_client.aclose()
+            self._http_client = None
+        self._tx_client = None
+        self._sab_client = None
+        self._tx_fingerprint = None
+        self._sab_fingerprint = None
 
     def status(self) -> SchedulerStatus:
         return SchedulerStatus(
@@ -193,8 +268,15 @@ class AutomationScheduler:
         return self._jobs[name]
 
     def set_remove_completed_torrents(self, enabled: bool) -> bool:
+        was_enabled = self._remove_completed_torrents
         self._remove_completed_torrents = enabled
         self._repo.set_setting("remove_completed_torrents", "true" if enabled else "false")
+        if enabled and not was_enabled:
+            self._processed_downloads = [
+                k for k in self._processed_downloads if not k.startswith("tx:")
+            ]
+            self._processed_set = set(self._processed_downloads)
+            self._flush_processed()
         return self._remove_completed_torrents
 
     async def run_job(self, name: str) -> dict[str, object]:
@@ -216,6 +298,8 @@ class AutomationScheduler:
                 job.last_run = datetime.now(UTC)
                 job.last_result = result
                 job.last_error = None
+                if name == "search":
+                    self._repo.set_setting(_SEARCH_LAST_RUN_KEY, job.last_run.isoformat())
                 return result
             except Exception as exc:
                 job.last_run = datetime.now(UTC)
@@ -227,13 +311,15 @@ class AutomationScheduler:
 
     async def _loop(self, name: str, *, initial_delay: int) -> None:
         await asyncio.sleep(initial_delay)
-        interval = self._jobs[name].interval_seconds
         while True:
             if self._jobs[name].enabled:
                 try:
                     await self.run_job(name)
                 except Exception:
                     pass
+            interval = self._jobs[name].interval_seconds
+            if name == "import" and self._idle_import_mode:
+                interval = max(interval, 600)
             await asyncio.sleep(interval)
 
     def _update_status_after_import(self, series: SeriesResponse) -> None:
@@ -277,6 +363,11 @@ class AutomationScheduler:
             pgid=cfg.pgid,
         )
 
+        processed_dirty = False
+        saw_active_or_unprocessed = any(
+            s.status == SeriesStatus.DOWNLOADING for s in series_list
+        )
+
         # 1. SABnzbd completed items -> MOVE
         sab = sab_client or self._build_sab_client()
         if sab is not None:
@@ -287,11 +378,17 @@ class AutomationScheduler:
                         continue
                     if cfg.sabnzbd_category and item.category != cfg.sabnzbd_category:
                         continue
+                    proc_key = f"sab:{item.nzo_id}"
+                    if proc_key in self._processed_set:
+                        continue
                     series = _match_series_for_download(item.name, series_list)
                     if series is None:
                         continue
+                    saw_active_or_unprocessed = True
                     src_path = _resolve_under(cfg.sabnzbd_download_dir, item.storage, item.name)
                     if src_path is None:
+                        self._mark_processed(proc_key)
+                        processed_dirty = True
                         continue
                     report = await asyncio.to_thread(
                         importer.import_path, series.id, src_path, mode=ImportMode.MOVE
@@ -302,12 +399,18 @@ class AutomationScheduler:
                         touched_titles[series.title] = (
                             touched_titles.get(series.title, 0) + len(report.imported_files)
                         )
+                        if self._on_series_imported is not None:
+                            with suppress(Exception):
+                                self._on_series_imported(series.id)
                     if report.imported_files or report.skipped_files:
                         self._update_status_after_import(series)
                     elif report.rejected_files:
                         current = self._repo.get_series(series.id)
                         if current is not None and current.status == SeriesStatus.DOWNLOADING:
                             self._repo.update_series_status(series.id, SeriesStatus.WANTED)
+                    if not report.rejected_files:
+                        self._mark_processed(proc_key)
+                        processed_dirty = True
                     skipped_count += len(report.skipped_files)
             except Exception as exc:
                 logger.exception("SABnzbd import sweep failed")
@@ -323,12 +426,18 @@ class AutomationScheduler:
                 torrents = await tx.list_torrents()
                 for torrent in torrents:
                     if torrent.percent_done < 1.0:
+                        if not allowed_labels or allowed_labels.intersection(torrent.labels):
+                            saw_active_or_unprocessed = True
                         continue
                     if allowed_labels and not allowed_labels.intersection(torrent.labels):
+                        continue
+                    proc_key = f"tx:{torrent.id}:{torrent.total_size}:{torrent.name}"
+                    if proc_key in self._processed_set:
                         continue
                     series = _match_series_for_download(torrent.name, series_list)
                     if series is None:
                         continue
+                    saw_active_or_unprocessed = True
                     raw = (
                         str(Path(torrent.download_dir) / torrent.name)
                         if torrent.download_dir
@@ -346,6 +455,9 @@ class AutomationScheduler:
                         touched_titles[series.title] = (
                             touched_titles.get(series.title, 0) + len(report.imported_files)
                         )
+                        if self._on_series_imported is not None:
+                            with suppress(Exception):
+                                self._on_series_imported(series.id)
                     if report.imported_files or report.skipped_files:
                         self._update_status_after_import(series)
                     elif report.rejected_files:
@@ -367,9 +479,16 @@ class AutomationScheduler:
                         if not overlaps_media:
                             await tx.remove_torrents([torrent.id], delete_local_data=True)
                             removed_torrents += 1
+                    if not report.rejected_files:
+                        self._mark_processed(proc_key)
+                        processed_dirty = True
             except Exception as exc:
                 logger.exception("Transmission import sweep failed")
                 errors.append(f"transmission: {exc}")
+
+        if processed_dirty:
+            self._flush_processed()
+        self._idle_import_mode = not saw_active_or_unprocessed
 
         # 3. Trigger Komga library scan if anything was imported
         scanned_libraries = 0
@@ -470,14 +589,14 @@ class AutomationScheduler:
             return {"status": "prowlarr_unconfigured", "searched": 0, "grabbed": [], "errors": []}
 
         wanted = [s for s in self._repo.list_series() if s.status == SeriesStatus.WANTED]
+        if not wanted:
+            return {"searched": 0, "grabbed": [], "errors": []}
         grabbed: list[str] = []
         errors: list[str] = []
         tg = notifier or self._build_telegram_notifier()
 
         async def _process(prowlarr: ProwlarrClient) -> None:
             for idx, series in enumerate(wanted):
-                if idx > 0 and cfg.search_delay_seconds > 0:
-                    await asyncio.sleep(cfg.search_delay_seconds)
                 try:
                     profile = self._repo.get_profile(series.profile_id)
                     if profile is None:
@@ -489,6 +608,19 @@ class AutomationScheduler:
                         p = self._parser.parse(vol.filename)
                         for num in p.volumes:
                             owned_vol_nums[num] = max(owned_vol_nums.get(num, 0), vol.score)
+
+                    if (
+                        series.total_volumes
+                        and profile.upgrade_mode == UpgradeMode.OFF
+                        and all(
+                            (not monitors.get(v, True)) or (v in owned_vol_nums)
+                            for v in range(1, series.total_volumes + 1)
+                        )
+                    ):
+                        continue
+
+                    if idx > 0 and cfg.search_delay_seconds > 0:
+                        await asyncio.sleep(cfg.search_delay_seconds)
 
                     candidates = await prowlarr.search(series.title)
                     ranked = self._scorer.rank(candidates, profile, expected_title=series.title)
@@ -539,6 +671,7 @@ class AutomationScheduler:
                         continue
                     await prowlarr.grab(pick.candidate)
                     self._repo.update_series_status(series.id, SeriesStatus.DOWNLOADING)
+                    self.notify_download_started()
                     grabbed.append(pick.candidate.title)
                     if tg is not None:
                         with suppress(Exception):
@@ -561,29 +694,50 @@ class AutomationScheduler:
 
         return {"searched": len(wanted), "grabbed": grabbed, "errors": errors}
 
+    def _get_http_client(self) -> httpx.AsyncClient:
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(timeout=20.0)
+        return self._http_client
+
     def _build_sab_client(self) -> SabnzbdClient | None:
         cfg = self._settings
         if not cfg.sabnzbd_url or not cfg.sabnzbd_api_key:
+            self._sab_client = None
+            self._sab_fingerprint = None
             return None
-        return SabnzbdClient(
-            cfg.sabnzbd_url,
-            cfg.sabnzbd_api_key.get_secret_value(),
-            verify_ssl=cfg.sabnzbd_verify_ssl,
-        )
+        key = cfg.sabnzbd_api_key.get_secret_value()
+        fp = (cfg.sabnzbd_url, key, cfg.sabnzbd_verify_ssl)
+        if self._sab_client is None or self._sab_fingerprint != fp:
+            self._sab_client = SabnzbdClient(
+                cfg.sabnzbd_url,
+                key,
+                verify_ssl=cfg.sabnzbd_verify_ssl,
+                client=self._get_http_client() if cfg.sabnzbd_verify_ssl else None,
+            )
+            self._sab_fingerprint = fp
+        return self._sab_client
 
     def _build_tx_client(self) -> TransmissionClient | None:
         cfg = self._settings
         if not cfg.transmission_url:
+            self._tx_client = None
+            self._tx_fingerprint = None
             return None
-        return TransmissionClient(
-            cfg.transmission_url,
-            username=cfg.transmission_username,
-            password=(
-                cfg.transmission_password.get_secret_value()
-                if cfg.transmission_password
-                else None
-            ),
+        pw = (
+            cfg.transmission_password.get_secret_value()
+            if cfg.transmission_password
+            else None
         )
+        fp = (cfg.transmission_url, cfg.transmission_username, pw)
+        if self._tx_client is None or self._tx_fingerprint != fp:
+            self._tx_client = TransmissionClient(
+                cfg.transmission_url,
+                username=cfg.transmission_username,
+                password=pw,
+                client=self._get_http_client(),
+            )
+            self._tx_fingerprint = fp
+        return self._tx_client
 
     def _build_komga_client(self) -> KomgaClient | None:
         cfg = self._settings

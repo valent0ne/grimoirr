@@ -5,6 +5,7 @@ import shutil
 import stat
 import tempfile
 import zipfile
+from contextlib import suppress
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 
@@ -104,7 +105,6 @@ class ArchiveImporter:
         dest_dir = (media_root / series.folder_name).resolve()
         if not dest_dir.is_relative_to(root_resolved) or dest_dir == root_resolved:
             raise ValueError(f"Series folder escapes media root: {series.folder_name!r}")
-        dest_dir.mkdir(parents=True, exist_ok=True)
 
         report = ImportReport(series_id=series_id, dest_dir=dest_dir)
         candidates = self._collect_archives(source)
@@ -169,13 +169,18 @@ class ArchiveImporter:
             )
             report.imported_files.append(dst_file.name)
 
-        self._apply_ownership(dest_dir)
+        if report.imported_files:
+            self._apply_ownership(dest_dir)
+        if mode == ImportMode.MOVE and source.is_dir():
+            with suppress(OSError):
+                source.rmdir()
         return report
 
     async def trigger_komga_scan(self, komga: KomgaClient, library_id: str) -> None:
         await komga.scan_library(library_id)
 
     def _transfer_atomic(self, src_file: Path, dst_file: Path, *, mode: ImportMode) -> None:
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
         if mode == ImportMode.MOVE:
             try:
                 os.replace(src_file, dst_file)
@@ -252,6 +257,7 @@ class ArchiveImporter:
                 tmp_path: Path | None = None
                 member_written = 0
                 try:
+                    dest_dir.mkdir(parents=True, exist_ok=True)
                     with tempfile.NamedTemporaryFile(
                         dir=dest_dir,
                         prefix=f".{filename}.",

@@ -28,7 +28,7 @@ USER 1000:100
 
 EXPOSE 8787
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=60s --timeout=5s --start-period=10s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/api/v1/health', timeout=3)"
 
 CMD [".venv/bin/grimoirr", "serve", "--host", "0.0.0.0", "--port", "8787"]

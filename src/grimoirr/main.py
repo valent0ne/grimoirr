@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from grimoirr import __version__
 from grimoirr.api import router as api_router
+from grimoirr.api.routes import _invalidate_cover_cache
 from grimoirr.auth import (
     COOKIE_NAME,
     SESSION_TTL_SECONDS,
@@ -55,6 +56,7 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         application.state.engine = engine
         application.state.repo = repo
         scheduler = AutomationScheduler(cfg, repo)
+        scheduler.set_import_callback(lambda sid: _invalidate_cover_cache(cfg, sid))
         application.state.scheduler = scheduler
         application.state.metadata_refresh_task = None
         scheduler.start()

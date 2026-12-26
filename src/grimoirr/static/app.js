@@ -424,10 +424,6 @@ async function loadDownloadsSection() {
   }
 }
 
-async function loadSystemTab() {
-  await Promise.allSettled([loadSystemStatusSections(), loadDownloadsSection()]);
-}
-
 function renderProfiles() {
   const container = document.getElementById("profiles-list");
   container.innerHTML = profilesCache
@@ -1107,60 +1103,21 @@ async function handleSeriesAction(btn) {
     }
     return;
   }
-  if (action === "volumes") {
-    if (!drawer.classList.contains("hidden") && drawer.dataset.mode === "volumes") {
-      drawer.classList.add("hidden");
-      return;
-    }
-    btn.disabled = true;
-    try {
-      await loadVolumesDrawer(id, drawer);
-    } catch (err) {
-      showToast(`Failed to load volumes: ${err.message}`, "error");
-    } finally {
-      btn.disabled = false;
-    }
-    return;
-  }
-  if (action === "toggle-synopsis") {
-    const p = btn.closest(".detail-synopsis");
-    if (!p) return;
-    const expanded = p.dataset.expanded === "true";
-    p.dataset.expanded = String(!expanded);
-    btn.setAttribute("aria-expanded", String(!expanded));
-    const span = p.querySelector(".synopsis-text");
-    if (span) span.textContent = expanded ? p.dataset.short : p.dataset.full;
-    btn.textContent = expanded ? "Show more" : "Show less";
-    return;
-  }
-  if (action === "refresh-metadata") {
-    btn.disabled = true;
-    try {
-      await api(`/api/v1/series/${id}/metadata/refresh`, { method: "POST" });
-      showToast("Metadata refreshed.", "success");
-      await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
-    } catch (err) {
-      showToast(`Metadata refresh failed: ${err.message}`, "error");
-      btn.disabled = false;
-    }
-    return;
-  }
   if (action === "scan") {
-    btn.disabled = true;
-    try {
-      const res = await api(`/api/v1/series/${id}/scan`, { method: "POST" });
-      showToast(
-        `Scan complete: ${res.scanned_files} found, ${res.added_files} added (${res.total_volumes_owned} total).`,
-        "success"
-      );
-      await loadSeries();
-      const refreshedDrawer = document.getElementById(`drawer-${id}`);
-      if (refreshedDrawer) await loadVolumesDrawer(id, refreshedDrawer);
-    } catch (err) {
-      showToast(`Scan failed: ${err.message}`, "error");
-    } finally {
-      btn.disabled = false;
-    }
+    await withButtonSpinner(btn, async () => {
+      try {
+        const res = await api(`/api/v1/series/${id}/scan`, { method: "POST" });
+        showToast(
+          `Scan complete: ${res.scanned_files} found, ${res.added_files} added (${res.total_volumes_owned} total).`,
+          "success"
+        );
+        await loadSeries();
+        const refreshedDrawer = document.getElementById(`drawer-${id}`);
+        if (refreshedDrawer) await loadVolumesDrawer(id, refreshedDrawer);
+      } catch (err) {
+        showToast(`Scan failed: ${err.message}`, "error");
+      }
+    });
     return;
   }
   if (action === "search") {
@@ -2348,12 +2305,16 @@ document.getElementById("score-btn").addEventListener("click", async (e) => {
   }
 });
 
-// Visibility-aware periodic status refresh
+// Visibility-aware periodic status refresh (avoid polling MergerFS paths)
+let pollTick = 0;
 setInterval(() => {
   if (document.hidden) return;
+  pollTick += 1;
   loadSchedulerStatus();
-  if (activeTab === "downloads") loadDownloadsSection();
-  if (activeTab === "automation" || activeTab === "settings") loadSystemStatusSections();
+  if (activeTab === "downloads") {
+    const hasActive = Boolean(document.querySelector("#downloads-list table tbody tr"));
+    if (hasActive || pollTick % 3 === 0) loadDownloadsSection();
+  }
 }, 20000);
 
 document.getElementById("logout-btn").addEventListener("click", async () => {

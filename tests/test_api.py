@@ -991,6 +991,14 @@ def test_api_config_security_and_metadata_preserve(tmp_path: Path, monkeypatch) 
             "grimoirr.adapters.comicvine.ComicVineClient.search_volumes",
             fake_partial,
         )
+
+        async def fake_cv_by_id(self, volume_id: str):
+            return None
+
+        monkeypatch.setattr(
+            "grimoirr.adapters.comicvine.ComicVineClient.get_volume_by_id",
+            fake_cv_by_id,
+        )
         from pydantic import SecretStr
 
         settings.comicvine_api_key = SecretStr("cv-key")
@@ -1040,6 +1048,14 @@ def test_contextual_and_bulk_metadata_refresh_and_brand_link(
     monkeypatch.setattr(
         "grimoirr.adapters.anilist.AniListClient.search_manga",
         fake_anilist_search,
+    )
+
+    async def fake_al_by_id(self, media_id: int):
+        return None
+
+    monkeypatch.setattr(
+        "grimoirr.adapters.anilist.AniListClient.get_manga_by_id",
+        fake_al_by_id,
     )
 
     settings = GrimoirrSettings(
@@ -1101,4 +1117,87 @@ def test_contextual_and_bulk_metadata_refresh_and_brand_link(
         final = client.get(f"/api/v1/series/{linked_id}").json()["series"]
         assert final["synopsis"] == "Auto-populated synopsis"
         assert final["authors"] == "Test Author"
+
+
+def test_diacritic_fallback_429_propagation_and_cover_ssd_cache(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import zipfile
+
+    from grimoirr.models import MediaType, MetadataMatch, MetadataRateLimitError
+
+    queries: list[str] = []
+
+    async def fake_search_fallback(self, query: str) -> list[MetadataMatch]:
+        queries.append(query)
+        if "ä" in query:
+            return []
+        return [
+            MetadataMatch(
+                provider="anilist",
+                external_id="404",
+                title="Nausicaa of the Valley of the Wind",
+                media_type=MediaType.MANGA,
+                synopsis="Post-apocalyptic epic",
+            )
+        ]
+
+    monkeypatch.setattr(
+        "grimoirr.adapters.anilist.AniListClient.search_manga",
+        fake_search_fallback,
+    )
+    manga_root = tmp_path / "manga"
+    series_dir = manga_root / "Nausicaä of the Valley of the Wind"
+    series_dir.mkdir(parents=True)
+    with zipfile.ZipFile(series_dir / "Vol 01.cbz", "w") as zf:
+        zf.writestr("001.jpg", b"\xff\xd8\xff\xe0" + b"imgdata")
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "v017.db",
+        comics_root=tmp_path / "comics",
+        manga_root=manga_root,
+        auto_refresh_metadata=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Nausicaä of the Valley of the Wind",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        sid = s["id"]
+        ref = client.post(f"/api/v1/series/{sid}/metadata/refresh")
+        assert ref.status_code == 200
+        assert ref.json()["external_id"] == "404"
+        assert "Nausicaa of the Valley of the Wind" in queries
+
+        # Cover extraction populates SSD cache
+        c1 = client.get(f"/api/v1/series/{sid}/cover")
+        assert c1.status_code == 200
+        cached_file = tmp_path / "covers" / f"{sid}.jpg"
+        assert cached_file.is_file()
+        # Removing original CBZ still serves from SSD cache
+        (series_dir / "Vol 01.cbz").unlink()
+        c2 = client.get(f"/api/v1/series/{sid}/cover")
+        assert c2.status_code == 200
+        assert c2.content == c1.content
+
+        # HTTP 429 propagated cleanly with Retry-After header
+        async def fake_429(self, query: str):
+            raise MetadataRateLimitError("AniList", retry_after=15.0)
+
+        monkeypatch.setattr(
+            "grimoirr.adapters.anilist.AniListClient.search_manga",
+            fake_429,
+        )
+        r429 = client.get("/api/v1/metadata/search?query=test&media_type=manga")
+        assert r429.status_code == 429
+        assert r429.headers.get("retry-after") == "15"
+
+        # Cached /system/status path check
+        st1 = client.get("/api/v1/system/status")
+        assert st1.status_code == 200
+        assert any(p["name"] == "manga_root" and p["exists"] for p in st1.json()["paths"])
 
