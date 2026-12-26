@@ -152,7 +152,10 @@ class AutomationScheduler:
         self._processed_downloads: list[str] = self._load_processed_downloads()
         self._processed_set: set[str] = set(self._processed_downloads)
         self._idle_import_mode = False
-        self._import_wake = asyncio.Event()
+        self._wake_events: dict[str, asyncio.Event] = {
+            "import": asyncio.Event(),
+            "watchdog": asyncio.Event(),
+        }
         self._on_series_imported = None
         self._http_client: httpx.AsyncClient | None = None
         self._tx_client: TransmissionClient | None = None
@@ -219,7 +222,8 @@ class AutomationScheduler:
 
     def notify_download_started(self) -> None:
         self._idle_import_mode = False
-        self._import_wake.set()
+        for event in self._wake_events.values():
+            event.set()
 
     def start(self) -> None:
         if not self._settings.scheduler_enabled or self._tasks:
@@ -320,12 +324,13 @@ class AutomationScheduler:
                 except Exception:
                     pass
             interval = self._jobs[name].interval_seconds
-            if name in {"import", "watchdog"}:
+            if name in self._wake_events:
                 if self._idle_import_mode:
                     interval = max(interval, self._settings.idle_poll_seconds)
+                wake = self._wake_events[name]
                 with suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(self._import_wake.wait(), timeout=interval)
-                self._import_wake.clear()
+                    await asyncio.wait_for(wake.wait(), timeout=interval)
+                wake.clear()
             else:
                 await asyncio.sleep(interval)
 
