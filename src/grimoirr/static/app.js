@@ -15,6 +15,10 @@ async function api(path, opts = {}) {
     signal,
     ...rest,
   });
+  if (resp.status === 401) {
+    window.location.href = "/login";
+    throw new Error("Authentication required.");
+  }
   if (!resp.ok) {
     let message = `HTTP ${resp.status}`;
     try {
@@ -1145,7 +1149,25 @@ setInterval(() => {
   if (activeTab === "system") loadSystemTab();
 }, 20000);
 
+document.getElementById("logout-btn").addEventListener("click", async () => {
+  try {
+    await fetch("/api/v1/auth/logout", { method: "POST" });
+  } finally {
+    window.location.href = "/login";
+  }
+});
+
+async function loadAuthStatus() {
+  try {
+    const data = await api("/api/v1/auth/status");
+    const btn = document.getElementById("logout-btn");
+    if (data.enabled) btn.classList.remove("hidden");
+  } catch {
+    // ignore
+  }
+}
+
 (async () => {
-  await Promise.allSettled([loadHealth(), loadSchedulerStatus(), loadProfiles()]);
+  await Promise.allSettled([loadHealth(), loadAuthStatus(), loadSchedulerStatus(), loadProfiles()]);
   await loadSeries();
 })();
