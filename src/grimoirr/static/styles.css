@@ -649,8 +649,9 @@ dialog.confirm-modal::backdrop {
   .library-toolbar-actions { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; gap: 0.4rem; }
   .library-toolbar-actions .btn { min-height: 38px; padding: 0.45rem 0; }
   .library-toolbar-actions .btn-label { display: none; }
-  .detail-header { flex-direction: column; align-items: stretch; }
-  .detail-cover { width: 100px; min-width: 100px; height: 150px; }
+  .detail-header { gap: 0.85rem; }
+  .detail-cover { width: 92px; min-width: 92px; height: 138px; }
+  .detail-info h2 { font-size: 1.12rem; line-height: 1.25; }
   .detail-actions { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.35rem; }
   .detail-actions .btn { width: 100%; min-height: 38px; padding: 0.45rem 0; }
   .detail-actions .btn-label { display: none; }
