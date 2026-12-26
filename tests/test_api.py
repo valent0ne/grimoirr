@@ -461,8 +461,32 @@ def test_api_v040_basic_auth_profile_slug_and_clear_total_volumes(tmp_path: Path
     with TestClient(create_app(settings)) as client:
         # Health stays open for Docker HEALTHCHECK
         assert client.get("/api/v1/health").status_code == 200
-        # Protected endpoints require Basic Auth
+        # Browser root redirects to /login without Basic Auth popup
+        root_resp = client.get("/", follow_redirects=False)
+        assert root_resp.status_code == 303 and root_resp.headers["location"] == "/login"
+        login_page = client.get("/login")
+        assert login_page.status_code == 200 and "Sign in" in login_page.text
+        # Protected API returns 401 without WWW-Authenticate Basic popup header
+        unauth = client.get("/api/v1/series")
+        assert unauth.status_code == 401
+        assert "www-authenticate" not in {k.lower() for k in unauth.headers}
+        # Form login rejects bad creds, sets HttpOnly session cookie on valid creds
+        assert (
+            client.post(
+                "/api/v1/auth/login", json={"username": "alice", "password": "wrong"}
+            ).status_code
+            == 401
+        )
+        ok_login = client.post(
+            "/api/v1/auth/login", json={"username": "alice", "password": "s3cr3t"}
+        )
+        assert ok_login.status_code == 200
+        assert "grimoirr_session" in client.cookies
+        assert client.get("/api/v1/series").status_code == 200
+        # Logout clears cookie
+        assert client.post("/api/v1/auth/logout").status_code == 200
         assert client.get("/api/v1/series").status_code == 401
+        # Basic Auth still works for scripts/curl
         auth = ("alice", "s3cr3t")
         assert client.get("/api/v1/series", auth=auth).status_code == 200
 
