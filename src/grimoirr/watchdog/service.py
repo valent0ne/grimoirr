@@ -35,7 +35,7 @@ class QueueWatchdog:
     ) -> None:
         self._repo = repo
         self._stalled_timeout_minutes = stalled_timeout_minutes
-        self._sabnzbd_category = sabnzbd_category
+        self._sabnzbd_category = sabnzbd_category or None
         self._transmission_labels = transmission_labels
 
     async def sweep_sabnzbd(self, client: SabnzbdClient) -> WatchdogReport:

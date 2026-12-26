@@ -40,6 +40,17 @@ def test_anilist_sync_is_idempotent(tmp_path: Path) -> None:
                                             "volumes": 10,
                                             "title": {"english": "Example Manga", "romaji": ""},
                                             "startDate": {"year": 2021},
+                                            "endDate": {"year": 2024},
+                                            "description": "<b>Test</b> synopsis.",
+                                            "genres": ["Drama", "Mystery"],
+                                            "staff": {
+                                                "edges": [
+                                                    {
+                                                        "role": "Story & Art",
+                                                        "node": {"name": {"full": "Author One"}},
+                                                    }
+                                                ]
+                                            },
                                             "coverImage": {"large": "https://img.example/m.jpg"},
                                         },
                                     }
@@ -59,6 +70,12 @@ def test_anilist_sync_is_idempotent(tmp_path: Path) -> None:
             assert first.added == ["Example Manga"]
             assert second.added == []
             assert second.existing == ["Example Manga"]
+            saved = repo.find_series_by_external_id("anilist", "777")
+            assert saved is not None
+            assert saved.authors == "Author One"
+            assert saved.genres == "Drama, Mystery"
+            assert saved.start_year == 2021 and saved.end_year == 2024
+            assert saved.synopsis == "Test synopsis."
 
     asyncio.run(run())
 

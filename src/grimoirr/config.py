@@ -77,9 +77,10 @@ class GrimoirrSettings(BaseSettings):
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
 
-    # Optional built-in HTTP Basic Auth
+    # Optional built-in Form Login (signed session cookie + HTTP Basic Auth fallback)
     auth_username: str | None = None
     auth_password: SecretStr | None = None
+    trusted_proxies: str = "127.0.0.1,::1,172.16.0.0/12"
 
     # Watchdog & automation scheduler defaults
     stalled_torrent_timeout_minutes: int = 120

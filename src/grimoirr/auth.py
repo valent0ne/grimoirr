@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+import ipaddress
 import time
 from collections import defaultdict, deque
 from functools import lru_cache
@@ -99,7 +100,7 @@ def authenticated_user(
 
     auth_hdr = request.headers.get("Authorization", "")
     if auth_hdr.startswith("Basic "):
-        ip = client_ip(request)
+        ip = client_ip(request, cfg.trusted_proxies)
         if limiter is not None and limiter.retry_after_seconds(ip) > 0:
             return None
         try:
@@ -116,17 +117,45 @@ def authenticated_user(
     return None
 
 
-def client_ip(request: Request) -> str:
-    """Extract client IP from X-Real-IP (set by nginx), X-Forwarded-For, or socket peer."""
+def _is_trusted_proxy(host: str | None, trusted_proxies: str) -> bool:
+    if not host or not trusted_proxies:
+        return False
+    try:
+        addr = ipaddress.ip_address(host.strip())
+    except ValueError:
+        return False
+    for entry in trusted_proxies.split(","):
+        token = entry.strip()
+        if not token:
+            continue
+        try:
+            if "/" in token:
+                if addr in ipaddress.ip_network(token, strict=False):
+                    return True
+            elif addr == ipaddress.ip_address(token):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def client_ip(request: Request, trusted_proxies: str = "127.0.0.1,::1,172.16.0.0/12") -> str:
+    """Extract client IP, trusting proxy headers only when socket peer is allowlisted."""
+    peer = request.client.host if request.client else None
+    if not _is_trusted_proxy(peer, trusted_proxies):
+        return peer or "unknown"
     real_ip = request.headers.get("X-Real-IP", "").strip()
     if real_ip:
         return real_ip
     xff = request.headers.get("X-Forwarded-For", "")
     if xff:
-        first = xff.split(",")[0].strip()
-        if first:
-            return first
-    return request.client.host if request.client else "unknown"
+        hops = [h.strip() for h in xff.split(",") if h.strip()]
+        for hop in reversed(hops):
+            if not _is_trusted_proxy(hop, trusted_proxies):
+                return hop
+        if hops:
+            return hops[0]
+    return peer or "unknown"
 
 
 class LoginRateLimiter:

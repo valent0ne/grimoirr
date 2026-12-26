@@ -17,6 +17,7 @@ from grimoirr.auth import (
     COOKIE_NAME,
     SESSION_TTL_SECONDS,
     LoginRateLimiter,
+    _is_trusted_proxy,
     auth_enabled,
     authenticated_user,
     client_ip,
@@ -62,8 +63,12 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
     application.state.login_limiter = login_limiter
 
     def _is_https(request: Request) -> bool:
-        proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
-        return proto == "https" or request.url.scheme == "https"
+        peer = request.client.host if request.client else None
+        if _is_trusted_proxy(peer, cfg.trusted_proxies):
+            proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+            if proto:
+                return proto == "https"
+        return request.url.scheme == "https"
 
     def _page_headers() -> dict[str, str]:
         return {
@@ -121,7 +126,7 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
     def auth_login(request: Request, payload: LoginPayload) -> JSONResponse:
         if not auth_enabled(cfg):
             return JSONResponse({"status": "ok", "auth": "disabled"})
-        ip = client_ip(request)
+        ip = client_ip(request, cfg.trusted_proxies)
         retry_after = login_limiter.retry_after_seconds(ip)
         if retry_after > 0:
             return JSONResponse(

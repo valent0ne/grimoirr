@@ -1,10 +1,13 @@
 """REST API endpoints for profiles, series, metadata, scoring, scanning, search, and scheduler."""
 
+import ipaddress
 import logging
 import os
 import stat
 import zipfile
+import zlib
 from pathlib import Path as StdPath
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
@@ -123,6 +126,37 @@ class SystemConfigResponse(BaseModel):
     has_telegram_bot_token: bool = False
 
 
+_BLOCKED_SYSTEM_ROOTS = frozenset({
+    "/", "/etc", "/proc", "/sys", "/dev", "/usr", "/bin", "/sbin", "/boot", "/var", "/lib", "/root",
+})
+_URL_SECRET_PAIRS: tuple[tuple[str, str, str], ...] = (
+    ("prowlarr_url", "prowlarr_api_key", "Prowlarr"),
+    ("sabnzbd_url", "sabnzbd_api_key", "SABnzbd"),
+    ("transmission_url", "transmission_password", "Transmission"),
+    ("komga_url", "komga_api_key", "Komga"),
+)
+
+
+def _url_origin(raw: str | None) -> tuple[str, str, int | None] | None:
+    if not raw:
+        return None
+    parsed = urlparse(raw)
+    if not parsed.hostname:
+        return None
+    default_port = 443 if parsed.scheme == "https" else 80
+    return (parsed.scheme.lower(), parsed.hostname.lower(), parsed.port or default_port)
+
+
+def _is_valid_cover_magic(data: bytes, ext: str) -> bool:
+    if ext in {".jpg", ".jpeg"}:
+        return data.startswith(b"\xff\xd8\xff")
+    if ext == ".png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext == ".webp":
+        return len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+    return False
+
+
 class SystemConfigUpdate(BaseModel):
     prowlarr_url: str | None = None
     prowlarr_api_key: str | None = None
@@ -153,8 +187,17 @@ class SystemConfigUpdate(BaseModel):
         cleaned = value.strip()
         if not cleaned:
             return None
-        if not cleaned.startswith(("http://", "https://")):
-            raise ValueError("URL must start with http:// or https://.")
+        parsed = urlparse(cleaned)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("URL must start with http:// or https:// and include a hostname.")
+        if parsed.username or parsed.password:
+            raise ValueError("URL must not contain embedded username or password.")
+        try:
+            ip = ipaddress.ip_address(parsed.hostname)
+        except ValueError:
+            ip = None
+        if ip is not None and ip.is_link_local:
+            raise ValueError("Link-local and metadata IP addresses are not allowed.")
         return cleaned
 
     @field_validator(
@@ -170,7 +213,15 @@ class SystemConfigUpdate(BaseModel):
         cleaned = value.strip()
         if not cleaned or "\x00" in cleaned:
             raise ValueError("Storage path must not be blank or contain null bytes.")
-        return cleaned
+        p = StdPath(cleaned)
+        if not p.is_absolute():
+            raise ValueError("Storage path must be absolute.")
+        if ".." in p.parts:
+            raise ValueError("Storage path must not contain '..'.")
+        norm = str(p).rstrip("/") or "/"
+        if norm in _BLOCKED_SYSTEM_ROOTS:
+            raise ValueError("System root directories are not allowed as storage paths.")
+        return norm
 
 
 def _build_system_config_response(cfg: GrimoirrSettings) -> SystemConfigResponse:
@@ -430,7 +481,11 @@ def update_series(request: Request, series_id: int, payload: SeriesUpdate) -> Se
             status_code=status.HTTP_409_CONFLICT,
             detail="A series with that folder already exists for this media type.",
         ) from None
-    assert updated is not None
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
     return updated
 
 
@@ -504,8 +559,20 @@ async def search_series(
     try:
         if volume is not None:
             candidates = await client.search(f"{series.title} v{volume:02d}")
-            if not candidates:
-                candidates = await client.search(series.title)
+            ranked = _scorer.rank(candidates, profile, expected_title=series.title)
+            matched = [r for r in ranked if r.accepted and volume in r.parsed.volumes]
+            if matched:
+                return matched
+            broad_candidates = await client.search(series.title)
+            if broad_candidates:
+                seen_keys = {
+                    (c.guid, c.indexer_id, c.title) for c in candidates
+                }
+                for bc in broad_candidates:
+                    key = (bc.guid, bc.indexer_id, bc.title)
+                    if key not in seen_keys:
+                        candidates.append(bc)
+                        seen_keys.add(key)
         else:
             candidates = await client.search(series.title)
     except httpx.TimeoutException:
@@ -684,17 +751,41 @@ def update_system_config(
     repo = _repo(request)
     sent = payload.model_fields_set
 
+    # Prevent silent secret exfiltration if an integration URL origin changes without new secret
+    for url_field, secret_field, label in _URL_SECRET_PAIRS:
+        if url_field not in sent:
+            continue
+        new_url = getattr(payload, url_field)
+        new_origin = _url_origin(new_url)
+        old_origin = _url_origin(getattr(cfg, url_field))
+        has_existing_secret = bool(getattr(cfg, secret_field))
+        new_secret = getattr(payload, secret_field) if secret_field in sent else None
+        has_new_secret = isinstance(new_secret, str) and bool(new_secret.strip())
+        if (
+            new_origin is not None
+            and new_origin != old_origin
+            and has_existing_secret
+            and not has_new_secret
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Changing {label} URL requires re-entering its secret.",
+            )
+
+    to_persist: dict[str, str] = {}
+    updates: list[tuple[str, object]] = []
+
     for field in EDITABLE_URL_FIELDS + EDITABLE_STR_FIELDS:
         if field not in sent:
             continue
         raw = getattr(payload, field)
         cleaned = raw.strip() if isinstance(raw, str) else ""
         if field == "transmission_labels":
-            setattr(cfg, field, cleaned)
-            repo.set_setting(f"{SETTINGS_KEY_PREFIX}{field}", cleaned)
+            updates.append((field, cleaned))
+            to_persist[f"{SETTINGS_KEY_PREFIX}{field}"] = cleaned
         else:
-            setattr(cfg, field, cleaned or None)
-            repo.set_setting(f"{SETTINGS_KEY_PREFIX}{field}", cleaned)
+            updates.append((field, cleaned or None))
+            to_persist[f"{SETTINGS_KEY_PREFIX}{field}"] = cleaned
 
     for field in EDITABLE_BOOL_FIELDS:
         if field not in sent:
@@ -702,8 +793,8 @@ def update_system_config(
         val = getattr(payload, field)
         if val is None:
             continue
-        setattr(cfg, field, bool(val))
-        repo.set_setting(f"{SETTINGS_KEY_PREFIX}{field}", "true" if val else "false")
+        updates.append((field, bool(val)))
+        to_persist[f"{SETTINGS_KEY_PREFIX}{field}"] = "true" if val else "false"
 
     for field in EDITABLE_PATH_FIELDS:
         if field not in sent:
@@ -711,8 +802,8 @@ def update_system_config(
         raw = getattr(payload, field)
         if raw is None:
             continue
-        setattr(cfg, field, StdPath(raw))
-        repo.set_setting(f"{SETTINGS_KEY_PREFIX}{field}", raw)
+        updates.append((field, StdPath(raw)))
+        to_persist[f"{SETTINGS_KEY_PREFIX}{field}"] = raw
 
     for field in EDITABLE_SECRET_FIELDS:
         if field not in sent:
@@ -720,8 +811,12 @@ def update_system_config(
         raw = getattr(payload, field)
         if isinstance(raw, str) and raw.strip():
             secret = raw.strip()
-            setattr(cfg, field, SecretStr(secret))
-            repo.set_setting(f"{SETTINGS_KEY_PREFIX}{field}", secret)
+            updates.append((field, SecretStr(secret)))
+            to_persist[f"{SETTINGS_KEY_PREFIX}{field}"] = secret
+
+    repo.set_settings_bulk(to_persist)
+    for field, value in updates:
+        setattr(cfg, field, value)
 
     return _build_system_config_response(cfg)
 
@@ -1108,19 +1203,27 @@ async def refresh_series_metadata(request: Request, series_id: int) -> SeriesRes
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"No metadata match found for '{series.title}'.",
         )
-    chosen = next(
-        (m for m in matches if series.external_id and m.external_id == series.external_id),
-        matches[0],
-    )
-    patch_data: dict[str, object] = {
-        "synopsis": chosen.synopsis,
-        "authors": chosen.authors,
-        "publisher": chosen.publisher,
-        "start_year": chosen.start_year or chosen.year,
-        "end_year": chosen.end_year,
-        "publication_status": chosen.publication_status or chosen.status,
-        "genres": chosen.genres,
-    }
+    if series.external_id:
+        chosen = next((m for m in matches if m.external_id == series.external_id), None)
+        if chosen is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Linked metadata ID '{series.external_id}' not found in search results.",
+            )
+    else:
+        chosen = matches[0]
+    patch_data: dict[str, object] = {}
+    for key, val in (
+        ("synopsis", chosen.synopsis),
+        ("authors", chosen.authors),
+        ("publisher", chosen.publisher),
+        ("start_year", chosen.start_year or chosen.year),
+        ("end_year", chosen.end_year),
+        ("publication_status", chosen.publication_status or chosen.status),
+        ("genres", chosen.genres),
+    ):
+        if val is not None:
+            patch_data[key] = val
     if not series.external_provider:
         patch_data["external_provider"] = chosen.provider
     if not series.external_id:
@@ -1130,7 +1233,11 @@ async def refresh_series_metadata(request: Request, series_id: int) -> SeriesRes
     if series.total_volumes is None and chosen.volume_count:
         patch_data["total_volumes"] = chosen.volume_count
     updated = repo.update_series(series_id, SeriesUpdate.model_validate(patch_data))
-    assert updated is not None
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
     return updated
 
 
@@ -1292,10 +1399,13 @@ def _extract_cover_from_folder(folder: os.PathLike[str] | str) -> tuple[bytes, s
     for cbz_path in cbz_files[:3]:
         try:
             with zipfile.ZipFile(cbz_path) as zf:
+                entries = zf.infolist()
+                if len(entries) > 2000:
+                    continue
                 images = sorted(
                     (
                         info
-                        for info in zf.infolist()
+                        for info in entries
                         if not info.is_dir()
                         and not info.filename.startswith("__MACOSX/")
                         and "/." not in f"/{info.filename}"
@@ -1306,13 +1416,26 @@ def _extract_cover_from_folder(folder: os.PathLike[str] | str) -> tuple[bytes, s
                 if not images:
                     continue
                 first = images[0]
+                if first.file_size > _MAX_COVER_BYTES:
+                    continue
                 ext = os.path.splitext(first.filename)[1].lower()
                 with zf.open(first) as src:
                     data = src.read(_MAX_COVER_BYTES + 1)
-                if not data or len(data) > _MAX_COVER_BYTES:
+                if (
+                    not data
+                    or len(data) > _MAX_COVER_BYTES
+                    or not _is_valid_cover_magic(data, ext)
+                ):
                     continue
                 return data, _IMAGE_MEDIA_TYPES[ext]
-        except (zipfile.BadZipFile, OSError, RuntimeError):
+        except (
+            zipfile.BadZipFile,
+            OSError,
+            RuntimeError,
+            zlib.error,
+            EOFError,
+            NotImplementedError,
+        ):
             continue
     return None
 
@@ -1339,7 +1462,10 @@ def get_series_cover(request: Request, series_id: int) -> Response:
     return Response(
         content=img_bytes,
         media_type=media_type,
-        headers={"Cache-Control": "private, max-age=86400"},
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
