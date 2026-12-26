@@ -3,7 +3,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from grimoirr.config import GrimoirrSettings
-from grimoirr.db.repository import DEFAULT_COMICS_PROFILE_ID
+from grimoirr.db.repository import DEFAULT_COMICS_PROFILE_ID, DEFAULT_MANGA_PROFILE_ID
 from grimoirr.main import create_app
 
 
@@ -606,3 +606,91 @@ def test_api_series_cover_extraction_and_404(tmp_path: Path) -> None:
         assert cov.content.startswith(b"\xff\xd8\xff\xe0")
         assert client.get(f"/api/v1/series/{s2['id']}/cover").status_code == 404
         assert client.get("/api/v1/series/9999/cover").status_code == 404
+
+
+def test_api_series_detail_monitor_and_delete_volume(tmp_path: Path) -> None:
+    import zipfile
+
+    comics = tmp_path / "comics"
+    manga = tmp_path / "manga"
+    sdir = manga / "DemoManga"
+    sdir.mkdir(parents=True)
+    vol1 = sdir / "DemoManga v01 (2024).cbz"
+    omni = sdir / "DemoManga Complete Omnibus (2024).cbz"
+    outside = tmp_path / "outside.cbz"
+    outside.write_bytes(b"keep-me")
+    link = sdir / "DemoManga v03 (2024).cbz"
+    link.symlink_to(outside)
+
+    for p in (vol1, omni):
+        with zipfile.ZipFile(p, "w") as zf:
+            zf.writestr("001.jpg", b"\xff\xd8\xff\xe0" + b"x" * 1_050_000)
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "detail.db",
+        comics_root=comics,
+        manga_root=manga,
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "DemoManga",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "total_volumes": 3,
+            },
+        ).json()
+        sid = s["id"]
+        assert client.post(f"/api/v1/series/{sid}/scan").status_code == 200
+
+        detail = client.get(f"/api/v1/series/{sid}")
+        assert detail.status_code == 200
+        body = detail.json()
+        assert body["series"]["id"] == sid
+        assert len(body["volumes"]) == 3
+        assert body["volumes"][0]["owned"] is True
+        assert body["volumes"][0]["monitored"] is True
+        assert body["volumes"][1]["owned"] is False
+        assert body["volumes"][1]["monitored"] is True
+        assert len(body["unnumbered_files"]) == 1
+        assert body["unnumbered_files"][0]["filename"] == omni.name
+
+        # Toggle volume 2 monitoring off and verify persistence
+        tog = client.patch(
+            f"/api/v1/series/{sid}/volumes/2/monitor",
+            json={"monitored": False},
+        )
+        assert tog.status_code == 200 and tog.json()["monitored"] is False
+        after_tog = client.get(f"/api/v1/series/{sid}").json()
+        assert after_tog["volumes"][1]["monitored"] is False
+
+        # Wrong series/volume -> 404
+        assert client.delete(f"/api/v1/series/{sid}/volumes/9999").status_code == 404
+        assert client.get("/api/v1/series/9999").status_code == 404
+
+        # Symlink target must be rejected with 422 without deleting outside file
+        from grimoirr.models import OwnedVolume
+
+        bad_vol = client.app.state.repo.add_owned_volume(
+            OwnedVolume(
+                series_id=sid,
+                volume_label="v03",
+                filename=link.name,
+                size_bytes=7,
+            )
+        )
+        sym_del = client.delete(f"/api/v1/series/{sid}/volumes/{bad_vol.id}")
+        assert sym_del.status_code == 422
+        assert outside.exists()
+
+        # Delete owned vol 1 removes file from disk and DB row
+        vol1_id = body["volumes"][0]["files"][0]["id"]
+        assert vol1.exists()
+        rem = client.delete(f"/api/v1/series/{sid}/volumes/{vol1_id}?delete_file=true")
+        assert rem.status_code == 204
+        assert not vol1.exists()
+        after_del = client.get(f"/api/v1/series/{sid}").json()
+        assert after_del["volumes"][0]["owned"] is False
+        assert after_del["volumes"][0]["files"] == []

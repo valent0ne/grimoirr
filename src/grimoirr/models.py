@@ -298,3 +298,27 @@ class SeriesResponse(BaseModel):
     cover_url: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class VolumeDetailItem(BaseModel):
+    """Per-volume status entry combining owned files and monitoring preference."""
+
+    volume_number: int
+    monitored: bool = True
+    owned: bool = False
+    files: list[OwnedVolume] = Field(default_factory=list)
+
+
+class SeriesDetailResponse(BaseModel):
+    """Full series detail payload including numbered volumes and unnumbered editions."""
+
+    series: SeriesResponse
+    profile_name: str
+    volumes: list[VolumeDetailItem] = Field(default_factory=list)
+    unnumbered_files: list[OwnedVolume] = Field(default_factory=list)
+
+
+class VolumeMonitorUpdate(BaseModel):
+    """Payload to toggle monitoring for an individual volume number."""
+
+    monitored: bool

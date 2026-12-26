@@ -12,6 +12,7 @@ from grimoirr.db.tables import (
     OwnedVolumeTable,
     QualityProfileTable,
     SeriesTable,
+    VolumeMonitorTable,
 )
 from grimoirr.models import (
     BlocklistEntry,
@@ -401,6 +402,54 @@ class GrimoirrRepository:
             )
             rows = session.scalars(stmt).all()
             return [OwnedVolume.model_validate(row) for row in rows]
+
+    def get_owned_volume(self, series_id: int, volume_id: int) -> OwnedVolume | None:
+        with self._session_factory() as session:
+            row = session.scalars(
+                select(OwnedVolumeTable).where(
+                    OwnedVolumeTable.id == volume_id,
+                    OwnedVolumeTable.series_id == series_id,
+                )
+            ).first()
+            return OwnedVolume.model_validate(row) if row is not None else None
+
+    def delete_owned_volume(self, series_id: int, volume_id: int) -> bool:
+        with self._session_factory() as session:
+            res = session.execute(
+                delete(OwnedVolumeTable).where(
+                    OwnedVolumeTable.id == volume_id,
+                    OwnedVolumeTable.series_id == series_id,
+                )
+            )
+            session.commit()
+            return (res.rowcount or 0) > 0
+
+    def get_volume_monitors(self, series_id: int) -> dict[int, bool]:
+        with self._session_factory() as session:
+            rows = session.execute(
+                select(VolumeMonitorTable.volume_number, VolumeMonitorTable.monitored).where(
+                    VolumeMonitorTable.series_id == series_id
+                )
+            ).all()
+            return {int(vol_num): bool(monitored) for vol_num, monitored in rows}
+
+    def set_volume_monitored(self, series_id: int, volume_number: int, monitored: bool) -> bool:
+        with self._session_factory() as session:
+            stmt = (
+                sqlite_insert(VolumeMonitorTable)
+                .values(
+                    series_id=series_id,
+                    volume_number=volume_number,
+                    monitored=monitored,
+                )
+                .on_conflict_do_update(
+                    index_elements=["series_id", "volume_number"],
+                    set_={"monitored": monitored},
+                )
+            )
+            session.execute(stmt)
+            session.commit()
+            return True
 
     def list_blocklist(self, limit: int = 200) -> list[BlocklistEntry]:
         with self._session_factory() as session:

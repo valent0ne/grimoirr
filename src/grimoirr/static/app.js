@@ -6,11 +6,13 @@ let seriesCache = [];
 let discoveredCache = [];
 let seriesAbortController = null;
 let activeTab = "library";
+let currentDetailSeriesId = null;
+let currentDetailData = null;
 const DEFAULT_PROFILE_IDS = new Set(["comics-collected-default", "manga-tankobon-default"]);
 const STATUS_LABELS = {
-  wanted: "Wanted (Auto-Search)",
+  wanted: "Monitored",
   downloading: "Downloading",
-  complete: "Complete",
+  complete: "Unmonitored",
   manual_required: "Manual Action",
 };
 const ICONS = {
@@ -19,7 +21,41 @@ const ICONS = {
   search: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
   edit: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`,
   remove: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
+  bookmarkOn: `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
+  bookmarkOff: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
+  back: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>`,
 };
+
+function isSeriesMonitored(status) {
+  return status === "wanted" || status === "downloading";
+}
+
+function renderLiveBadge(status) {
+  if (status === "downloading") {
+    return `<span class="live-pill live-pill-downloading">Downloading</span>`;
+  }
+  if (status === "manual_required") {
+    return `<span class="live-pill live-pill-manual_required">Manual Action</span>`;
+  }
+  return "";
+}
+
+function wireCoverImages(root) {
+  root.querySelectorAll("img.cover-img").forEach((img) => {
+    img.addEventListener("error", () => {
+      const fb = img.dataset.fallbackCover;
+      if (fb && img.src !== fb) {
+        img.dataset.fallbackCover = "";
+        img.src = fb;
+        return;
+      }
+      img.classList.add("cover-missing");
+    });
+    img.addEventListener("load", () => {
+      img.classList.add("cover-loaded");
+    });
+  });
+}
 
 function statusLabel(value) {
   return STATUS_LABELS[value] || value;
@@ -313,35 +349,31 @@ function renderSeriesList() {
       const compatibleProfiles = profilesCache.filter((p) => p.media_type === s.media_type);
       const safeFallback =
         s.cover_url && s.cover_url.startsWith("https://") ? s.cover_url : "";
+      const monitored = isSeriesMonitored(s.status);
       return `
       <div class="card series-card" data-series-id="${s.id}">
         <div class="series-top">
-          <div class="cover-box" data-initials="${escapeHtml(getInitials(s.title))}">
+          <div class="cover-box cover-box-btn" data-action="open-detail" data-id="${s.id}" role="button" tabindex="0" aria-label="Open ${escapeHtml(s.title)} details" data-initials="${escapeHtml(getInitials(s.title))}">
             <img class="cover-img" src="/api/v1/series/${s.id}/cover" alt="${escapeHtml(s.title)} cover" loading="lazy" data-fallback-cover="${escapeHtml(safeFallback)}" />
             <span class="cover-fallback" aria-hidden="true">${escapeHtml(getInitials(s.title))}</span>
           </div>
           <div class="series-meta">
             <div class="card-title-row">
-              <h3>${escapeHtml(s.title)}</h3>
+              <h3><button type="button" class="series-title-btn" data-action="open-detail" data-id="${s.id}">${escapeHtml(s.title)}</button></h3>
               <span class="badge">${escapeHtml(volText)}</span>
             </div>
             <p class="muted series-sub">${escapeHtml(s.media_type === "comics" ? "Comics" : "Manga")}${s.external_provider ? ` · ${escapeHtml(s.external_provider)}` : ""}</p>
-            <label class="inline-status" title="Controls automatic searching: Wanted searches for new volumes; Complete stops searching.">
-              <span class="status-dot status-dot-${escapeHtml(s.status)}" aria-hidden="true"></span>
-              <span class="sr-only">Monitoring status</span>
-              <select data-action="status" data-id="${s.id}">
-                ${Object.entries(STATUS_LABELS)
-                  .map(
-                    ([st, label]) =>
-                      `<option value="${st}"${s.status === st ? " selected" : ""}>${escapeHtml(label)}</option>`
-                  )
-                  .join("")}
-              </select>
-            </label>
+            <div class="series-status-row">
+              <button type="button" class="monitor-toggle${monitored ? " is-monitored" : ""}" data-action="toggle-monitor" data-id="${s.id}" data-status="${escapeHtml(s.status)}" title="${monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}">
+                ${monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
+                <span>${monitored ? "Monitored" : "Unmonitored"}</span>
+              </button>
+              ${renderLiveBadge(s.status)}
+            </div>
           </div>
         </div>
         <div class="icon-actions" role="group" aria-label="Actions for ${escapeHtml(s.title)}">
-          <button type="button" class="btn icon-btn" data-action="volumes" data-id="${s.id}" title="Owned volumes" aria-label="Owned volumes">${ICONS.volumes}</button>
+          <button type="button" class="btn icon-btn" data-action="open-detail" data-id="${s.id}" title="Series details &amp; volumes" aria-label="Series details and volumes">${ICONS.volumes}</button>
           <button type="button" class="btn icon-btn" data-action="scan" data-id="${s.id}" title="Scan folder" aria-label="Scan folder">${ICONS.scan}</button>
           <button type="button" class="btn icon-btn" data-action="search" data-id="${s.id}" title="Search releases" aria-label="Search releases">${ICONS.search}</button>
           <button type="button" class="btn icon-btn" data-action="edit" data-id="${s.id}" title="Edit series" aria-label="Edit series">${ICONS.edit}</button>
@@ -375,20 +407,7 @@ function renderSeriesList() {
       </div>`;
     })
     .join("");
-  el.querySelectorAll("img.cover-img").forEach((img) => {
-    img.addEventListener("error", () => {
-      const fb = img.dataset.fallbackCover;
-      if (fb && img.src !== fb) {
-        img.dataset.fallbackCover = "";
-        img.src = fb;
-        return;
-      }
-      img.classList.add("cover-missing");
-    });
-    img.addEventListener("load", () => {
-      img.classList.add("cover-loaded");
-    });
-  });
+  wireCoverImages(el);
 }
 
 async function loadSeries() {
@@ -450,11 +469,219 @@ function renderSearchDrawer(id, drawer, results, showAll = false) {
     : `${closeBtn}<p class="muted">No releases returned by Prowlarr.</p>`;
 }
 
+function renderVolumeFileRow(seriesId, f) {
+  return `<div class="vol-file-item">
+    <div class="vol-file-meta">
+      <div>${escapeHtml(f.filename)}</div>
+      <div class="vol-file-sub">${escapeHtml(f.edition_tier)} · ${escapeHtml(f.archive_format)} · score ${f.score} · ${formatBytes(f.size_bytes)}</div>
+    </div>
+    <button type="button" class="btn small danger" data-detail-action="delete-volume" data-series-id="${seriesId}" data-volume-id="${f.id}" data-filename="${escapeHtml(f.filename)}" title="Delete file from disk and database" aria-label="Delete ${escapeHtml(f.filename)}">${ICONS.remove}</button>
+  </div>`;
+}
+
+function renderSeriesDetail(detail) {
+  currentDetailData = detail;
+  const container = document.getElementById("series-detail-view");
+  const s = detail.series;
+  const monitored = isSeriesMonitored(s.status);
+  const volText = s.total_volumes
+    ? `${s.owned_volumes} / ${s.total_volumes} vols`
+    : `${s.owned_volumes} owned`;
+  const compatibleProfiles = profilesCache.filter((p) => p.media_type === s.media_type);
+  const safeFallback =
+    s.cover_url && s.cover_url.startsWith("https://") ? s.cover_url : "";
+  const vols = detail.volumes || [];
+  const unnumbered = detail.unnumbered_files || [];
+  const ownedCount = vols.filter((v) => v.owned).length;
+  const missingCount = vols.length - ownedCount;
+
+  container.innerHTML = `
+    <div class="detail-topbar">
+      <button type="button" class="btn small" data-detail-action="back">${ICONS.back} <span>Back to Library</span></button>
+    </div>
+    <div class="card detail-header-card">
+      <div class="detail-header">
+        <div class="cover-box detail-cover" data-initials="${escapeHtml(getInitials(s.title))}">
+          <img class="cover-img" src="/api/v1/series/${s.id}/cover" alt="${escapeHtml(s.title)} cover" data-fallback-cover="${escapeHtml(safeFallback)}" />
+          <span class="cover-fallback" aria-hidden="true">${escapeHtml(getInitials(s.title))}</span>
+        </div>
+        <div class="detail-info">
+          <h2>${escapeHtml(s.title)}</h2>
+          <div class="detail-meta-row">
+            <span class="badge">${escapeHtml(s.media_type === "comics" ? "Comics" : "Manga")}</span>
+            <span class="badge">${escapeHtml(detail.profile_name || s.profile_id)}</span>
+            <span class="badge">${escapeHtml(volText)}</span>
+            ${s.external_provider ? `<span class="badge">${escapeHtml(s.external_provider)}</span>` : ""}
+            <button type="button" class="monitor-toggle${monitored ? " is-monitored" : ""}" data-detail-action="toggle-monitor" data-status="${escapeHtml(s.status)}" title="${monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}">
+              ${monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
+              <span>${monitored ? "Monitored" : "Unmonitored"}</span>
+            </button>
+            ${renderLiveBadge(s.status)}
+          </div>
+          <p class="muted detail-folder">Folder: <code>${escapeHtml(s.folder_name)}</code></p>
+          <div class="detail-actions">
+            <button type="button" class="btn small" data-detail-action="scan">${ICONS.scan} Scan Folder</button>
+            <button type="button" class="btn small primary" data-detail-action="search">${ICONS.search} Search Releases</button>
+            <button type="button" class="btn small" data-detail-action="edit">${ICONS.edit} Edit Series</button>
+            <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}">${ICONS.remove} Remove Series</button>
+          </div>
+        </div>
+      </div>
+      <form class="card-drawer hidden" id="detail-edit-form">
+        <div class="form-grid">
+          <label>Profile
+            <select name="profile_id">
+              ${compatibleProfiles
+                .map(
+                  (p) =>
+                    `<option value="${escapeHtml(p.id)}"${p.id === s.profile_id ? " selected" : ""}>${escapeHtml(p.name)}</option>`
+                )
+                .join("")}
+            </select>
+          </label>
+          <label>Total Volumes
+            <input name="total_volumes" type="number" min="1" value="${s.total_volumes ?? ""}" />
+          </label>
+          <label>Folder Name
+            <input name="folder_name" value="${escapeHtml(s.folder_name)}" />
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn small primary">Save</button>
+          <button type="button" class="btn small" data-detail-action="cancel-edit">Cancel</button>
+        </div>
+      </form>
+      <div class="card-drawer hidden" id="detail-search-drawer"></div>
+    </div>
+
+    <div class="card">
+      <div class="drawer-head">
+        <h3>Volumes (${ownedCount} owned · ${missingCount} missing)</h3>
+      </div>
+      ${
+        vols.length
+          ? `<div class="table-wrap"><table><thead><tr><th>Mon.</th><th>Volume</th><th>Status</th><th>Files</th></tr></thead><tbody>${vols
+              .map(
+                (v) => `<tr>
+                <td>
+                  <button type="button" class="vol-monitor-btn${v.monitored ? " is-monitored" : ""}" data-detail-action="toggle-vol-monitor" data-volume-number="${v.volume_number}" data-monitored="${v.monitored ? "true" : "false"}" title="${v.monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}" aria-label="${v.monitored ? "Unmonitor" : "Monitor"} Volume ${v.volume_number}">
+                    ${v.monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
+                  </button>
+                </td>
+                <td><strong>Vol. ${String(v.volume_number).padStart(2, "0")}</strong></td>
+                <td><span class="badge ${v.owned ? "vol-status-owned" : "vol-status-missing"}">${v.owned ? "Owned" : "Missing"}</span></td>
+                <td>${
+                  v.files && v.files.length
+                    ? `<div class="vol-file-list">${v.files.map((f) => renderVolumeFileRow(s.id, f)).join("")}</div>`
+                    : `<span class="muted">—</span>`
+                }</td>
+              </tr>`
+              )
+              .join("")}</tbody></table></div>`
+          : `<p class="muted">No numbered volumes known yet. Set <strong>Total Volumes</strong> in Edit Series or click <strong>Scan Folder</strong>.</p>`
+      }
+    </div>
+
+    ${
+      unnumbered.length
+        ? `<div class="card">
+            <h3>Collected / Unnumbered Files (${unnumbered.length})</h3>
+            <div class="vol-file-list">${unnumbered.map((f) => renderVolumeFileRow(s.id, f)).join("")}</div>
+          </div>`
+        : ""
+    }
+  `;
+  wireCoverImages(container);
+}
+
+async function openSeriesDetail(seriesId, { updateHash = true } = {}) {
+  const id = Number(seriesId);
+  if (!Number.isInteger(id) || id <= 0) return;
+  currentDetailSeriesId = id;
+  if (updateHash) {
+    window.location.hash = `#series/${id}`;
+  }
+  document.getElementById("library-list-view").classList.add("hidden");
+  const container = document.getElementById("series-detail-view");
+  container.classList.remove("hidden");
+  container.innerHTML = `<div class="card"><p class="muted">Loading series details…</p></div>`;
+  try {
+    const detail = await api(`/api/v1/series/${id}`);
+    if (currentDetailSeriesId !== id) return;
+    renderSeriesDetail(detail);
+  } catch (err) {
+    showToast(`Failed to load series: ${err.message}`, "error");
+    closeSeriesDetail({ updateHash });
+  }
+}
+
+function closeSeriesDetail({ updateHash = true } = {}) {
+  currentDetailSeriesId = null;
+  currentDetailData = null;
+  document.getElementById("series-detail-view").classList.add("hidden");
+  document.getElementById("library-list-view").classList.remove("hidden");
+  if (updateHash && window.location.hash.startsWith("#series/")) {
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+}
+
+function syncRouteFromHash() {
+  const m = /^#series\/(\d+)$/.exec(window.location.hash || "");
+  if (m) {
+    const id = Number(m[1]);
+    if (activeTab !== "library") {
+      document.querySelectorAll(".tab").forEach((b) => {
+        const isLib = b.dataset.tab === "library";
+        b.classList.toggle("active", isLib);
+        b.setAttribute("aria-selected", String(isLib));
+      });
+      document.querySelectorAll(".panel").forEach((p) => {
+        p.classList.toggle("active", p.id === "tab-library");
+      });
+      activeTab = "library";
+    }
+    openSeriesDetail(id, { updateHash: false });
+  } else if (currentDetailSeriesId !== null) {
+    closeSeriesDetail({ updateHash: false });
+  }
+}
+
+async function toggleSeriesMonitoring(id, currentStatus, btn) {
+  const nextStatus = isSeriesMonitored(currentStatus) ? "complete" : "wanted";
+  if (btn) btn.disabled = true;
+  try {
+    await api(`/api/v1/series/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    showToast(
+      `Monitoring set to "${nextStatus === "wanted" ? "Monitored" : "Unmonitored"}".`,
+      "success"
+    );
+    await loadSeries();
+    if (currentDetailSeriesId === id) {
+      await openSeriesDetail(id, { updateHash: false });
+    }
+  } catch (err) {
+    showToast(`Status update failed: ${err.message}`, "error");
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function handleSeriesAction(btn) {
   const action = btn.dataset.action;
   const id = Number(btn.dataset.id);
   const drawer = document.getElementById(`drawer-${id}`);
   const editForm = document.getElementById(`edit-${id}`);
+
+  if (action === "open-detail") {
+    await openSeriesDetail(id);
+    return;
+  }
+  if (action === "toggle-monitor") {
+    await toggleSeriesMonitoring(id, btn.dataset.status, btn);
+    return;
+  }
 
   if (action === "close-drawer") {
     drawer.classList.add("hidden");
@@ -619,6 +846,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
     document.getElementById(`tab-${activeTab}`).classList.add("active");
     if (activeTab === "history") loadHistory();
     if (activeTab === "system") loadSystemTab();
+    if (activeTab === "library") closeSeriesDetail();
   });
 });
 
@@ -837,26 +1065,200 @@ anilistForm.addEventListener("submit", async (e) => {
 
 // Series actions & inline edit
 document.getElementById("series-list").addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-action]");
-  if (btn) handleSeriesAction(btn);
-});
-document.getElementById("series-list").addEventListener("change", async (e) => {
-  const sel = e.target.closest("select[data-action='status']");
-  if (!sel) return;
-  const id = Number(sel.dataset.id);
-  sel.disabled = true;
-  try {
-    await api(`/api/v1/series/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ status: sel.value }),
-    });
-    showToast(`Monitoring set to "${statusLabel(sel.value)}".`, "success");
-    await loadSeries();
-  } catch (err) {
-    showToast(`Status update failed: ${err.message}`, "error");
-    await loadSeries();
+  const trigger = e.target.closest("[data-action]");
+  if (trigger && (trigger.tagName === "BUTTON" || trigger.dataset.action === "open-detail")) {
+    handleSeriesAction(trigger);
   }
 });
+document.getElementById("series-list").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const box = e.target.closest(".cover-box-btn[data-action='open-detail']");
+  if (!box) return;
+  e.preventDefault();
+  openSeriesDetail(Number(box.dataset.id));
+});
+
+// Series detail view actions
+document.getElementById("series-detail-view").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-detail-action], button[data-action]");
+  if (!btn) return;
+  if (btn.dataset.action === "grab" && currentDetailSeriesId) {
+    btn.disabled = true;
+    try {
+      await api(`/api/v1/series/${currentDetailSeriesId}/grab`, {
+        method: "POST",
+        body: JSON.stringify({
+          guid: btn.dataset.guid,
+          indexer_id: Number(btn.dataset.indexerId),
+          title: btn.dataset.title,
+          protocol: btn.dataset.protocol || "usenet",
+        }),
+      });
+      showToast(`Grabbed "${btn.dataset.title}" — marked downloading.`, "success");
+      await Promise.all([loadSeries(), openSeriesDetail(currentDetailSeriesId, { updateHash: false })]);
+    } catch (err) {
+      showToast(`Grab failed: ${err.message}`, "error");
+      btn.disabled = false;
+    }
+    return;
+  }
+  if (btn.dataset.action === "close-drawer") {
+    const drawer = document.getElementById("detail-search-drawer");
+    if (drawer) drawer.classList.add("hidden");
+    return;
+  }
+  if (btn.dataset.action === "search-all") {
+    const drawer = document.getElementById("detail-search-drawer");
+    if (drawer && drawer._searchResults && currentDetailSeriesId) {
+      renderSearchDrawer(currentDetailSeriesId, drawer, drawer._searchResults, true);
+    }
+    return;
+  }
+  const action = btn.dataset.detailAction;
+  const id = currentDetailSeriesId;
+  if (action === "back") {
+    closeSeriesDetail();
+    return;
+  }
+  if (!id) return;
+  if (action === "toggle-monitor") {
+    await toggleSeriesMonitoring(id, btn.dataset.status, btn);
+    return;
+  }
+  if (action === "edit") {
+    const form = document.getElementById("detail-edit-form");
+    if (form) form.classList.toggle("hidden");
+    return;
+  }
+  if (action === "cancel-edit") {
+    const form = document.getElementById("detail-edit-form");
+    if (form) form.classList.add("hidden");
+    return;
+  }
+  if (action === "scan") {
+    btn.disabled = true;
+    try {
+      const res = await api(`/api/v1/series/${id}/scan`, { method: "POST" });
+      showToast(
+        `Scan complete: ${res.scanned_files} found, ${res.added_files} added (${res.total_volumes_owned} total).`,
+        "success"
+      );
+      await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
+    } catch (err) {
+      showToast(`Scan failed: ${err.message}`, "error");
+      btn.disabled = false;
+    }
+    return;
+  }
+  if (action === "search") {
+    btn.disabled = true;
+    try {
+      const results = await api(`/api/v1/series/${id}/search`, { method: "POST" });
+      const drawer = document.getElementById("detail-search-drawer");
+      if (drawer) renderSearchDrawer(id, drawer, results, false);
+    } catch (err) {
+      showToast(`Search failed: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+  if (action === "remove") {
+    const title = btn.dataset.title || `series #${id}`;
+    if (!window.confirm(`Remove "${title}" from tracking?`)) return;
+    btn.disabled = true;
+    try {
+      await api(`/api/v1/series/${id}`, { method: "DELETE" });
+      showToast(`Removed "${title}".`, "success");
+      closeSeriesDetail();
+      await loadSeries();
+    } catch (err) {
+      showToast(`Remove failed: ${err.message}`, "error");
+      btn.disabled = false;
+    }
+    return;
+  }
+  if (action === "toggle-vol-monitor") {
+    const volNum = Number(btn.dataset.volumeNumber);
+    const nextMonitored = btn.dataset.monitored !== "true";
+    btn.disabled = true;
+    try {
+      await api(`/api/v1/series/${id}/volumes/${volNum}/monitor`, {
+        method: "PATCH",
+        body: JSON.stringify({ monitored: nextMonitored }),
+      });
+      btn.dataset.monitored = String(nextMonitored);
+      btn.classList.toggle("is-monitored", nextMonitored);
+      btn.innerHTML = nextMonitored ? ICONS.bookmarkOn : ICONS.bookmarkOff;
+      btn.title = nextMonitored
+        ? "Monitored: click to unmonitor"
+        : "Unmonitored: click to monitor";
+      btn.setAttribute(
+        "aria-label",
+        `${nextMonitored ? "Unmonitor" : "Monitor"} Volume ${volNum}`
+      );
+      showToast(
+        `Vol. ${String(volNum).padStart(2, "0")} ${nextMonitored ? "monitored" : "unmonitored"}.`,
+        "success"
+      );
+    } catch (err) {
+      showToast(`Monitor update failed: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+  if (action === "delete-volume") {
+    const volId = Number(btn.dataset.volumeId);
+    const filename = btn.dataset.filename || `volume #${volId}`;
+    if (
+      !window.confirm(
+        `Permanently delete "${filename}" from disk and remove it from Grimoirr? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    btn.disabled = true;
+    try {
+      await api(`/api/v1/series/${id}/volumes/${volId}?delete_file=true`, {
+        method: "DELETE",
+      });
+      showToast(`Deleted "${filename}".`, "success");
+      await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
+    } catch (err) {
+      showToast(`Delete failed: ${err.message}`, "error");
+      btn.disabled = false;
+    }
+  }
+});
+
+document.getElementById("series-detail-view").addEventListener("submit", async (e) => {
+  if (e.target.id !== "detail-edit-form" || !currentDetailSeriesId) return;
+  e.preventDefault();
+  const form = e.target;
+  const totalRaw = form.elements.total_volumes.value.trim();
+  const submitBtn = form.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
+  const payload = {
+    profile_id: form.elements.profile_id.value,
+    folder_name: form.elements.folder_name.value.trim() || null,
+    total_volumes: totalRaw ? Number(totalRaw) : null,
+  };
+  try {
+    await api(`/api/v1/series/${currentDetailSeriesId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    showToast("Series updated.", "success");
+    await Promise.all([loadSeries(), openSeriesDetail(currentDetailSeriesId, { updateHash: false })]);
+  } catch (err) {
+    showToast(`Update failed: ${err.message}`, "error");
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+});
+
+window.addEventListener("hashchange", syncRouteFromHash);
 document.getElementById("series-list").addEventListener("submit", async (e) => {
   const form = e.target.closest("form[data-series-edit]");
   if (!form) return;
@@ -1224,4 +1626,5 @@ async function loadAuthStatus() {
 (async () => {
   await Promise.allSettled([loadHealth(), loadAuthStatus(), loadSchedulerStatus(), loadProfiles()]);
   await loadSeries();
+  syncRouteFromHash();
 })();
