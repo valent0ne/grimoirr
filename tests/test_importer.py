@@ -268,3 +268,4 @@ def test_importer_zip_bomb_cap_move_self_guard_and_pdf_wrapper(tmp_path: Path) -
     )
     r_pdf = importer_big.import_path(series.id, pdf_zip, mode=ImportMode.COPY)
     assert r_pdf.imported_files == ["Book.pdf"]
+    assert ((dest_dir / "Book.pdf").stat().st_mode & 0o777) == 0o644
