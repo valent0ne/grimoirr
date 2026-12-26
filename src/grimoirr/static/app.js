@@ -7,7 +7,8 @@ let discoveredCache = [];
 let seriesAbortController = null;
 let activeTab = "library";
 let currentDetailSeriesId = null;
-let pendingMetadata = {};
+let addSearchType = "manga";
+let addSearchResults = [];
 const DEFAULT_PROFILE_IDS = new Set(["comics-collected-default", "manga-tankobon-default"]);
 const ICONS = {
   volumes: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
@@ -187,12 +188,6 @@ function showToast(message, type = "info") {
 }
 
 function syncProfileOptionsForType() {
-  const selectedType = document.getElementById("series-type").value;
-  const sel = document.getElementById("series-profile");
-  sel.innerHTML = profilesCache
-    .filter((p) => p.media_type === selectedType)
-    .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`)
-    .join("");
   document.getElementById("discover-comics-profile").innerHTML = profilesCache
     .filter((p) => p.media_type === "comics")
     .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`)
@@ -201,6 +196,15 @@ function syncProfileOptionsForType() {
     .filter((p) => p.media_type === "manga")
     .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`)
     .join("");
+  const manualTypeEl = document.getElementById("manual-series-type");
+  const manualProfEl = document.getElementById("manual-series-profile");
+  if (manualTypeEl && manualProfEl) {
+    const t = manualTypeEl.value;
+    manualProfEl.innerHTML = profilesCache
+      .filter((p) => p.media_type === t)
+      .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`)
+      .join("");
+  }
 }
 
 async function loadHealth() {
@@ -701,6 +705,7 @@ async function openSeriesDetail(seriesId, { updateHash = true } = {}) {
     window.scrollTo(0, 0);
   }
   document.getElementById("library-list-view").classList.add("hidden");
+  document.getElementById("add-series-view").classList.add("hidden");
   const container = document.getElementById("series-detail-view");
   container.classList.remove("hidden");
   container.innerHTML = `<div class="card"><p class="muted">Loading series details…</p></div>`;
@@ -717,16 +722,191 @@ async function openSeriesDetail(seriesId, { updateHash = true } = {}) {
 function closeSeriesDetail({ updateHash = true } = {}) {
   currentDetailSeriesId = null;
   document.getElementById("series-detail-view").classList.add("hidden");
+  document.getElementById("add-series-view").classList.add("hidden");
   document.getElementById("library-list-view").classList.remove("hidden");
-  if (updateHash && window.location.hash.startsWith("#series/")) {
+  if (
+    updateHash &&
+    (window.location.hash.startsWith("#series/") || window.location.hash === "#add")
+  ) {
     history.replaceState(null, "", window.location.pathname + window.location.search);
   }
 }
 
+function findTrackedMatch(match) {
+  const normTitle = String(match.title || "").trim().toLowerCase();
+  return seriesCache.find(
+    (s) =>
+      s.media_type === match.media_type &&
+      ((match.external_id &&
+        s.external_provider === match.provider &&
+        s.external_id === match.external_id) ||
+        s.title.trim().toLowerCase() === normTitle)
+  );
+}
+
+function renderAddSearchResults() {
+  const container = document.getElementById("add-search-results");
+  if (!container) return;
+  if (!addSearchResults.length) {
+    container.innerHTML = `<div class="card empty-state"><p class="muted">No matches found. Try a different title or use <strong>Add Manually</strong>.</p></div>`;
+    return;
+  }
+  const compatibleProfiles = profilesCache.filter((p) => p.media_type === addSearchType);
+  container.innerHTML = `<div class="add-results-list">${addSearchResults
+    .map((m, idx) => {
+      const existing = findTrackedMatch(m);
+      const safeCover = m.cover_url && m.cover_url.startsWith("https://") ? m.cover_url : "";
+      const spanText = formatReleaseSpan({
+        start_year: m.start_year || m.year,
+        end_year: m.end_year,
+        publication_status: m.publication_status || m.status,
+      });
+      const metaParts = [
+        m.authors ? escapeHtml(m.authors) : "",
+        m.publisher ? escapeHtml(m.publisher) : "",
+        spanText ? escapeHtml(spanText) : "",
+        m.volume_count ? `${escapeHtml(m.volume_count)} vols` : "",
+        formatPubStatus(m.publication_status || m.status)
+          ? escapeHtml(formatPubStatus(m.publication_status || m.status))
+          : "",
+      ].filter(Boolean);
+      const shortSyn = m.synopsis
+        ? m.synopsis.length > 220
+          ? `${m.synopsis.slice(0, 220).replace(/\s+\S*$/, "")}…`
+          : m.synopsis
+        : "";
+      return `
+      <div class="card add-result-card" data-result-idx="${idx}">
+        <div class="add-result-top">
+          <div class="cover-box add-result-cover">
+            ${safeCover ? `<img class="cover-img" src="${escapeHtml(safeCover)}" alt="${escapeHtml(m.title)} cover" loading="lazy" />` : ""}
+            <span class="cover-fallback" aria-hidden="true">${escapeHtml(getInitials(m.title))}</span>
+          </div>
+          <div class="add-result-info">
+            <div class="add-result-head">
+              <h3>${escapeHtml(m.title)}</h3>
+              <div class="add-result-actions">
+                ${
+                  existing
+                    ? `<span class="badge vol-status-owned">In Library</span><button type="button" class="btn small" data-add-action="open-existing" data-series-id="${existing.id}">Open Series</button>`
+                    : `<button type="button" class="btn small primary" data-add-action="toggle-config" data-idx="${idx}">Select</button>`
+                }
+              </div>
+            </div>
+            ${metaParts.length ? `<p class="detail-byline">${metaParts.join(" · ")}</p>` : ""}
+            ${m.genres ? `<div class="detail-genres">${m.genres.split(",").map((g) => g.trim()).filter(Boolean).map((g) => `<span class="genre-pill">${escapeHtml(g)}</span>`).join("")}</div>` : ""}
+            ${shortSyn ? `<p class="detail-synopsis">${escapeHtml(shortSyn)}</p>` : ""}
+          </div>
+        </div>
+        ${
+          existing
+            ? ""
+            : `<form class="add-result-config hidden" data-add-result-form="${idx}">
+                <div class="form-grid">
+                  <label>Quality Profile
+                    <select name="profile_id">
+                      ${compatibleProfiles
+                        .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`)
+                        .join("")}
+                    </select>
+                  </label>
+                  <label>Monitoring
+                    <select name="status">
+                      <option value="wanted">Monitored (Auto-Search)</option>
+                      <option value="complete">Unmonitored</option>
+                    </select>
+                  </label>
+                  <label>Folder Name (optional)
+                    <input name="folder_name" placeholder="${escapeHtml(m.title)}" />
+                  </label>
+                </div>
+                <div class="form-actions">
+                  <button type="button" class="btn small" data-add-action="cancel-config" data-idx="${idx}">Cancel</button>
+                  <button type="submit" class="btn small primary">Add Series</button>
+                </div>
+              </form>`
+        }
+      </div>`;
+    })
+    .join("")}</div>`;
+  wireCoverImages(container);
+}
+
+function renderAddSeriesPage() {
+  const container = document.getElementById("add-series-view");
+  const manualProfiles = profilesCache.filter((p) => p.media_type === addSearchType);
+  container.innerHTML = `
+    <div class="detail-topbar">
+      <button type="button" class="btn small" data-add-action="back">${ICONS.back}<span>Back to Library</span></button>
+    </div>
+    <div class="card">
+      <div class="drawer-head">
+        <h2 class="section-title">Add Series</h2>
+        <button type="button" class="btn small" id="toggle-manual-add-btn" aria-expanded="false" aria-controls="manual-add-form">Add Manually</button>
+      </div>
+      <div class="filters" role="group" aria-label="Search media type">
+        <button type="button" class="chip${addSearchType === "manga" ? " active" : ""}" aria-pressed="${addSearchType === "manga"}" data-add-type="manga">Manga (AniList)</button>
+        <button type="button" class="chip${addSearchType === "comics" ? " active" : ""}" aria-pressed="${addSearchType === "comics"}" data-add-type="comics">Comics (ComicVine)</button>
+      </div>
+      <form id="add-search-form" class="add-search-form">
+        <input id="add-search-input" type="search" required placeholder="Search ${addSearchType === "manga" ? "AniList" : "ComicVine"} by title…" aria-label="Search series title" />
+        <button type="submit" id="add-search-submit" class="btn primary">${ICONS.search}<span>Search</span></button>
+      </form>
+      <form id="manual-add-form" class="card-drawer hidden">
+        <div class="form-grid">
+          <label>Title <input id="manual-series-title" required placeholder="e.g. Saga" /></label>
+          <label>Type
+            <select id="manual-series-type">
+              <option value="manga"${addSearchType === "manga" ? " selected" : ""}>Manga</option>
+              <option value="comics"${addSearchType === "comics" ? " selected" : ""}>Comics</option>
+            </select>
+          </label>
+          <label>Quality Profile
+            <select id="manual-series-profile">
+              ${manualProfiles.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("")}
+            </select>
+          </label>
+          <label>Monitoring
+            <select id="manual-series-status">
+              <option value="wanted">Monitored (Auto-Search)</option>
+              <option value="complete">Unmonitored</option>
+            </select>
+          </label>
+          <label>Folder Name (optional)
+            <input id="manual-series-folder" placeholder="Defaults to title" />
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn small" data-add-action="cancel-manual">Cancel</button>
+          <button type="submit" id="manual-save-btn" class="btn small primary">Add Series</button>
+        </div>
+      </form>
+    </div>
+    <div id="add-search-results">
+      <div class="card empty-state"><p class="muted">Search by title above to browse results from AniList or ComicVine, then pick one to add.</p></div>
+    </div>
+  `;
+}
+
+function openAddSeriesView({ updateHash = true } = {}) {
+  currentDetailSeriesId = null;
+  if (updateHash) {
+    window.location.hash = "#add";
+    window.scrollTo(0, 0);
+  }
+  document.getElementById("library-list-view").classList.add("hidden");
+  document.getElementById("series-detail-view").classList.add("hidden");
+  const container = document.getElementById("add-series-view");
+  container.classList.remove("hidden");
+  renderAddSeriesPage();
+  const input = document.getElementById("add-search-input");
+  if (input) input.focus();
+}
+
 function syncRouteFromHash() {
-  const m = /^#series\/(\d+)$/.exec(window.location.hash || "");
-  if (m) {
-    const id = Number(m[1]);
+  const hash = window.location.hash || "";
+  const m = /^#series\/(\d+)$/.exec(hash);
+  if (m || hash === "#add") {
     if (activeTab !== "library") {
       document.querySelectorAll(".tab").forEach((b) => {
         const isLib = b.dataset.tab === "library";
@@ -738,8 +918,15 @@ function syncRouteFromHash() {
       });
       activeTab = "library";
     }
-    openSeriesDetail(id, { updateHash: false });
-  } else if (currentDetailSeriesId !== null) {
+    if (hash === "#add") {
+      openAddSeriesView({ updateHash: false });
+    } else {
+      openSeriesDetail(Number(m[1]), { updateHash: false });
+    }
+  } else if (
+    currentDetailSeriesId !== null ||
+    !document.getElementById("add-series-view").classList.contains("hidden")
+  ) {
     closeSeriesDetail({ updateHash: false });
   }
 }
@@ -1653,145 +1840,164 @@ document.getElementById("blocklist-list").addEventListener("click", async (e) =>
 });
 document.getElementById("refresh-history-btn").addEventListener("click", loadHistory);
 
-// Add Series modal & Metadata Lookup
-document.getElementById("series-type").addEventListener("change", () => {
-  syncProfileOptionsForType();
-  pendingMetadata = {};
-  document.getElementById("series-ext-provider").value = "";
-  document.getElementById("series-ext-id").value = "";
-  document.getElementById("series-cover-url").value = "";
-  document.getElementById("metadata-results").classList.add("hidden");
+// Add Series search-first page
+document.getElementById("toggle-add-btn").addEventListener("click", () => {
+  openAddSeriesView();
 });
-const toggleAddBtn = document.getElementById("toggle-add-btn");
-const addModal = document.getElementById("add-series-modal");
-const addForm = document.getElementById("add-form");
-const metadataResults = document.getElementById("metadata-results");
-function openAddSeriesModal() {
-  if (!addModal) return;
-  syncProfileOptionsForType();
-  if (typeof addModal.showModal === "function" && !addModal.open) {
-    addModal.showModal();
-  }
-  const titleEl = document.getElementById("series-title");
-  if (titleEl) titleEl.focus();
-}
-function closeAddSeriesModal() {
-  pendingMetadata = {};
-  metadataResults.classList.add("hidden");
-  document.getElementById("series-ext-provider").value = "";
-  document.getElementById("series-ext-id").value = "";
-  document.getElementById("series-cover-url").value = "";
-  if (addModal && addModal.open) addModal.close();
-}
-toggleAddBtn.addEventListener("click", openAddSeriesModal);
-document.getElementById("cancel-add-btn").addEventListener("click", closeAddSeriesModal);
-document.getElementById("close-add-modal-btn").addEventListener("click", closeAddSeriesModal);
-addModal.addEventListener("click", (e) => {
-  if (e.target === addModal) closeAddSeriesModal();
-});
-addModal.addEventListener("cancel", (e) => {
-  e.preventDefault();
-  closeAddSeriesModal();
-});
-document.getElementById("metadata-search-btn").addEventListener("click", async (e) => {
-  const query = document.getElementById("series-title").value.trim();
-  const mediaType = document.getElementById("series-type").value;
-  if (!query) {
-    showToast("Type a title first to search metadata.", "error");
+const addSeriesView = document.getElementById("add-series-view");
+addSeriesView.addEventListener("click", (e) => {
+  const typeChip = e.target.closest("button[data-add-type]");
+  if (typeChip) {
+    addSearchType = typeChip.dataset.addType;
+    addSearchResults = [];
+    addSeriesView.querySelectorAll("button[data-add-type]").forEach((c) => {
+      const active = c.dataset.addType === addSearchType;
+      c.classList.toggle("active", active);
+      c.setAttribute("aria-pressed", String(active));
+    });
+    const input = document.getElementById("add-search-input");
+    if (input) {
+      input.placeholder = `Search ${addSearchType === "manga" ? "AniList" : "ComicVine"} by title…`;
+      input.focus();
+    }
+    const resEl = document.getElementById("add-search-results");
+    if (resEl) {
+      resEl.innerHTML = `<div class="card empty-state"><p class="muted">Search by title above to browse results from ${addSearchType === "manga" ? "AniList" : "ComicVine"}.</p></div>`;
+    }
     return;
   }
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  try {
-    const matches = await api(
-      `/api/v1/metadata/search?query=${encodeURIComponent(query)}&media_type=${encodeURIComponent(mediaType)}`
-    );
-    metadataResults.classList.remove("hidden");
-    metadataResults.innerHTML = matches.length
-      ? matches
-          .slice(0, 8)
-          .map(
-            (m, i) => `<button type="button" class="meta-match" data-match-idx="${i}" data-title="${escapeHtml(m.title)}" data-provider="${escapeHtml(m.provider)}" data-ext-id="${escapeHtml(m.external_id)}" data-vols="${m.volume_count ?? ""}" data-cover="${escapeHtml(m.cover_url || "")}">
-              <strong>${escapeHtml(m.title)}</strong>
-              <span class="muted">${escapeHtml(m.provider)}${m.year ? ` · ${escapeHtml(m.year)}` : ""}${m.volume_count ? ` · ${escapeHtml(m.volume_count)} vols` : ""}${m.status ? ` · ${escapeHtml(m.status)}` : ""}</span>
-            </button>`
-          )
-          .join("")
-      : `<p class="muted">No metadata matches found.</p>`;
-    metadataResults._matches = matches.slice(0, 8);
-  } catch (err) {
-    showToast(`Metadata lookup failed: ${err.message}`, "error");
-  } finally {
-    btn.disabled = false;
+  const manualToggle = e.target.closest("#toggle-manual-add-btn");
+  if (manualToggle) {
+    const mf = document.getElementById("manual-add-form");
+    if (mf) {
+      const hidden = mf.classList.toggle("hidden");
+      manualToggle.setAttribute("aria-expanded", String(!hidden));
+    }
+    return;
+  }
+  const btn = e.target.closest("button[data-add-action]");
+  if (!btn) return;
+  const action = btn.dataset.addAction;
+  if (action === "back") {
+    closeSeriesDetail();
+    return;
+  }
+  if (action === "cancel-manual") {
+    const mf = document.getElementById("manual-add-form");
+    const mt = document.getElementById("toggle-manual-add-btn");
+    if (mf) mf.classList.add("hidden");
+    if (mt) mt.setAttribute("aria-expanded", "false");
+    return;
+  }
+  if (action === "open-existing") {
+    openSeriesDetail(Number(btn.dataset.seriesId));
+    return;
+  }
+  if (action === "toggle-config") {
+    const form = addSeriesView.querySelector(`form[data-add-result-form="${btn.dataset.idx}"]`);
+    if (form) form.classList.toggle("hidden");
+    return;
+  }
+  if (action === "cancel-config") {
+    const form = addSeriesView.querySelector(`form[data-add-result-form="${btn.dataset.idx}"]`);
+    if (form) form.classList.add("hidden");
   }
 });
-metadataResults.addEventListener("click", (e) => {
-  const match = e.target.closest("button.meta-match");
-  if (!match) return;
-  document.getElementById("series-title").value = match.dataset.title;
-  document.getElementById("series-ext-provider").value = match.dataset.provider;
-  document.getElementById("series-ext-id").value = match.dataset.extId;
-  document.getElementById("series-vols").value = match.dataset.vols;
-  document.getElementById("series-cover-url").value = match.dataset.cover || "";
-  const chosen = metadataResults._matches?.[Number(match.dataset.matchIdx)];
-  pendingMetadata = chosen
-    ? {
-        synopsis: chosen.synopsis || null,
-        authors: chosen.authors || null,
-        publisher: chosen.publisher || null,
-        start_year: chosen.start_year || chosen.year || null,
-        end_year: chosen.end_year || null,
-        publication_status: chosen.publication_status || chosen.status || null,
-        genres: chosen.genres || null,
+addSeriesView.addEventListener("change", (e) => {
+  if (e.target.id === "manual-series-type") {
+    syncProfileOptionsForType();
+  }
+});
+addSeriesView.addEventListener("submit", async (e) => {
+  if (e.target.id === "add-search-form") {
+    e.preventDefault();
+    const query = document.getElementById("add-search-input").value.trim();
+    if (!query) return;
+    const submitBtn = document.getElementById("add-search-submit");
+    const resEl = document.getElementById("add-search-results");
+    if (submitBtn) submitBtn.disabled = true;
+    if (resEl) resEl.innerHTML = `<div class="card empty-state"><p class="muted">Searching ${addSearchType === "manga" ? "AniList" : "ComicVine"}…</p></div>`;
+    try {
+      addSearchResults = await api(
+        `/api/v1/metadata/search?query=${encodeURIComponent(query)}&media_type=${encodeURIComponent(addSearchType)}`
+      );
+      renderAddSearchResults();
+    } catch (err) {
+      showToast(`Search failed: ${err.message}`, "error");
+      if (resEl) {
+        resEl.innerHTML = `<div class="card empty-state"><p class="status-bad">${escapeHtml(err.message)}</p></div>`;
       }
-    : {};
-  metadataResults.classList.add("hidden");
-  showToast(`Selected "${match.dataset.title}".`, "success");
-});
-addForm.addEventListener("submit", async (e) => {
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+    return;
+  }
+  if (e.target.id === "manual-add-form") {
+    e.preventDefault();
+    const title = document.getElementById("manual-series-title").value.trim();
+    const mediaType = document.getElementById("manual-series-type").value;
+    const profileId = document.getElementById("manual-series-profile").value;
+    const statusVal = document.getElementById("manual-series-status").value;
+    const folderVal = document.getElementById("manual-series-folder").value.trim();
+    if (!title || !profileId) return;
+    const btn = document.getElementById("manual-save-btn");
+    if (btn) btn.disabled = true;
+    try {
+      const created = await api("/api/v1/series", {
+        method: "POST",
+        body: JSON.stringify({
+          title,
+          media_type: mediaType,
+          profile_id: profileId,
+          status: statusVal,
+          folder_name: folderVal || null,
+        }),
+      });
+      showToast(`Added "${title}".`, "success");
+      await loadSeries();
+      openSeriesDetail(created.id);
+    } catch (err) {
+      showToast(`Failed to add series: ${err.message}`, "error");
+      if (btn) btn.disabled = false;
+    }
+    return;
+  }
+  const resultForm = e.target.closest("form[data-add-result-form]");
+  if (!resultForm) return;
   e.preventDefault();
-  const title = document.getElementById("series-title").value.trim();
-  const profileId = document.getElementById("series-profile").value;
-  if (!title) {
-    showToast("Series title cannot be blank.", "error");
-    return;
-  }
-  if (!profileId) {
-    showToast("No quality profile available.", "error");
-    return;
-  }
-  const saveBtn = document.getElementById("save-series-btn");
-  saveBtn.disabled = true;
-  const volsVal = document.getElementById("series-vols").value;
-  const folderVal = document.getElementById("series-folder").value.trim();
-  const extProvider = document.getElementById("series-ext-provider").value || null;
-  const extId = document.getElementById("series-ext-id").value || null;
-  const coverUrl = document.getElementById("series-cover-url").value || null;
+  const idx = Number(resultForm.dataset.addResultForm);
+  const m = addSearchResults[idx];
+  if (!m) return;
+  const submitBtn = resultForm.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
   try {
     await api("/api/v1/series", {
       method: "POST",
       body: JSON.stringify({
-        title,
-        media_type: document.getElementById("series-type").value,
-        profile_id: profileId,
-        status: document.getElementById("series-status").value,
-        folder_name: folderVal || null,
-        external_provider: extProvider,
-        external_id: extId,
-        cover_url: coverUrl,
-        total_volumes: volsVal ? Number(volsVal) : null,
-        ...pendingMetadata,
+        title: m.title,
+        media_type: m.media_type,
+        profile_id: resultForm.elements.profile_id.value,
+        status: resultForm.elements.status.value,
+        folder_name: resultForm.elements.folder_name.value.trim() || null,
+        external_provider: m.provider,
+        external_id: m.external_id,
+        cover_url: m.cover_url || null,
+        total_volumes: m.volume_count || null,
+        synopsis: m.synopsis || null,
+        authors: m.authors || null,
+        publisher: m.publisher || null,
+        start_year: m.start_year || m.year || null,
+        end_year: m.end_year || null,
+        publication_status: m.publication_status || m.status || null,
+        genres: m.genres || null,
       }),
     });
-    e.target.reset();
-    syncProfileOptionsForType();
-    closeAddSeriesModal();
-    showToast(`Added "${title}".`, "success");
+    showToast(`Added "${m.title}".`, "success");
     await loadSeries();
+    renderAddSearchResults();
   } catch (err) {
     showToast(`Failed to add series: ${err.message}`, "error");
-  } finally {
-    saveBtn.disabled = false;
+    if (submitBtn) submitBtn.disabled = false;
   }
 });
 
