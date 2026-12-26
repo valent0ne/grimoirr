@@ -476,7 +476,11 @@ def scan_series(request: Request, series_id: int) -> ScanResponse:
 
 
 @router.post("/series/{series_id}/search", response_model=list[ScoredRelease])
-async def search_series(request: Request, series_id: int) -> list[ScoredRelease]:
+async def search_series(
+    request: Request,
+    series_id: int,
+    volume: int | None = Query(default=None, ge=1, le=2000),
+) -> list[ScoredRelease]:
     repo = _repo(request)
     series = repo.get_series(series_id)
     if series is None:
@@ -498,7 +502,12 @@ async def search_series(request: Request, series_id: int) -> list[ScoredRelease]
         )
     client = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key.get_secret_value())
     try:
-        candidates = await client.search(series.title)
+        if volume is not None:
+            candidates = await client.search(f"{series.title} v{volume:02d}")
+            if not candidates:
+                candidates = await client.search(series.title)
+        else:
+            candidates = await client.search(series.title)
     except httpx.TimeoutException:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
@@ -509,7 +518,12 @@ async def search_series(request: Request, series_id: int) -> list[ScoredRelease]
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Prowlarr search failed: {exc}",
         ) from None
-    return _scorer.rank(candidates, profile, expected_title=series.title)
+    ranked = _scorer.rank(candidates, profile, expected_title=series.title)
+    if volume is not None:
+        filtered = [r for r in ranked if volume in r.parsed.volumes]
+        if filtered:
+            return filtered
+    return ranked
 
 
 @router.post("/series/{series_id}/grab")
