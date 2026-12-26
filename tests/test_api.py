@@ -458,8 +458,7 @@ def test_api_v040_basic_auth_profile_slug_and_clear_total_volumes(tmp_path: Path
         auth_password=SecretStr("s3cr3t"),
         scheduler_enabled=False,
     )
-    with TestClient(create_app(settings)) as client:
-        # Health stays open for Docker HEALTHCHECK
+    with TestClient(create_app(settings), client=("127.0.0.1", 50000)) as client:
         assert client.get("/api/v1/health").status_code == 200
         # Browser root redirects to /login without Basic Auth popup
         root_resp = client.get("/", follow_redirects=False)
@@ -926,3 +925,78 @@ def test_api_search_series_by_volume(tmp_path: Path, monkeypatch) -> None:
         items = resp.json()
         assert len(items) == 1
         assert items[0]["candidate"]["guid"] == "v2"
+
+
+def test_api_config_security_and_metadata_preserve(tmp_path: Path, monkeypatch) -> None:
+    from grimoirr.models import MediaType, MetadataMatch
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "sec.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        prowlarr_url="http://prowlarr.local:9696",
+        prowlarr_api_key="pk-secret",
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        # Reject system root path
+        r_sys = client.patch("/api/v1/system/config", json={"comics_root": "/etc"})
+        assert r_sys.status_code == 422
+        # Reject relative path
+        r_rel = client.patch("/api/v1/system/config", json={"comics_root": "media/c"})
+        assert r_rel.status_code == 422
+        # Reject link-local / metadata IP and embedded URL credentials
+        assert (
+            client.patch(
+                "/api/v1/system/config", json={"komga_url": "http://169.254.169.254/latest"}
+            ).status_code
+            == 422
+        )
+        assert (
+            client.patch(
+                "/api/v1/system/config", json={"komga_url": "http://u:p@komga.local:25600"}
+            ).status_code
+            == 422
+        )
+        # Reject repointing URL origin while existing secret is stored and no new secret supplied
+        repoint = client.patch(
+            "/api/v1/system/config",
+            json={"prowlarr_url": "http://evil.example:9696"},
+        )
+        assert repoint.status_code == 422
+
+        # refresh_series_metadata must NOT wipe fields with None
+        async def fake_partial(self, query: str):
+            return [
+                MetadataMatch(
+                    provider="comicvine",
+                    external_id="99",
+                    title=query,
+                    media_type=MediaType.COMICS,
+                    publisher="Image",
+                    synopsis=None,
+                )
+            ]
+
+        monkeypatch.setattr(
+            "grimoirr.adapters.comicvine.ComicVineClient.search_volumes",
+            fake_partial,
+        )
+        from pydantic import SecretStr
+
+        settings.comicvine_api_key = SecretStr("cv-key")
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "KeepFields",
+                "media_type": "comics",
+                "profile_id": DEFAULT_COMICS_PROFILE_ID,
+                "synopsis": "Existing synopsis",
+                "external_provider": "comicvine",
+                "external_id": "99",
+            },
+        ).json()
+        ref = client.post(f"/api/v1/series/{s['id']}/metadata/refresh")
+        assert ref.status_code == 200
+        assert ref.json()["publisher"] == "Image"
+        assert ref.json()["synopsis"] == "Existing synopsis"

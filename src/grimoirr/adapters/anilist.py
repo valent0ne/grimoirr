@@ -119,7 +119,9 @@ class AniListClient:
     def _clean_synopsis(raw: object) -> str | None:
         if not raw or not isinstance(raw, str):
             return None
-        text = html.unescape(_HTML_TAG_RE.sub(" ", raw))
+        text = html.unescape(raw)
+        for _ in range(2):
+            text = _HTML_TAG_RE.sub(" ", text)
         text = _WS_RE.sub(" ", text).strip()
         return text[:1500] if text else None
 

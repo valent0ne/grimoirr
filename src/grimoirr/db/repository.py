@@ -489,6 +489,22 @@ class GrimoirrRepository:
             session.execute(stmt)
             session.commit()
 
+    def set_settings_bulk(self, items: dict[str, str]) -> None:
+        if not items:
+            return
+        with self._session_factory() as session:
+            for key, value in items.items():
+                stmt = (
+                    sqlite_insert(AppSettingTable)
+                    .values(key=key, value=value)
+                    .on_conflict_do_update(
+                        index_elements=["key"],
+                        set_={"value": value},
+                    )
+                )
+                session.execute(stmt)
+            session.commit()
+
     def list_settings(self, prefix: str = "") -> dict[str, str]:
         with self._session_factory() as session:
             stmt = select(AppSettingTable.key, AppSettingTable.value)

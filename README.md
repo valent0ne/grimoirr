@@ -67,11 +67,14 @@ docker build -t grimoirr:latest .
 docker run -d --name grimoirr -p 8787:8787 --env-file .env -v ./data:/app/data grimoirr:latest
 ```
 
-Open `http://localhost:8787/` for the built-in dark-mode Web UI (**Library & Wanted**, **Scoring Preview**, **History & Blocklist**, **Quality Profiles**).
+Open `http://localhost:8787/` for the built-in dark-mode Web UI (**Library & Wanted** with dedicated **Series Detail** page, **Add Series** modal, **Activity & System** with live settings editor and scheduler toggles, **Scoring Preview**, **History & Blocklist**, **Quality Profiles**, and optional **Form Login**).
 
 ### REST API
 
 - `GET /api/v1/health` — service health and version
+- `GET /api/v1/auth/status` — check whether authentication is enabled and current session state
+- `POST /api/v1/auth/login` — sign in and receive an HMAC-signed `HttpOnly` session cookie
+- `POST /api/v1/auth/logout` — clear the session cookie
 - `GET /api/v1/profiles` — list quality profiles (`comics-collected-default`, `manga-tankobon-default`)
 - `POST /api/v1/profiles` — create a custom quality profile
 - `PUT /api/v1/profiles/{profile_id}` — update a quality profile
@@ -79,14 +82,21 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI (**Library & Wan
 - `GET /api/v1/metadata/search?query=...&media_type=comics|manga` — search ComicVine / AniList metadata
 - `GET /api/v1/series` — list tracked series
 - `POST /api/v1/series` — add a comic or manga series
-- `PATCH /api/v1/series/{series_id}` — update series status, profile, or volume count
+- `GET /api/v1/series/{series_id}` — get full series detail with owned & missing volumes and unnumbered editions
+- `PATCH /api/v1/series/{series_id}` — update series status, profile, folder, or metadata
 - `DELETE /api/v1/series/{series_id}` — remove a tracked series
+- `POST /api/v1/series/{series_id}/metadata/refresh` — refresh rich metadata from AniList or ComicVine
+- `GET /api/v1/series/{series_id}/cover` — extract cover image from the first `.cbz` archive
 - `GET /api/v1/series/{series_id}/volumes` — list owned volumes for a series
+- `PATCH /api/v1/series/{series_id}/volumes/{volume_number}/monitor` — toggle per-volume monitoring
+- `DELETE /api/v1/series/{series_id}/volumes/{volume_id}` — delete an owned volume file from disk and database
 - `POST /api/v1/series/{series_id}/scan` — scan the series folder and record newly discovered volumes
-- `POST /api/v1/series/{series_id}/search` — search Prowlarr and rank candidates against the series profile
+- `POST /api/v1/series/{series_id}/search` — search Prowlarr and rank candidates (optional `?volume=N` filter)
 - `POST /api/v1/series/{series_id}/grab` — grab a ranked release via Prowlarr
 - `POST /api/v1/sync/anilist` — sync wanted manga (`PLANNING` / `CURRENT`) from AniList
 - `GET /api/v1/system/status` — non-secret integration, storage path, and scheduler health
+- `GET /api/v1/system/config` — read live integration URLs, paths, and secret presence flags (never raw secrets)
+- `PATCH /api/v1/system/config` — update integrations and storage paths live (persisted in SQLite)
 - `GET /api/v1/downloads` — unified live SABnzbd & Transmission queue view
 - `DELETE /api/v1/downloads/{client}/{item_id}` — remove a download queue/history item
 - `GET /api/v1/library/discover` — discover untracked library folders on disk
@@ -95,6 +105,8 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI (**Library & Wan
 - `POST /api/v1/komga/scan` — trigger Komga library scan
 - `POST /api/v1/notifications/test` — send a test Telegram notification
 - `GET /api/v1/scheduler/status` — inspect background automation job status
+- `PATCH /api/v1/scheduler/jobs/{job}` — enable or pause a scheduled job (`import`, `watchdog`, `search`)
+- `PATCH /api/v1/scheduler/settings` — toggle auto-removal of completed Transmission torrents after import
 - `POST /api/v1/scheduler/run/{job}` — trigger `import`, `watchdog`, or `search` sweep on demand
 - `GET /api/v1/history` — list recent imports
 - `GET /api/v1/blocklist` — list blocklisted releases
@@ -118,6 +130,13 @@ All settings use the `GRIMOIRR_` environment prefix (`pydantic-settings`). Secre
 | `GRIMOIRR_ANILIST_TOKEN` | AniList OAuth bearer token |
 | `GRIMOIRR_COMICVINE_API_KEY` | ComicVine API key |
 | `GRIMOIRR_TELEGRAM_BOT_TOKEN` / `GRIMOIRR_TELEGRAM_CHAT_ID` | Optional Telegram notifications |
+| `GRIMOIRR_AUTH_USERNAME` / `GRIMOIRR_AUTH_PASSWORD` | Optional built-in Form Login (signed cookie + Basic Auth fallback) |
+| `GRIMOIRR_TRUSTED_PROXIES` | Comma-separated proxy IPs/CIDRs trusted for forwarding headers |
+| `GRIMOIRR_SCHEDULER_ENABLED` | Enable background automation loops (default `true`) |
+| `GRIMOIRR_IMPORT_POLL_SECONDS` / `GRIMOIRR_WATCHDOG_INTERVAL_MINUTES` / `GRIMOIRR_SEARCH_INTERVAL_MINUTES` | Automation loop intervals |
+| `GRIMOIRR_REMOVE_COMPLETED_TORRENTS` | Auto-remove completed Transmission torrents after clean copy (default `false`) |
+| `GRIMOIRR_SABNZBD_DOWNLOAD_DIR` / `GRIMOIRR_TRANSMISSION_DOWNLOAD_DIR` | Completed download directories |
+| `GRIMOIRR_SABNZBD_CATEGORY` / `GRIMOIRR_TRANSMISSION_LABELS` | Optional download client filters |
 
 ## Support
 
