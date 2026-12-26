@@ -83,7 +83,11 @@ def verify_session_token(cfg: GrimoirrSettings, token: str) -> str | None:
     return username
 
 
-def authenticated_user(request: Request, cfg: GrimoirrSettings) -> str | None:
+def authenticated_user(
+    request: Request,
+    cfg: GrimoirrSettings,
+    limiter: "LoginRateLimiter | None" = None,
+) -> str | None:
     """Return authenticated username from session cookie or Authorization: Basic header."""
     if not auth_enabled(cfg):
         return None
@@ -95,18 +99,28 @@ def authenticated_user(request: Request, cfg: GrimoirrSettings) -> str | None:
 
     auth_hdr = request.headers.get("Authorization", "")
     if auth_hdr.startswith("Basic "):
+        ip = client_ip(request)
+        if limiter is not None and limiter.retry_after_seconds(ip) > 0:
+            return None
         try:
             decoded = base64.b64decode(auth_hdr[6:].strip()).decode("utf-8")
             user, sep, pwd = decoded.partition(":")
             if sep and verify_credentials(cfg, user, pwd):
+                if limiter is not None:
+                    limiter.reset(ip)
                 return user
         except Exception:
-            return None
+            pass
+        if limiter is not None:
+            limiter.record_failure(ip)
     return None
 
 
 def client_ip(request: Request) -> str:
-    """Extract client IP from first X-Forwarded-For entry or socket peer."""
+    """Extract client IP from X-Real-IP (set by nginx), X-Forwarded-For, or socket peer."""
+    real_ip = request.headers.get("X-Real-IP", "").strip()
+    if real_ip:
+        return real_ip
     xff = request.headers.get("X-Forwarded-For", "")
     if xff:
         first = xff.split(",")[0].strip()
@@ -118,9 +132,16 @@ def client_ip(request: Request) -> str:
 class LoginRateLimiter:
     """Simple per-IP sliding-window limiter for failed login attempts."""
 
-    def __init__(self, *, max_attempts: int = 10, window_seconds: int = 900) -> None:
+    def __init__(
+        self,
+        *,
+        max_attempts: int = 10,
+        window_seconds: int = 900,
+        max_keys: int = 1024,
+    ) -> None:
         self._max_attempts = max_attempts
         self._window_seconds = window_seconds
+        self._max_keys = max_keys
         self._failures: dict[str, deque[float]] = defaultdict(deque)
 
     def _prune(self, key: str, now: float) -> deque[float]:
@@ -128,9 +149,13 @@ class LoginRateLimiter:
         cutoff = now - self._window_seconds
         while bucket and bucket[0] <= cutoff:
             bucket.popleft()
+        if not bucket:
+            self._failures.pop(key, None)
         return bucket
 
     def retry_after_seconds(self, key: str) -> int:
+        if key not in self._failures:
+            return 0
         now = time.monotonic()
         bucket = self._prune(key, now)
         if len(bucket) < self._max_attempts:
@@ -139,8 +164,17 @@ class LoginRateLimiter:
 
     def record_failure(self, key: str) -> None:
         now = time.monotonic()
+        if key not in self._failures and len(self._failures) >= self._max_keys:
+            # Drop expired entries first; evict oldest key if still full.
+            cutoff = now - self._window_seconds
+            expired = [k for k, dq in self._failures.items() if not dq or dq[-1] <= cutoff]
+            for k in expired:
+                self._failures.pop(k, None)
+            if len(self._failures) >= self._max_keys:
+                self._failures.pop(next(iter(self._failures)))
         bucket = self._prune(key, now)
         bucket.append(now)
+        self._failures[key] = bucket
 
     def reset(self, key: str) -> None:
         self._failures.pop(key, None)
