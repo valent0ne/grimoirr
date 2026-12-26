@@ -302,7 +302,10 @@ class AutomationScheduler:
                         touched_titles[series.title] = (
                             touched_titles.get(series.title, 0) + len(report.imported_files)
                         )
+                    if report.imported_files or report.skipped_files:
                         self._update_status_after_import(series)
+                    elif report.rejected_files and series.status == SeriesStatus.DOWNLOADING:
+                        self._repo.update_series_status(series.id, SeriesStatus.WANTED)
                     skipped_count += len(report.skipped_files)
             except Exception as exc:
                 logger.exception("SABnzbd import sweep failed")
@@ -341,15 +344,23 @@ class AutomationScheduler:
                         touched_titles[series.title] = (
                             touched_titles.get(series.title, 0) + len(report.imported_files)
                         )
+                    if report.imported_files or report.skipped_files:
                         self._update_status_after_import(series)
+                    elif report.rejected_files and series.status == SeriesStatus.DOWNLOADING:
+                        self._repo.update_series_status(series.id, SeriesStatus.WANTED)
                     skipped_count += len(report.skipped_files)
                     if (
                         self._remove_completed_torrents
                         and not report.rejected_files
                         and (report.imported_files or report.skipped_files)
                     ):
-                        await tx.remove_torrents([torrent.id], delete_local_data=True)
-                        removed_torrents += 1
+                        resolved_src = src_path.resolve()
+                        overlaps_media = resolved_src.is_relative_to(
+                            cfg.comics_root.resolve()
+                        ) or resolved_src.is_relative_to(cfg.manga_root.resolve())
+                        if not overlaps_media:
+                            await tx.remove_torrents([torrent.id], delete_local_data=True)
+                            removed_torrents += 1
             except Exception as exc:
                 logger.exception("Transmission import sweep failed")
                 errors.append(f"transmission: {exc}")

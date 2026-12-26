@@ -79,7 +79,9 @@ class ComicVineClient:
             raw_synopsis = item.get("deck") or item.get("description") or ""
             synopsis = None
             if isinstance(raw_synopsis, str) and raw_synopsis.strip():
-                cleaned = html.unescape(_HTML_TAG_RE.sub(" ", raw_synopsis))
+                cleaned = html.unescape(raw_synopsis)
+                for _ in range(2):
+                    cleaned = _HTML_TAG_RE.sub(" ", cleaned)
                 cleaned = _WS_RE.sub(" ", cleaned).strip()
                 synopsis = cleaned[:1500] if cleaned else None
             matches.append(

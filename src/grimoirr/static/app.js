@@ -7,15 +7,8 @@ let discoveredCache = [];
 let seriesAbortController = null;
 let activeTab = "library";
 let currentDetailSeriesId = null;
-let currentDetailData = null;
 let pendingMetadata = {};
 const DEFAULT_PROFILE_IDS = new Set(["comics-collected-default", "manga-tankobon-default"]);
-const STATUS_LABELS = {
-  wanted: "Monitored",
-  downloading: "Downloading",
-  complete: "Unmonitored",
-  manual_required: "Manual Action",
-};
 const ICONS = {
   volumes: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
   scan: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
@@ -56,11 +49,10 @@ function wireCoverImages(root) {
     img.addEventListener("load", () => {
       img.classList.add("cover-loaded");
     });
+    if (img.complete) {
+      img.classList.add(img.naturalWidth > 0 ? "cover-loaded" : "cover-missing");
+    }
   });
-}
-
-function statusLabel(value) {
-  return STATUS_LABELS[value] || value;
 }
 
 function getInitials(title) {
@@ -141,6 +133,7 @@ function showConfirmModal({ title = "Confirm action", message = "", confirmText 
   if (!dialog || typeof dialog.showModal !== "function") {
     return Promise.resolve(window.confirm(message || title));
   }
+  if (dialog.open) return Promise.resolve(false);
   const titleEl = document.getElementById("confirm-modal-title");
   const msgEl = document.getElementById("confirm-modal-message");
   const okBtn = document.getElementById("confirm-modal-ok");
@@ -396,7 +389,11 @@ function renderSeriesList() {
   const el = document.getElementById("series-list");
   const q = currentSearchText.trim().toLowerCase();
   const filtered = seriesCache.filter((s) => {
-    if (currentStatusFilter !== "all" && s.status !== currentStatusFilter) return false;
+    if (currentStatusFilter === "wanted") {
+      if (!isSeriesMonitored(s.status)) return false;
+    } else if (currentStatusFilter !== "all" && s.status !== currentStatusFilter) {
+      return false;
+    }
     if (q && !s.title.toLowerCase().includes(q) && !s.folder_name.toLowerCase().includes(q)) {
       return false;
     }
@@ -567,7 +564,6 @@ function renderVolumeFileRow(seriesId, f) {
 }
 
 function renderSeriesDetail(detail) {
-  currentDetailData = detail;
   const container = document.getElementById("series-detail-view");
   const s = detail.series;
   const monitored = isSeriesMonitored(s.status);
@@ -623,7 +619,7 @@ function renderSeriesDetail(detail) {
         const full = s.synopsis;
         if (full.length <= 320) return `<p class="detail-synopsis">${escapeHtml(full)}</p>`;
         const short = full.slice(0, 320).replace(/\s+\S*$/, "") + "…";
-        return `<p class="detail-synopsis" data-full="${escapeHtml(full)}" data-short="${escapeHtml(short)}" data-expanded="false"><span class="synopsis-text">${escapeHtml(short)}</span><button type="button" class="synopsis-toggle" data-detail-action="toggle-synopsis">Show more</button></p>`;
+        return `<p class="detail-synopsis" data-full="${escapeHtml(full)}" data-short="${escapeHtml(short)}" data-expanded="false"><span class="synopsis-text">${escapeHtml(short)}</span><button type="button" class="synopsis-toggle" data-detail-action="toggle-synopsis" aria-expanded="false">Show more</button></p>`;
       })()}
       <div class="detail-actions">
         <button type="button" class="btn small" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search Releases</span></button>
@@ -670,7 +666,7 @@ function renderSeriesDetail(detail) {
                     ${v.monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
                   </button>
                 </td>
-                <td><strong>Vol. ${String(v.volume_number).padStart(2, "0")}</strong></td>
+                <td class="vol-label-cell"><strong>Vol. ${String(v.volume_number).padStart(2, "0")}</strong></td>
                 <td><span class="badge ${v.owned ? "vol-status-owned" : "vol-status-missing"}">${v.owned ? "Owned" : "Missing"}</span></td>
                 <td>${
                   v.files && v.files.length
@@ -702,6 +698,7 @@ async function openSeriesDetail(seriesId, { updateHash = true } = {}) {
   currentDetailSeriesId = id;
   if (updateHash) {
     window.location.hash = `#series/${id}`;
+    window.scrollTo(0, 0);
   }
   document.getElementById("library-list-view").classList.add("hidden");
   const container = document.getElementById("series-detail-view");
@@ -719,7 +716,6 @@ async function openSeriesDetail(seriesId, { updateHash = true } = {}) {
 
 function closeSeriesDetail({ updateHash = true } = {}) {
   currentDetailSeriesId = null;
-  currentDetailData = null;
   document.getElementById("series-detail-view").classList.add("hidden");
   document.getElementById("library-list-view").classList.remove("hidden");
   if (updateHash && window.location.hash.startsWith("#series/")) {
@@ -841,6 +837,7 @@ async function handleSeriesAction(btn) {
     if (!p) return;
     const expanded = p.dataset.expanded === "true";
     p.dataset.expanded = String(!expanded);
+    btn.setAttribute("aria-expanded", String(!expanded));
     const span = p.querySelector(".synopsis-text");
     if (span) span.textContent = expanded ? p.dataset.short : p.dataset.full;
     btn.textContent = expanded ? "Show more" : "Show less";
@@ -1053,15 +1050,23 @@ async function loadSystemConfigForm() {
         ? "•••••••• (configured — leave blank to keep)"
         : "Not set";
     }
+    return true;
   } catch (err) {
     showToast(`Failed to load settings: ${err.message}`, "error");
+    return false;
   }
 }
 
 toggleConfigBtn.addEventListener("click", async () => {
   const nowHidden = systemConfigForm.classList.toggle("hidden");
   toggleConfigBtn.setAttribute("aria-expanded", String(!nowHidden));
-  if (!nowHidden) await loadSystemConfigForm();
+  if (!nowHidden) {
+    const ok = await loadSystemConfigForm();
+    if (!ok) {
+      systemConfigForm.classList.add("hidden");
+      toggleConfigBtn.setAttribute("aria-expanded", "false");
+    }
+  }
 });
 document.getElementById("cancel-config-btn").addEventListener("click", () => {
   systemConfigForm.classList.add("hidden");
@@ -1437,6 +1442,7 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     if (!p) return;
     const expanded = p.dataset.expanded === "true";
     p.dataset.expanded = String(!expanded);
+    btn.setAttribute("aria-expanded", String(!expanded));
     const span = p.querySelector(".synopsis-text");
     if (span) span.textContent = expanded ? p.dataset.short : p.dataset.full;
     btn.textContent = expanded ? "Show more" : "Show less";
@@ -1647,29 +1653,45 @@ document.getElementById("blocklist-list").addEventListener("click", async (e) =>
 });
 document.getElementById("refresh-history-btn").addEventListener("click", loadHistory);
 
-// Add Series form & Metadata Lookup
+// Add Series modal & Metadata Lookup
 document.getElementById("series-type").addEventListener("change", () => {
   syncProfileOptionsForType();
+  pendingMetadata = {};
   document.getElementById("series-ext-provider").value = "";
   document.getElementById("series-ext-id").value = "";
   document.getElementById("series-cover-url").value = "";
   document.getElementById("metadata-results").classList.add("hidden");
 });
 const toggleAddBtn = document.getElementById("toggle-add-btn");
+const addModal = document.getElementById("add-series-modal");
 const addForm = document.getElementById("add-form");
 const metadataResults = document.getElementById("metadata-results");
-toggleAddBtn.addEventListener("click", () => {
-  const hidden = addForm.classList.toggle("hidden");
-  toggleAddBtn.setAttribute("aria-expanded", String(!hidden));
-});
-document.getElementById("cancel-add-btn").addEventListener("click", () => {
-  addForm.classList.add("hidden");
+function openAddSeriesModal() {
+  if (!addModal) return;
+  syncProfileOptionsForType();
+  if (typeof addModal.showModal === "function" && !addModal.open) {
+    addModal.showModal();
+  }
+  const titleEl = document.getElementById("series-title");
+  if (titleEl) titleEl.focus();
+}
+function closeAddSeriesModal() {
   pendingMetadata = {};
   metadataResults.classList.add("hidden");
   document.getElementById("series-ext-provider").value = "";
   document.getElementById("series-ext-id").value = "";
   document.getElementById("series-cover-url").value = "";
-  toggleAddBtn.setAttribute("aria-expanded", "false");
+  if (addModal && addModal.open) addModal.close();
+}
+toggleAddBtn.addEventListener("click", openAddSeriesModal);
+document.getElementById("cancel-add-btn").addEventListener("click", closeAddSeriesModal);
+document.getElementById("close-add-modal-btn").addEventListener("click", closeAddSeriesModal);
+addModal.addEventListener("click", (e) => {
+  if (e.target === addModal) closeAddSeriesModal();
+});
+addModal.addEventListener("cancel", (e) => {
+  e.preventDefault();
+  closeAddSeriesModal();
 });
 document.getElementById("metadata-search-btn").addEventListener("click", async (e) => {
   const query = document.getElementById("series-title").value.trim();
@@ -1762,14 +1784,8 @@ addForm.addEventListener("submit", async (e) => {
       }),
     });
     e.target.reset();
-    pendingMetadata = {};
-    document.getElementById("series-ext-provider").value = "";
-    document.getElementById("series-ext-id").value = "";
-    document.getElementById("series-cover-url").value = "";
-    metadataResults.classList.add("hidden");
     syncProfileOptionsForType();
-    addForm.classList.add("hidden");
-    toggleAddBtn.setAttribute("aria-expanded", "false");
+    closeAddSeriesModal();
     showToast(`Added "${title}".`, "success");
     await loadSeries();
   } catch (err) {
