@@ -77,8 +77,13 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI (**Library & Wan
 - `POST /api/v1/series` — add a comic or manga series
 - `DELETE /api/v1/series/{series_id}` — remove a tracked series
 - `GET /api/v1/series/{series_id}/volumes` — list owned volumes for a series
+- `POST /api/v1/series/{series_id}/scan` — scan the series folder and record newly discovered volumes
+- `POST /api/v1/series/{series_id}/search` — search Prowlarr and rank candidates against the series profile
+- `POST /api/v1/series/{series_id}/grab` — grab a ranked release via Prowlarr
+- `POST /api/v1/sync/anilist` — sync wanted manga (`PLANNING` / `CURRENT`) from AniList
 - `GET /api/v1/history` — list recent imports
 - `GET /api/v1/blocklist` — list blocklisted releases
+- `DELETE /api/v1/blocklist/{entry_id}` — remove an entry from the blocklist
 - `POST /api/v1/scoring/preview` — parse, reject/accept, and score candidate release titles against a profile
 
 ## Configuration
@@ -89,6 +94,8 @@ All settings use the `GRIMOIRR_` environment prefix (`pydantic-settings`). Secre
 | --- | --- |
 | `GRIMOIRR_DB_PATH` | SQLite database path (`Path`) |
 | `GRIMOIRR_COMICS_ROOT` / `GRIMOIRR_MANGA_ROOT` | Library root directories (`Path`) |
+| `GRIMOIRR_PUID` / `GRIMOIRR_PGID` | File ownership UID/GID applied on import (defaults `1000` / `100`) |
+| `GRIMOIRR_STALLED_TORRENT_TIMEOUT_MINUTES` | Watchdog stall threshold for 0-seed torrents (default `120`) |
 | `GRIMOIRR_PROWLARR_URL` / `GRIMOIRR_PROWLARR_API_KEY` | Prowlarr connection |
 | `GRIMOIRR_SABNZBD_URL` / `GRIMOIRR_SABNZBD_API_KEY` | SABnzbd connection (`GRIMOIRR_SABNZBD_VERIFY_SSL`) |
 | `GRIMOIRR_TRANSMISSION_URL` / `GRIMOIRR_TRANSMISSION_USERNAME` / `GRIMOIRR_TRANSMISSION_PASSWORD` | Transmission RPC connection |

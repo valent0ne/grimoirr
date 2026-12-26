@@ -15,7 +15,7 @@ class TransmissionTorrent(BaseModel):
     rate_download: int = 0
     download_dir: str = ""
     added_date: int | None = None
-    status: int = 0
+    status: int | None = None
     labels: list[str] = Field(default_factory=list)
 
 
@@ -63,7 +63,7 @@ class TransmissionClient:
                 rate_download=int(t.get("rateDownload", 0)),
                 download_dir=str(t.get("downloadDir", "")),
                 added_date=int(t["addedDate"]) if t.get("addedDate") is not None else None,
-                status=int(t.get("status", 0)),
+                status=int(t["status"]) if t.get("status") is not None else None,
                 labels=[str(lbl) for lbl in (t.get("labels") or [])],
             )
             for t in raw

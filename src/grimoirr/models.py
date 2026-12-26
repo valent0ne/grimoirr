@@ -5,7 +5,7 @@ from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def sanitize_folder_name(name: str) -> str:
@@ -205,7 +205,7 @@ class SeriesCreate(BaseModel):
     profile_id: str
     external_provider: str | None = None
     external_id: str | None = None
-    total_volumes: int | None = None
+    total_volumes: int | None = Field(default=None, ge=1)
     status: SeriesStatus = SeriesStatus.WANTED
     folder_name: str | None = None
 
@@ -224,6 +224,13 @@ class SeriesCreate(BaseModel):
             return None
         return sanitize_folder_name(value)
 
+    @model_validator(mode="after")
+    def _validate_effective_folder(self) -> "SeriesCreate":
+        folder = sanitize_folder_name(self.folder_name or self.title)
+        if len(folder.encode("utf-8")) > 255:
+            raise ValueError("Effective folder name exceeds 255 UTF-8 bytes.")
+        return self
+
 
 class SeriesResponse(BaseModel):
     """Tracked series returned by the repository and REST API."""
@@ -236,7 +243,7 @@ class SeriesResponse(BaseModel):
     profile_id: str
     external_provider: str | None = None
     external_id: str | None = None
-    total_volumes: int | None = None
+    total_volumes: int | None = Field(default=None, ge=1)
     status: SeriesStatus
     folder_name: str
     created_at: datetime

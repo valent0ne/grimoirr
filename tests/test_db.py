@@ -68,3 +68,63 @@ def test_series_crud_owned_volume_and_blocklist(tmp_path: Path) -> None:
 
     assert repo.delete_series(created.id) is True
     assert repo.get_series(created.id) is None
+
+
+def test_owned_volume_upsert_blocklist_scoping_and_total_volumes(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    s1 = repo.create_series(
+        SeriesCreate(
+            title="Series A",
+            media_type=MediaType.COMICS,
+            profile_id=DEFAULT_COMICS_PROFILE_ID,
+        )
+    )
+    s2 = repo.create_series(
+        SeriesCreate(
+            title="Series B",
+            media_type=MediaType.COMICS,
+            profile_id=DEFAULT_COMICS_PROFILE_ID,
+        )
+    )
+
+    repo.add_owned_volume(
+        OwnedVolume(
+            series_id=s1.id,
+            volume_label="v01",
+            filename="Series A v01.cbz",
+            archive_format=ArchiveFormat.CBZ,
+            edition_tier=EditionTier.VOLUME,
+            score=500,
+            size_bytes=100,
+        )
+    )
+    repo.add_owned_volume(
+        OwnedVolume(
+            series_id=s1.id,
+            volume_label="v01",
+            filename="Series A v01.cbz",
+            archive_format=ArchiveFormat.CBZ,
+            edition_tier=EditionTier.DELUXE,
+            score=1200,
+            size_bytes=200,
+        )
+    )
+    vols = repo.list_owned_volumes(s1.id)
+    assert len(vols) == 1
+    assert vols[0].score == 1200 and vols[0].size_bytes == 200
+
+    # Series-scoped blocklist must not bleed into another series or global query
+    repo.add_blocklist_entry("Only A.cbz", ReleaseProtocol.USENET, "corrupt", series_id=s1.id)
+    assert repo.is_blocklisted("Only A.cbz", series_id=s1.id) is True
+    assert repo.is_blocklisted("Only A.cbz", series_id=s2.id) is False
+    assert repo.is_blocklisted("Only A.cbz") is False
+
+    # Global blocklist matches everywhere
+    repo.add_blocklist_entry("Global Bad.cbz", ReleaseProtocol.TORRENT, "dead")
+    assert repo.is_blocklisted("Global Bad.cbz") is True
+    assert repo.is_blocklisted("Global Bad.cbz", series_id=s2.id) is True
+
+    # update_series_total_volumes
+    assert repo.update_series_total_volumes(s1.id, 12) is True
+    assert repo.get_series(s1.id).total_volumes == 12
+    assert repo.update_series_total_volumes(9999, 5) is False

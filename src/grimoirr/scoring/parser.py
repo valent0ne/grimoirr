@@ -18,7 +18,7 @@ _RANGE_RE = re.compile(
     re.IGNORECASE,
 )
 _SINGLE_ISSUE_RE = re.compile(
-    r"(?:(?<!\w)#\s*\d{1,4}(?!\s*[-–]\s*\d)|\b(?:issue|ch(?:apter)?\.?)\s*\d{1,4}\b)",
+    r"(?:(?<!\w)#\s*\d{1,4}(?!\s*[-–]\s*\d)|\b(?:issue|ch(?:apter)?\.?)\s*\d{1,4}(?!\s*[-–]\s*\d)\b)",
     re.IGNORECASE,
 )
 _FORMAT_CBZ_RE = re.compile(r"(?:\.cbz\b|\bcbz\b)", re.IGNORECASE)
@@ -107,8 +107,8 @@ class ReleaseParser:
             return EditionTier.OMNIBUS
         if _DELUXE_RE.search(title):
             return EditionTier.DELUXE
-        if volumes:
-            return EditionTier.VOLUME
         if is_single_issue:
             return EditionTier.SINGLE_ISSUE
+        if volumes:
+            return EditionTier.VOLUME
         return EditionTier.UNKNOWN

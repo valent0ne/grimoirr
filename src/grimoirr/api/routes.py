@@ -1,7 +1,9 @@
 """REST API endpoints for profiles, series, scoring, scanning, search, sync, and blocklist."""
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.exc import IntegrityError
 
 from grimoirr.adapters.anilist import AniListClient
 from grimoirr.adapters.prowlarr import ProwlarrClient
@@ -34,9 +36,17 @@ class ScoringPreviewRequest(BaseModel):
 
 class GrabRequest(BaseModel):
     guid: str = Field(min_length=1)
-    indexer_id: int
+    indexer_id: int = Field(ge=1)
     title: str = ""
     protocol: ReleaseProtocol = ReleaseProtocol.USENET
+
+    @field_validator("guid")
+    @classmethod
+    def _validate_guid(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("guid must not be blank.")
+        return stripped
 
 
 class AniListSyncRequest(BaseModel):
@@ -85,7 +95,13 @@ def create_series(request: Request, payload: SeriesCreate) -> SeriesResponse:
                 f"not {payload.media_type.value}"
             ),
         )
-    return repo.create_series(payload)
+    try:
+        return repo.create_series(payload)
+    except IntegrityError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A series with that folder already exists for this media type.",
+        ) from None
 
 
 @router.delete("/series/{series_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -108,7 +124,18 @@ def scan_series(request: Request, series_id: int) -> ScanResponse:
         )
     cfg = _settings(request)
     scanner = KomgaSyncService(repo, cfg.comics_root, cfg.manga_root)
-    result = scanner.scan_series(series_id)
+    try:
+        result = scanner.scan_series(series_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Media folder inaccessible: {exc}",
+        ) from None
     owned = repo.list_owned_volumes(series_id)
     return ScanResponse(
         series_id=series_id,
@@ -140,7 +167,18 @@ async def search_series(request: Request, series_id: int) -> list[ScoredRelease]
             detail="Prowlarr is not configured.",
         )
     client = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key.get_secret_value())
-    candidates = await client.search(series.title)
+    try:
+        candidates = await client.search(series.title)
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Prowlarr search timed out.",
+        ) from None
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Prowlarr search failed: {exc}",
+        ) from None
     return _scorer.rank(candidates, profile)
 
 
@@ -159,14 +197,25 @@ async def grab_release(request: Request, series_id: int, payload: GrabRequest) -
             detail="Prowlarr is not configured.",
         )
     client = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key.get_secret_value())
-    await client.grab(
-        ReleaseCandidate(
-            title=payload.title or payload.guid,
-            protocol=payload.protocol,
-            guid=payload.guid,
-            indexer_id=payload.indexer_id,
+    try:
+        await client.grab(
+            ReleaseCandidate(
+                title=payload.title or payload.guid,
+                protocol=payload.protocol,
+                guid=payload.guid,
+                indexer_id=payload.indexer_id,
+            )
         )
-    )
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Prowlarr grab timed out.",
+        ) from None
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Prowlarr grab failed: {exc}",
+        ) from None
     return {"status": "grabbed"}
 
 
@@ -180,7 +229,18 @@ async def sync_anilist(request: Request, payload: AniListSyncRequest) -> AniList
         )
     client = AniListClient(access_token=cfg.anilist_token.get_secret_value())
     service = AniListSyncService(_repo(request), client)
-    return await service.sync_user(user_id=payload.user_id)
+    try:
+        return await service.sync_user(user_id=payload.user_id)
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AniList sync timed out.",
+        ) from None
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"AniList sync failed: {exc}",
+        ) from None
 
 
 @router.post("/scoring/preview", response_model=list[ScoredRelease])

@@ -63,7 +63,11 @@ class KomgaSyncService:
 
         existing_names = {vol.filename for vol in self._repo.list_owned_volumes(series_id)}
         for entry in sorted(series_dir.iterdir()):
-            if not entry.is_file() or entry.suffix.lower() not in _ARCHIVE_SUFFIXES:
+            if (
+                entry.is_symlink()
+                or not entry.is_file()
+                or entry.suffix.lower() not in _ARCHIVE_SUFFIXES
+            ):
                 continue
             result.discovered += 1
             if entry.name in existing_names:

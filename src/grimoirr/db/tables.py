@@ -30,6 +30,9 @@ class QualityProfileTable(Base):
 
 class SeriesTable(Base):
     __tablename__ = "series"
+    __table_args__ = (
+        UniqueConstraint("media_type", "folder_name", name="uq_series_media_folder"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(String(300), nullable=False)

@@ -18,6 +18,10 @@ class WatchdogReport(BaseModel):
     needs_fallback: list[str] = Field(default_factory=list)
 
 
+def _ensure_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
 class QueueWatchdog:
     """Monitors SABnzbd and Transmission queues to clean failures and dead torrents."""
 
@@ -43,19 +47,17 @@ class QueueWatchdog:
             if self._sabnzbd_category is not None and item.category != self._sabnzbd_category:
                 continue
             reason = item.fail_message or "SABnzbd failure"
-            newly_blocklisted = False
+            deleted = await client.delete_item(item.nzo_id, history=True)
+            if not deleted:
+                continue
             if not self._repo.is_blocklisted(item.name):
                 self._repo.add_blocklist_entry(
                     item.name,
                     ReleaseProtocol.USENET,
                     reason,
                 )
-                newly_blocklisted = True
-            deleted = await client.delete_item(item.nzo_id, history=True)
-            if newly_blocklisted:
                 report.blocklisted_nzbs.append(item.name)
-                if deleted:
-                    report.needs_fallback.append(item.name)
+                report.needs_fallback.append(item.name)
         return report
 
     async def sweep_transmission(
@@ -66,16 +68,17 @@ class QueueWatchdog:
         now: datetime | None = None,
     ) -> WatchdogReport:
         report = WatchdogReport()
-        current_time = now or datetime.now(UTC)
+        current_time = _ensure_utc(now or datetime.now(UTC))
         torrents = await client.list_torrents()
-        stale_ids: list[int] = []
+        stale_torrents = []
         for torrent in torrents:
             if self._transmission_labels is not None and not (
                 self._transmission_labels.intersection(torrent.labels)
             ):
                 continue
-            # Status 0 is TR_STATUS_STOPPED (paused/stopped) — never remove paused torrents.
-            if torrent.status == 0 and torrent.added_date is not None:
+            # Only actively downloading torrents (TR_STATUS_DOWNLOAD == 4) can stall.
+            # Status None preserves compatibility with minimal test fixtures.
+            if torrent.status is not None and torrent.status != 4:
                 continue
             if torrent.percent_done > 0.0 or torrent.peers_sending > 0:
                 continue
@@ -86,23 +89,22 @@ class QueueWatchdog:
                 added = datetime.fromtimestamp(torrent.added_date, tz=UTC)
             if added is None:
                 continue
-            age_minutes = (current_time - added).total_seconds() / 60.0
+            age_minutes = (current_time - _ensure_utc(added)).total_seconds() / 60.0
             if age_minutes < self._stalled_timeout_minutes:
                 continue
+            stale_torrents.append(torrent)
 
-            stale_ids.append(torrent.id)
-            newly_blocklisted = False
-            if not self._repo.is_blocklisted(torrent.name):
-                self._repo.add_blocklist_entry(
-                    torrent.name,
-                    ReleaseProtocol.TORRENT,
-                    f"stalled at 0% with 0 seeders (> {self._stalled_timeout_minutes}m)",
-                )
-                newly_blocklisted = True
-            report.removed_torrents.append(torrent.name)
-            if newly_blocklisted:
-                report.needs_fallback.append(torrent.name)
-
-        if stale_ids:
-            await client.remove_torrents(stale_ids, delete_local_data=True)
+        if stale_torrents:
+            await client.remove_torrents(
+                [t.id for t in stale_torrents], delete_local_data=True
+            )
+            for torrent in stale_torrents:
+                report.removed_torrents.append(torrent.name)
+                if not self._repo.is_blocklisted(torrent.name):
+                    self._repo.add_blocklist_entry(
+                        torrent.name,
+                        ReleaseProtocol.TORRENT,
+                        f"stalled at 0% with 0 seeders (> {self._stalled_timeout_minutes}m)",
+                    )
+                    report.needs_fallback.append(torrent.name)
         return report

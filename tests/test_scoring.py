@@ -191,3 +191,13 @@ def test_parser_edge_cases() -> None:
     # Invalid custom format regex raises ValidationError
     with pytest.raises(ValidationError):
         CustomFormatRule(name="bad", pattern="[unclosed", score=10)
+
+    # Volume listing chapter/issue range is NOT a single issue
+    vol_ch_range = parser.parse("One Piece Vol. 01 (Ch. 1-8) (Digital).cbz")
+    assert vol_ch_range.is_single_issue is False
+    assert vol_ch_range.edition_tier == EditionTier.VOLUME
+
+    # Genuine single chapter with volume prefix MUST have SINGLE_ISSUE tier
+    single_ch = parser.parse("One Piece v01 ch. 005.cbz")
+    assert single_ch.is_single_issue is True
+    assert single_ch.edition_tier == EditionTier.SINGLE_ISSUE
