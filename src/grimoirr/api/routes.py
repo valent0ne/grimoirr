@@ -5,7 +5,10 @@ from pydantic import BaseModel
 
 from grimoirr.db import GrimoirrRepository
 from grimoirr.models import (
+    BlocklistEntry,
+    ImportHistoryEntry,
     MediaType,
+    OwnedVolume,
     QualityProfile,
     ReleaseCandidate,
     ScoredRelease,
@@ -67,3 +70,24 @@ def preview_scoring(request: Request, payload: ScoringPreviewRequest) -> list[Sc
             detail=f"Unknown quality profile: {payload.profile_id}",
         )
     return _scorer.rank(payload.candidates, profile)
+
+
+@router.get("/series/{series_id}/volumes", response_model=list[OwnedVolume])
+def list_series_volumes(request: Request, series_id: int) -> list[OwnedVolume]:
+    repo = _repo(request)
+    if repo.get_series(series_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    return repo.list_owned_volumes(series_id)
+
+
+@router.get("/history", response_model=list[ImportHistoryEntry])
+def list_history(request: Request, limit: int = 100) -> list[ImportHistoryEntry]:
+    return _repo(request).list_import_history(limit=limit)
+
+
+@router.get("/blocklist", response_model=list[BlocklistEntry])
+def list_blocklist(request: Request) -> list[BlocklistEntry]:
+    return _repo(request).list_blocklist()

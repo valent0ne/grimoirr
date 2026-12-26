@@ -1,0 +1,120 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+
+from grimoirr.adapters import SabnzbdClient, TransmissionClient
+from grimoirr.db import GrimoirrRepository, create_session_factory, create_sqlite_engine, init_db
+from grimoirr.watchdog import QueueWatchdog
+
+
+def _make_repo(tmp_path: Path) -> GrimoirrRepository:
+    engine = create_sqlite_engine(tmp_path / "grimoirr.db")
+    init_db(engine)
+    repo = GrimoirrRepository(create_session_factory(engine))
+    repo.seed_default_profiles()
+    return repo
+
+
+def test_watchdog_cleans_failed_sabnzbd_and_blocklists(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    deleted: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("mode") == "history" and "name" not in request.url.params:
+            return httpx.Response(
+                200,
+                json={
+                    "history": {
+                        "slots": [
+                            {
+                                "nzo_id": "bad1",
+                                "name": "Broken Release.cbz",
+                                "status": "Failed",
+                                "fail_message": "not enough par2 blocks",
+                            },
+                            {
+                                "nzo_id": "ok1",
+                                "name": "Good Release.cbz",
+                                "status": "Completed",
+                            },
+                        ]
+                    }
+                },
+            )
+        deleted.append(request.url.params["value"])
+        return httpx.Response(200, json={"status": True})
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            client = SabnzbdClient("https://sab.example.local", "k", client=http)
+            wd = QueueWatchdog(repo)
+            report = await wd.sweep_sabnzbd(client)
+            assert report.blocklisted_nzbs == ["Broken Release.cbz"]
+
+    asyncio.run(run())
+    assert deleted == ["bad1"]
+    assert repo.is_blocklisted("Broken Release.cbz") is True
+    assert repo.is_blocklisted("Good Release.cbz") is False
+
+
+def test_watchdog_removes_stalled_zero_seed_torrents(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    removed_ids: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("X-Transmission-Session-Id") != "s1":
+            return httpx.Response(409, headers={"X-Transmission-Session-Id": "s1"})
+        import json
+
+        body = json.loads(request.content)
+        if body["method"] == "torrent-get":
+            return httpx.Response(
+                200,
+                json={
+                    "result": "success",
+                    "arguments": {
+                        "torrents": [
+                            {
+                                "id": 10,
+                                "name": "Dead Torrent",
+                                "percentDone": 0.0,
+                                "peersSendingToUs": 0,
+                            },
+                            {
+                                "id": 11,
+                                "name": "Fresh Torrent",
+                                "percentDone": 0.0,
+                                "peersSendingToUs": 0,
+                            },
+                            {
+                                "id": 12,
+                                "name": "Active Torrent",
+                                "percentDone": 0.4,
+                                "peersSendingToUs": 2,
+                            },
+                        ]
+                    },
+                },
+            )
+        removed_ids.extend(body["arguments"]["ids"])
+        return httpx.Response(200, json={"result": "success"})
+
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+    added = {
+        10: now - timedelta(hours=3),
+        11: now - timedelta(minutes=15),
+        12: now - timedelta(hours=5),
+    }
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            client = TransmissionClient("http://tx.example.local/rpc", client=http)
+            wd = QueueWatchdog(repo, stalled_timeout_minutes=120)
+            report = await wd.sweep_transmission(client, added_at_by_id=added, now=now)
+            assert report.removed_torrents == ["Dead Torrent"]
+
+    asyncio.run(run())
+    assert removed_ids == [10]
+    assert repo.is_blocklisted("Dead Torrent") is True

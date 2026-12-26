@@ -1,0 +1,90 @@
+import zipfile
+from pathlib import Path
+
+from grimoirr.db import GrimoirrRepository, create_session_factory, create_sqlite_engine, init_db
+from grimoirr.db.repository import DEFAULT_COMICS_PROFILE_ID
+from grimoirr.importer import ArchiveImporter, ArchiveValidator, ImportMode
+from grimoirr.models import ArchiveFormat, MediaType, SeriesCreate
+
+
+def _make_repo(tmp_path: Path) -> GrimoirrRepository:
+    engine = create_sqlite_engine(tmp_path / "grimoirr.db")
+    init_db(engine)
+    repo = GrimoirrRepository(create_session_factory(engine))
+    repo.seed_default_profiles()
+    return repo
+
+
+def _write_fake_cbz(path: Path, payload: bytes = b"page-bytes") -> None:
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("001.jpg", payload)
+
+
+def test_validator_checks_magic_size_and_rejects_html(tmp_path: Path) -> None:
+    validator = ArchiveValidator(min_size_bytes=50, verify_zip_crc=True)
+
+    valid_cbz = tmp_path / "valid.cbz"
+    _write_fake_cbz(valid_cbz, b"x" * 200)
+    res = validator.validate(valid_cbz)
+    assert res.valid is True
+    assert res.archive_format == ArchiveFormat.CBZ
+
+    fake_html = tmp_path / "fake.cbz"
+    fake_html.write_bytes(b"<!doctype html><html>error</html>" + b" " * 100)
+    res_html = validator.validate(fake_html)
+    assert res_html.valid is False
+
+    tiny_rar = tmp_path / "tiny.cbr"
+    tiny_rar.write_bytes(b"Rar!short")
+    res_tiny = validator.validate(tiny_rar)
+    assert res_tiny.valid is False
+
+    valid_pdf = tmp_path / "book.pdf"
+    valid_pdf.write_bytes(b"%PDF-1.7\n" + b"0" * 100)
+    res_pdf = validator.validate(valid_pdf)
+    assert res_pdf.valid is True
+    assert res_pdf.archive_format == ArchiveFormat.PDF
+
+
+def test_importer_flattens_and_extracts_wrapper_zip(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="Example Comic",
+            media_type=MediaType.COMICS,
+            profile_id=DEFAULT_COMICS_PROFILE_ID,
+        )
+    )
+    dl_dir = tmp_path / "downloads"
+    (dl_dir / "nested").mkdir(parents=True)
+    (dl_dir / "Covers").mkdir(parents=True)
+
+    # Valid standalone CBZ
+    _write_fake_cbz(dl_dir / "nested" / "Example Comic v01.cbz", b"a" * 200)
+    # Junk cover folder should be ignored
+    _write_fake_cbz(dl_dir / "Covers" / "ignored.cbz", b"a" * 200)
+    # Fake HTML disguised as CBZ should be rejected
+    (dl_dir / "bad.cbz").write_bytes(b"<!doctype html>" + b" " * 100)
+
+    # Wrapper ZIP containing a CBZ inside
+    inner_cbz = tmp_path / "Example Comic v02.cbz"
+    _write_fake_cbz(inner_cbz, b"b" * 200)
+    wrapper = dl_dir / "pack.zip"
+    with zipfile.ZipFile(wrapper, "w") as zf:
+        zf.write(inner_cbz, arcname="sub/Example Comic v02.cbz")
+
+    comics_root = tmp_path / "media" / "comics"
+    manga_root = tmp_path / "media" / "manga"
+    importer = ArchiveImporter(
+        repo,
+        comics_root,
+        manga_root,
+        validator=ArchiveValidator(min_size_bytes=50, verify_zip_crc=True),
+    )
+
+    report = importer.import_path(series.id, dl_dir, mode=ImportMode.COPY, score=1000)
+    assert sorted(report.imported_files) == ["Example Comic v01.cbz", "Example Comic v02.cbz"]
+    assert len(report.rejected_files) == 1
+    assert report.rejected_files[0][0] == "bad.cbz"
+    assert len(repo.list_owned_volumes(series.id)) == 2
+    assert len(repo.list_import_history()) == 2

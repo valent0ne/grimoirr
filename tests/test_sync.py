@@ -1,0 +1,89 @@
+import asyncio
+import zipfile
+from pathlib import Path
+
+import httpx
+
+from grimoirr.adapters import AniListClient
+from grimoirr.db import GrimoirrRepository, create_session_factory, create_sqlite_engine, init_db
+from grimoirr.db.repository import DEFAULT_MANGA_PROFILE_ID
+from grimoirr.importer import ArchiveValidator
+from grimoirr.models import MediaType, SeriesCreate
+from grimoirr.sync import AniListSyncService, KomgaSyncService
+
+
+def _make_repo(tmp_path: Path) -> GrimoirrRepository:
+    engine = create_sqlite_engine(tmp_path / "grimoirr.db")
+    init_db(engine)
+    repo = GrimoirrRepository(create_session_factory(engine))
+    repo.seed_default_profiles()
+    return repo
+
+
+def test_anilist_sync_is_idempotent(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "MediaListCollection": {
+                        "lists": [
+                            {
+                                "entries": [
+                                    {
+                                        "status": "PLANNING",
+                                        "media": {
+                                            "id": 777,
+                                            "status": "FINISHED",
+                                            "volumes": 10,
+                                            "title": {"english": "Example Manga", "romaji": ""},
+                                            "startDate": {"year": 2021},
+                                            "coverImage": {"large": "https://img.example/m.jpg"},
+                                        },
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                }
+            },
+        )
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            svc = AniListSyncService(repo, AniListClient("tok", client=http))
+            first = await svc.sync_user(user_id=1)
+            second = await svc.sync_user(user_id=1)
+            assert first.added == ["Example Manga"]
+            assert second.added == []
+            assert second.existing == ["Example Manga"]
+
+    asyncio.run(run())
+
+
+def test_komga_local_scan_records_volumes_idempotently(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="Example Manga",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+        )
+    )
+    manga_dir = tmp_path / "manga" / "Example Manga"
+    manga_dir.mkdir(parents=True)
+    with zipfile.ZipFile(manga_dir / "Example Manga v01 (2024).cbz", "w") as zf:
+        zf.writestr("001.jpg", b"z" * 200)
+
+    svc = KomgaSyncService(
+        repo,
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        validator=ArchiveValidator(min_size_bytes=50),
+    )
+    first = svc.scan_series(series.id)
+    second = svc.scan_series(series.id)
+    assert first.discovered == 1 and first.added == 1
+    assert second.discovered == 1 and second.added == 0
