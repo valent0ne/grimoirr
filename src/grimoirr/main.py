@@ -80,8 +80,16 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
             or path.startswith("/static/")
         ):
             return await call_next(request)
-        if authenticated_user(request, cfg) is not None:
+        if authenticated_user(request, cfg, login_limiter) is not None:
             return await call_next(request)
+        if request.headers.get("Authorization", "").startswith("Basic "):
+            retry_after = login_limiter.retry_after_seconds(client_ip(request))
+            if retry_after > 0:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Too many failed login attempts. Try again later."},
+                    headers={"Retry-After": str(retry_after)},
+                )
         if path.startswith("/api/"):
             return JSONResponse(
                 status_code=401,
@@ -95,7 +103,7 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
 
     @application.get("/login", include_in_schema=False)
     def login_page(request: Request):
-        if not auth_enabled(cfg) or authenticated_user(request, cfg) is not None:
+        if not auth_enabled(cfg) or authenticated_user(request, cfg, login_limiter) is not None:
             return RedirectResponse(url="/", status_code=303)
         login_path = _STATIC_DIR / "login.html"
         if not login_path.is_file():
@@ -105,7 +113,7 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
     @application.get("/api/v1/auth/status")
     def auth_status(request: Request) -> dict[str, object]:
         enabled = auth_enabled(cfg)
-        user = authenticated_user(request, cfg) if enabled else None
+        user = authenticated_user(request, cfg, login_limiter) if enabled else None
         return {"enabled": enabled, "authenticated": (not enabled) or (user is not None)}
 
     @application.post("/api/v1/auth/login")
