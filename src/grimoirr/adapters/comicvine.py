@@ -39,6 +39,11 @@ class ComicVineClient:
                 resp.raise_for_status()
                 data = resp.json()
 
+        if data.get("status_code") != 1:
+            raise RuntimeError(
+                f"ComicVine API error (status_code={data.get('status_code')}): "
+                f"{data.get('error', 'unknown error')}"
+            )
         results = data.get("results", [])
         matches: list[MetadataMatch] = []
         for item in results:
@@ -51,7 +56,7 @@ class ComicVineClient:
                     title=str(item.get("name", "")),
                     media_type=MediaType.COMICS,
                     year=int(year_raw) if year_raw and str(year_raw).isdigit() else None,
-                    volume_count=item.get("count_of_issues"),
+                    volume_count=None,
                     cover_url=image.get("medium_url"),
                 )
             )

@@ -26,26 +26,36 @@ class QueueWatchdog:
         repo: GrimoirrRepository,
         *,
         stalled_timeout_minutes: int = 120,
+        sabnzbd_category: str | None = None,
+        transmission_labels: set[str] | None = None,
     ) -> None:
         self._repo = repo
         self._stalled_timeout_minutes = stalled_timeout_minutes
+        self._sabnzbd_category = sabnzbd_category
+        self._transmission_labels = transmission_labels
 
     async def sweep_sabnzbd(self, client: SabnzbdClient) -> WatchdogReport:
         report = WatchdogReport()
         history = await client.get_history()
         for item in history:
-            if item.status.lower() != "failed":
+            if item.status.lower() not in {"failed", "aborted"}:
+                continue
+            if self._sabnzbd_category is not None and item.category != self._sabnzbd_category:
                 continue
             reason = item.fail_message or "SABnzbd failure"
+            newly_blocklisted = False
             if not self._repo.is_blocklisted(item.name):
                 self._repo.add_blocklist_entry(
                     item.name,
                     ReleaseProtocol.USENET,
                     reason,
                 )
-            await client.delete_item(item.nzo_id, history=True)
-            report.blocklisted_nzbs.append(item.name)
-            report.needs_fallback.append(item.name)
+                newly_blocklisted = True
+            deleted = await client.delete_item(item.nzo_id, history=True)
+            if newly_blocklisted:
+                report.blocklisted_nzbs.append(item.name)
+                if deleted:
+                    report.needs_fallback.append(item.name)
         return report
 
     async def sweep_transmission(
@@ -60,24 +70,38 @@ class QueueWatchdog:
         torrents = await client.list_torrents()
         stale_ids: list[int] = []
         for torrent in torrents:
+            if self._transmission_labels is not None and not (
+                self._transmission_labels.intersection(torrent.labels)
+            ):
+                continue
+            # Status 0 is TR_STATUS_STOPPED (paused/stopped) — never remove paused torrents.
+            if torrent.status == 0 and torrent.added_date is not None:
+                continue
             if torrent.percent_done > 0.0 or torrent.peers_sending > 0:
                 continue
+            added: datetime | None = None
             if added_at_by_id is not None:
                 added = added_at_by_id.get(torrent.id)
-                if added is None:
-                    continue
-                age_minutes = (current_time - added).total_seconds() / 60.0
-                if age_minutes < self._stalled_timeout_minutes:
-                    continue
+            if added is None and torrent.added_date and torrent.added_date > 0:
+                added = datetime.fromtimestamp(torrent.added_date, tz=UTC)
+            if added is None:
+                continue
+            age_minutes = (current_time - added).total_seconds() / 60.0
+            if age_minutes < self._stalled_timeout_minutes:
+                continue
+
             stale_ids.append(torrent.id)
+            newly_blocklisted = False
             if not self._repo.is_blocklisted(torrent.name):
                 self._repo.add_blocklist_entry(
                     torrent.name,
                     ReleaseProtocol.TORRENT,
                     f"stalled at 0% with 0 seeders (> {self._stalled_timeout_minutes}m)",
                 )
+                newly_blocklisted = True
             report.removed_torrents.append(torrent.name)
-            report.needs_fallback.append(torrent.name)
+            if newly_blocklisted:
+                report.needs_fallback.append(torrent.name)
 
         if stale_ids:
             await client.remove_torrents(stale_ids, delete_local_data=True)

@@ -25,6 +25,7 @@ def create_sqlite_engine(db_path: Path) -> Engine:
     def _configure_sqlite(dbapi_connection: Any, _connection_record: Any) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=5000")
         if str(db_path) != ":memory:":
             cursor.execute("PRAGMA journal_mode=WAL")
         cursor.close()

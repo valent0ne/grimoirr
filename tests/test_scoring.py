@@ -148,3 +148,46 @@ def test_evaluate_upgrade_modes() -> None:
         scorer.evaluate_upgrade(1000, 1000, _default_profile(upgrade_mode=UpgradeMode.AUTO))
         == UpgradeAction.SKIP
     )
+
+
+def test_parser_edge_cases() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    parser = ReleaseParser()
+
+    # Release group tag extracted even with .cbz suffix
+    grouped = parser.parse("Example Manga Vol. 1 (2024) (Digital-Empire).cbz")
+    assert grouped.release_group == "Digital-Empire"
+
+    # Single issue with volume marker must still be rejected as single issue
+    vol_single = parser.parse("Batman v3 #001 (2024).cbz")
+    assert vol_single.is_single_issue is True
+    scorer = QualityScorer()
+    res = scorer.score(
+        ReleaseCandidate(
+            title="Batman v3 #001 (2024).cbz",
+            protocol=ReleaseProtocol.USENET,
+            size_bytes=20_000_000,
+        ),
+        _default_profile(allow_singles=False),
+    )
+    assert res.accepted is False
+
+    # 3-digit ranges and Vol. X - Vol. Y
+    long_range = parser.parse("One Piece v098-v102 (2023).cbz")
+    assert long_range.volumes == [98, 99, 100, 101, 102]
+    vol_dash = parser.parse("Saga Vol. 1 - Vol. 3 (2022).cbz")
+    assert vol_dash.volumes == [1, 2, 3]
+
+    # Parenthesized year beats bare year in title
+    br = parser.parse("Blade Runner 2019 Vol. 1 (2020).cbz")
+    assert br.year == 2020
+
+    # Accented French integrale detected as non-English
+    fr = parser.parse("Blacksad Intégrale (2021).cbz")
+    assert fr.is_non_english is True
+
+    # Invalid custom format regex raises ValidationError
+    with pytest.raises(ValidationError):
+        CustomFormatRule(name="bad", pattern="[unclosed", score=10)

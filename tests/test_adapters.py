@@ -202,6 +202,7 @@ def test_komga_anilist_comicvine_adapters() -> None:
         return httpx.Response(
             200,
             json={
+                "status_code": 1,
                 "results": [
                     {
                         "id": 999,
@@ -210,7 +211,7 @@ def test_komga_anilist_comicvine_adapters() -> None:
                         "count_of_issues": 18,
                         "image": {"medium_url": "https://img.example/c.jpg"},
                     }
-                ]
+                ],
             },
         )
 
@@ -230,5 +231,52 @@ def test_komga_anilist_comicvine_adapters() -> None:
             cv = ComicVineClient("cvkey", client=http)
             vols = await cv.search_volumes("Example")
             assert len(vols) == 1 and vols[0].year == 2019
+            assert vols[0].volume_count is None
+
+    asyncio.run(run())
+
+
+def test_adapter_error_handling_and_redaction() -> None:
+    import pytest
+
+    async def run() -> None:
+        def error_handler(request: httpx.Request) -> httpx.Response:
+            host = request.url.host
+            if host == "graphql.anilist.co":
+                return httpx.Response(200, json={"errors": [{"message": "bad token"}]})
+            if host == "comicvine.gamespot.com":
+                return httpx.Response(200, json={"status_code": 100, "error": "Invalid API Key"})
+            if host == "sab.example.local":
+                return httpx.Response(200, json={"status": False, "error": "API Key Incorrect"})
+            if host == "tx.example.local":
+                return httpx.Response(200, json={"result": "invalid argument"})
+            if host == "komga.example.local":
+                assert "lib%2F1" in str(request.url)
+                return httpx.Response(202)
+            return httpx.Response(500)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(error_handler)) as http:
+            with pytest.raises(RuntimeError, match="AniList GraphQL error"):
+                await AniListClient("tok", client=http).search_manga("x")
+            with pytest.raises(RuntimeError, match="ComicVine API error"):
+                await ComicVineClient("cv", client=http).search_volumes("x")
+            with pytest.raises(RuntimeError, match="SABnzbd API error"):
+                await SabnzbdClient(
+                    "https://sab.example.local", "secret123", client=http
+                ).get_queue()
+            with pytest.raises(RuntimeError, match="Transmission RPC error"):
+                await TransmissionClient("http://tx.example.local/rpc", client=http).list_torrents()
+            await KomgaClient("http://komga.example.local", "k", client=http).scan_library("lib/1")
+
+        # SABnzbd HTTP error must redact API key
+        def fail_http(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError(f"boom {request.url}")
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fail_http)) as http:
+            with pytest.raises(RuntimeError) as exc_info:
+                await SabnzbdClient(
+                    "https://sab.example.local", "SUPERSECRETKEY", client=http
+                ).get_queue()
+            assert "SUPERSECRETKEY" not in str(exc_info.value)
 
     asyncio.run(run())

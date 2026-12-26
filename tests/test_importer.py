@@ -40,10 +40,19 @@ def test_validator_checks_magic_size_and_rejects_html(tmp_path: Path) -> None:
     assert res_tiny.valid is False
 
     valid_pdf = tmp_path / "book.pdf"
-    valid_pdf.write_bytes(b"%PDF-1.7\n" + b"0" * 100)
+    valid_pdf.write_bytes(b"%PDF-1.7\n" + b"0" * 100 + b"\n%%EOF\n")
     res_pdf = validator.validate(valid_pdf)
     assert res_pdf.valid is True
     assert res_pdf.archive_format == ArchiveFormat.PDF
+
+    truncated_pdf = tmp_path / "trunc.pdf"
+    truncated_pdf.write_bytes(b"%PDF-1.7\n" + b"0" * 100)
+    assert validator.validate(truncated_pdf).valid is False
+
+    empty_cbz = tmp_path / "empty.cbz"
+    with zipfile.ZipFile(empty_cbz, "w"):
+        pass
+    assert validator.validate(empty_cbz).valid is False
 
 
 def test_importer_flattens_and_extracts_wrapper_zip(tmp_path: Path) -> None:
@@ -88,3 +97,77 @@ def test_importer_flattens_and_extracts_wrapper_zip(tmp_path: Path) -> None:
     assert report.rejected_files[0][0] == "bad.cbz"
     assert len(repo.list_owned_volumes(series.id)) == 2
     assert len(repo.list_import_history()) == 2
+
+
+def test_importer_blocks_symlinks_and_preserves_existing_on_bad_wrapper_member(
+    tmp_path: Path,
+) -> None:
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="Safe Series",
+            media_type=MediaType.COMICS,
+            profile_id=DEFAULT_COMICS_PROFILE_ID,
+        )
+    )
+    comics_root = tmp_path / "media" / "comics"
+    manga_root = tmp_path / "media" / "manga"
+    dest_dir = comics_root / "Safe Series"
+    dest_dir.mkdir(parents=True)
+
+    # Pre-existing valid file
+    existing = dest_dir / "Vol1.cbz"
+    _write_fake_cbz(existing, b"good" * 50)
+    original_bytes = existing.read_bytes()
+
+    dl_dir = tmp_path / "downloads"
+    dl_dir.mkdir()
+
+    # Wrapper ZIP with corrupt/fake file sharing same name as existing
+    wrapper = dl_dir / "bad_pack.zip"
+    with zipfile.ZipFile(wrapper, "w") as zf:
+        zf.writestr("..\\evil\\Vol1.cbz", b"<!doctype html>" + b" " * 100)
+
+    # Symlink to outside file must be skipped
+    outside = tmp_path / "outside.cbz"
+    _write_fake_cbz(outside, b"x" * 100)
+    link = dl_dir / "linked.cbz"
+    link.symlink_to(outside)
+
+    importer = ArchiveImporter(
+        repo,
+        comics_root,
+        manga_root,
+        validator=ArchiveValidator(min_size_bytes=50, verify_zip_crc=True),
+    )
+    report = importer.import_path(series.id, dl_dir, mode=ImportMode.MOVE)
+    assert existing.read_bytes() == original_bytes
+    assert wrapper.exists()  # Must not be deleted when 0 members succeeded
+    assert "linked.cbz" not in report.imported_files
+    assert len(report.rejected_files) == 1
+
+
+def test_importer_auto_scores_and_normalizes_zip_to_cbz(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="Auto Score",
+            media_type=MediaType.COMICS,
+            profile_id=DEFAULT_COMICS_PROFILE_ID,
+        )
+    )
+    dl_dir = tmp_path / "downloads"
+    dl_dir.mkdir()
+    plain_zip = dl_dir / "Auto Score Omnibus (2024) (Digital).zip"
+    _write_fake_cbz(plain_zip, b"p" * 150)
+
+    importer = ArchiveImporter(
+        repo,
+        tmp_path / "media" / "comics",
+        tmp_path / "media" / "manga",
+        validator=ArchiveValidator(min_size_bytes=50),
+    )
+    report = importer.import_path(series.id, dl_dir, mode=ImportMode.COPY)
+    assert report.imported_files == ["Auto Score Omnibus (2024) (Digital).cbz"]
+    owned = repo.list_owned_volumes(series.id)
+    assert len(owned) == 1 and owned[0].score > 0
