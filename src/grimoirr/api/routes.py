@@ -102,11 +102,9 @@ def update_profile(request: Request, profile_id: str, payload: ProfileUpdate) ->
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Unknown quality profile: {profile_id}",
         )
-    updated = QualityProfile(
-        id=existing.id,
-        media_type=existing.media_type,
-        **payload.model_dump(),
-    )
+    merged = existing.model_dump()
+    merged.update(payload.model_dump(exclude_unset=True))
+    updated = QualityProfile.model_validate(merged)
     return repo.upsert_profile(updated)
 
 
@@ -369,14 +367,14 @@ def scheduler_status(request: Request) -> SchedulerStatus:
 
 @router.post("/scheduler/run/{job}")
 async def run_scheduler_job(request: Request, job: str) -> dict[str, object]:
-    try:
-        return await _scheduler(request).run_job(job)
-    except ValueError as exc:
+    if job not in {"import", "watchdog", "search"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from None
-    except (httpx.HTTPError, RuntimeError, OSError) as exc:
+            detail=f"Unknown scheduler job: {job}",
+        )
+    try:
+        return await _scheduler(request).run_job(job)
+    except (httpx.HTTPError, RuntimeError, ValueError, OSError) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Scheduler job '{job}' failed: {exc}",
