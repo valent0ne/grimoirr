@@ -82,8 +82,9 @@ _IMAGE_MEDIA_TYPES = {
 _MAX_COVER_BYTES = 10 * 1024 * 1024
 _IGNORED_LIBRARY_DIRS = frozenset({"covers", "@eadir", "kfx"})
 _PATH_STATUS_TTL_SECONDS = 600.0
+_COVER_MISSING_TTL_SECONDS = 600.0
 _path_status_cache: dict[tuple[str, ...], tuple[float, list["PathStatus"]]] = {}
-_cover_missing_cache: set[tuple[str, int]] = set()
+_cover_missing_cache: dict[tuple[str, int], float] = {}
 
 
 def _cover_cache_dir(cfg: GrimoirrSettings) -> StdPath:
@@ -92,7 +93,7 @@ def _cover_cache_dir(cfg: GrimoirrSettings) -> StdPath:
 
 def _invalidate_cover_cache(cfg: GrimoirrSettings, series_id: int) -> None:
     db_key = str(cfg.db_path)
-    _cover_missing_cache.discard((db_key, series_id))
+    _cover_missing_cache.pop((db_key, series_id), None)
     cache_dir = _cover_cache_dir(cfg)
     if cache_dir.is_dir():
         for ext in _IMAGE_MEDIA_TYPES:
@@ -150,22 +151,18 @@ def _title_search_variants(title: str) -> list[str]:
 
     def _add(val: str) -> None:
         cleaned = " ".join(val.split()).strip()
-        if cleaned and cleaned not in variants:
+        if cleaned and cleaned not in variants and len(variants) < 4:
             variants.append(cleaned)
 
     _add(title)
-    ascii_folded = (
-        unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    diacritic_stripped = "".join(
+        ch for ch in unicodedata.normalize("NFKD", title) if unicodedata.category(ch) != "Mn"
     )
-    _add(ascii_folded)
-    if " - " in title:
-        _add(title.replace(" - ", ": "))
-        _add(title.replace(" - ", " "))
-        _add(title.split(" - ", 1)[0])
-    if " - " in ascii_folded:
-        _add(ascii_folded.replace(" - ", ": "))
-        _add(ascii_folded.replace(" - ", " "))
-        _add(ascii_folded.split(" - ", 1)[0])
+    _add(diacritic_stripped)
+    if " - " in diacritic_stripped:
+        _add(diacritic_stripped.replace(" - ", ": "))
+        _add(diacritic_stripped.replace(" - ", " "))
+        _add(diacritic_stripped.split(" - ", 1)[0])
     return variants
 
 
@@ -724,13 +721,17 @@ async def _drain_metadata_refresh_queue(
                 if series.media_type == MediaType.COMICS and not cfg.comicvine_api_key:
                     skipped += 1
                     continue
-                updated, _ = await _refresh_series_metadata_once(
+                updated, was_rate_limited = await _refresh_series_metadata_once(
                     repo, cfg, series, client=shared_http
                 )
                 if updated is not None:
                     refreshed += 1
                 else:
                     failed += 1
+                if was_rate_limited and queue:
+                    logger.warning("Metadata refresh queue backing off 60s after rate limit")
+                    await asyncio.sleep(60.0)
+                    continue
             except Exception:
                 failed += 1
                 logger.exception("Unexpected error refreshing metadata for series id=%d", sid)
@@ -841,6 +842,8 @@ def update_series(request: Request, series_id: int, payload: SeriesUpdate) -> Se
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
+    if payload.folder_name is not None and updated.folder_name != existing.folder_name:
+        _invalidate_cover_cache(_settings(request), series_id)
     return updated
 
 
@@ -1682,9 +1685,13 @@ def _unlink_volume_file(
                         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                         detail="Refusing to delete symlinked volume file.",
                     )
-                if stat.S_ISREG(st.st_mode):
-                    with suppress(FileNotFoundError):
-                        os.unlink(vol.filename, dir_fd=dir_fd)
+                if not stat.S_ISREG(st.st_mode):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Refusing to delete non-regular volume path.",
+                    )
+                with suppress(FileNotFoundError):
+                    os.unlink(vol.filename, dir_fd=dir_fd)
         except HTTPException:
             raise
         except OSError as exc:
@@ -1710,16 +1717,14 @@ def bulk_monitor_volumes(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    updated = 0
-    for vol_num in dict.fromkeys(payload.volume_numbers):
-        try:
-            repo.set_volume_monitored(series_id, vol_num, payload.monitored)
-            updated += 1
-        except IntegrityError:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Series not found: {series_id}",
-            ) from None
+    unique_nums = list(dict.fromkeys(payload.volume_numbers))
+    try:
+        updated = repo.set_volumes_monitored_bulk(series_id, unique_nums, payload.monitored)
+    except IntegrityError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        ) from None
     return {"updated": updated, "monitored": payload.monitored}
 
 
@@ -1737,19 +1742,35 @@ def bulk_delete_volumes(
             detail=f"Series not found: {series_id}",
         )
     cfg = _settings(request)
-    deleted = 0
+    targets: list[OwnedVolume] = []
     not_found = 0
     for vol_id in dict.fromkeys(payload.volume_ids):
         vol = repo.get_owned_volume(series_id, vol_id)
         if vol is None:
             not_found += 1
             continue
-        if payload.delete_file:
-            _unlink_volume_file(cfg, series, vol)
-        repo.delete_owned_volume(series_id, vol_id)
-        deleted += 1
-    if deleted > 0:
-        _invalidate_cover_cache(cfg, series_id)
+        if payload.delete_file and (
+            "/" in vol.filename
+            or "\\" in vol.filename
+            or "\x00" in vol.filename
+            or vol.filename in {"", ".", ".."}
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Invalid volume filename: {vol.filename}",
+            )
+        targets.append(vol)
+    deleted = 0
+    try:
+        for vol in targets:
+            if payload.delete_file:
+                _unlink_volume_file(cfg, series, vol)
+            assert vol.id is not None
+            repo.delete_owned_volume(series_id, vol.id)
+            deleted += 1
+    finally:
+        if deleted > 0:
+            _invalidate_cover_cache(cfg, series_id)
     return {"deleted": deleted, "not_found": not_found}
 
 
@@ -1854,8 +1875,11 @@ def get_series_cover(request: Request, series_id: int) -> Response:
         "X-Content-Type-Options": "nosniff",
     }
     cache_key = (str(cfg.db_path), series_id)
-    if cache_key in _cover_missing_cache:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
+    missing_ts = _cover_missing_cache.get(cache_key)
+    if missing_ts is not None:
+        if (time.monotonic() - missing_ts) < _COVER_MISSING_TTL_SECONDS:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
+        _cover_missing_cache.pop(cache_key, None)
 
     # Check SSD cover cache first before touching MergerFS
     cache_dir = _cover_cache_dir(cfg)
@@ -1874,11 +1898,11 @@ def get_series_cover(request: Request, series_id: int) -> Response:
     root_resolved = media_root.resolve()
     series_dir = (media_root / series.folder_name).resolve()
     if not series_dir.is_relative_to(root_resolved) or series_dir == root_resolved:
-        _cover_missing_cache.add(cache_key)
+        _cover_missing_cache[cache_key] = time.monotonic()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
     extracted = _extract_cover_from_folder(series_dir)
     if extracted is None:
-        _cover_missing_cache.add(cache_key)
+        _cover_missing_cache[cache_key] = time.monotonic()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
     img_bytes, media_type = extracted
 
@@ -1886,8 +1910,12 @@ def get_series_cover(request: Request, series_id: int) -> Response:
         (ext for ext, mt in _IMAGE_MEDIA_TYPES.items() if mt == media_type),
         ".jpg",
     )
-    with suppress(OSError):
+    tmp_path: StdPath | None = None
+    try:
         cache_dir.mkdir(parents=True, exist_ok=True)
+        for other_ext in _IMAGE_MEDIA_TYPES:
+            if other_ext != ext_for_type:
+                (cache_dir / f"{series_id}{other_ext}").unlink(missing_ok=True)
         with tempfile.NamedTemporaryFile(
             dir=cache_dir, prefix=f".{series_id}.", suffix=".tmp", delete=False
         ) as tmp:
@@ -1895,6 +1923,11 @@ def get_series_cover(request: Request, series_id: int) -> Response:
             tmp.write(img_bytes)
         os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, cache_dir / f"{series_id}{ext_for_type}")
+        tmp_path = None
+    except OSError:
+        if tmp_path is not None:
+            with suppress(OSError):
+                tmp_path.unlink(missing_ok=True)
 
     return Response(
         content=img_bytes,

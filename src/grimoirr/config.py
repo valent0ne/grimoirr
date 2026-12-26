@@ -86,6 +86,7 @@ class GrimoirrSettings(BaseSettings):
     stalled_torrent_timeout_minutes: int = 120
     scheduler_enabled: bool = True
     import_poll_seconds: int = 120
+    idle_poll_seconds: int = 3600
     watchdog_interval_minutes: int = 15
     search_interval_minutes: int = 360
     search_delay_seconds: float = 1.5

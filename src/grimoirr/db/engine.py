@@ -61,6 +61,10 @@ def init_db(engine: Engine) -> None:
             "CREATE INDEX IF NOT EXISTS ix_import_history_imported_at "
             "ON import_history (imported_at)"
         )
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_blocklist_created_at "
+            "ON blocklist (created_at)"
+        )
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(series)").fetchall()}
         migrations = {
             "cover_url": "VARCHAR(1000)",

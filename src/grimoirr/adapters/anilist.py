@@ -96,7 +96,16 @@ class AniListClient:
         return [m for item in media_items if (m := self._to_match(item)) is not None]
 
     async def get_manga_by_id(self, media_id: int) -> MetadataMatch | None:
-        data = await self._gql(_BY_ID_QUERY, {"id": media_id})
+        try:
+            data = await self._gql(_BY_ID_QUERY, {"id": media_id})
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            raise
+        except RuntimeError as exc:
+            if "'status': 404" in str(exc) or '"status": 404' in str(exc):
+                return None
+            raise
         item = (data.get("data") or {}).get("Media")
         if not isinstance(item, dict):
             return None
@@ -147,26 +156,28 @@ class AniListClient:
             headers["Authorization"] = f"Bearer {self._access_token}"
         payload = {"query": query, "variables": variables}
 
-        async def _send(client: httpx.AsyncClient) -> dict:
+        async def _send(client: httpx.AsyncClient) -> tuple[dict, httpx.Headers]:
             resp = await client.post(ANILIST_GRAPHQL_URL, json=payload, headers=headers)
             if resp.status_code == 429:
                 raise MetadataRateLimitError(
                     "AniList", retry_after=self._parse_retry_after(resp.headers)
                 )
             resp.raise_for_status()
-            return resp.json()
+            return resp.json(), resp.headers
 
         if self._client is not None:
-            data = await _send(self._client)
+            data, resp_headers = await _send(self._client)
         else:
             async with httpx.AsyncClient(timeout=20.0) as client:
-                data = await _send(client)
+                data, resp_headers = await _send(client)
         if data.get("errors"):
             if any(
                 isinstance(err, dict) and err.get("status") == 429
                 for err in data["errors"]
             ):
-                raise MetadataRateLimitError("AniList", retry_after=60.0)
+                raise MetadataRateLimitError(
+                    "AniList", retry_after=self._parse_retry_after(resp_headers)
+                )
             raise RuntimeError(f"AniList GraphQL error: {data['errors']}")
         return data
 

@@ -152,6 +152,7 @@ class AutomationScheduler:
         self._processed_downloads: list[str] = self._load_processed_downloads()
         self._processed_set: set[str] = set(self._processed_downloads)
         self._idle_import_mode = False
+        self._import_wake = asyncio.Event()
         self._on_series_imported = None
         self._http_client: httpx.AsyncClient | None = None
         self._tx_client: TransmissionClient | None = None
@@ -218,6 +219,7 @@ class AutomationScheduler:
 
     def notify_download_started(self) -> None:
         self._idle_import_mode = False
+        self._import_wake.set()
 
     def start(self) -> None:
         if not self._settings.scheduler_enabled or self._tasks:
@@ -318,9 +320,14 @@ class AutomationScheduler:
                 except Exception:
                     pass
             interval = self._jobs[name].interval_seconds
-            if name == "import" and self._idle_import_mode:
-                interval = max(interval, 600)
-            await asyncio.sleep(interval)
+            if name in {"import", "watchdog"}:
+                if self._idle_import_mode:
+                    interval = max(interval, self._settings.idle_poll_seconds)
+                with suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(self._import_wake.wait(), timeout=interval)
+                self._import_wake.clear()
+            else:
+                await asyncio.sleep(interval)
 
     def _update_status_after_import(self, series: SeriesResponse) -> None:
         updated = self._repo.get_series(series.id)
@@ -378,6 +385,8 @@ class AutomationScheduler:
                         continue
                     if cfg.sabnzbd_category and item.category != cfg.sabnzbd_category:
                         continue
+                    if not item.nzo_id:
+                        continue
                     proc_key = f"sab:{item.nzo_id}"
                     if proc_key in self._processed_set:
                         continue
@@ -408,9 +417,8 @@ class AutomationScheduler:
                         current = self._repo.get_series(series.id)
                         if current is not None and current.status == SeriesStatus.DOWNLOADING:
                             self._repo.update_series_status(series.id, SeriesStatus.WANTED)
-                    if not report.rejected_files:
-                        self._mark_processed(proc_key)
-                        processed_dirty = True
+                    self._mark_processed(proc_key)
+                    processed_dirty = True
                     skipped_count += len(report.skipped_files)
             except Exception as exc:
                 logger.exception("SABnzbd import sweep failed")
@@ -445,6 +453,8 @@ class AutomationScheduler:
                     )
                     src_path = _resolve_under(cfg.transmission_download_dir, raw, torrent.name)
                     if src_path is None:
+                        self._mark_processed(proc_key)
+                        processed_dirty = True
                         continue
                     report = await asyncio.to_thread(
                         importer.import_path, series.id, src_path, mode=ImportMode.COPY
@@ -479,9 +489,8 @@ class AutomationScheduler:
                         if not overlaps_media:
                             await tx.remove_torrents([torrent.id], delete_local_data=True)
                             removed_torrents += 1
-                    if not report.rejected_files:
-                        self._mark_processed(proc_key)
-                        processed_dirty = True
+                    self._mark_processed(proc_key)
+                    processed_dirty = True
             except Exception as exc:
                 logger.exception("Transmission import sweep failed")
                 errors.append(f"transmission: {exc}")
@@ -707,7 +716,9 @@ class AutomationScheduler:
             return None
         key = cfg.sabnzbd_api_key.get_secret_value()
         fp = (cfg.sabnzbd_url, key, cfg.sabnzbd_verify_ssl)
-        if self._sab_client is None or self._sab_fingerprint != fp:
+        if self._sab_client is None or self._sab_fingerprint != fp or (
+            cfg.sabnzbd_verify_ssl and (self._http_client is None or self._http_client.is_closed)
+        ):
             self._sab_client = SabnzbdClient(
                 cfg.sabnzbd_url,
                 key,
@@ -729,7 +740,12 @@ class AutomationScheduler:
             else None
         )
         fp = (cfg.transmission_url, cfg.transmission_username, pw)
-        if self._tx_client is None or self._tx_fingerprint != fp:
+        if (
+            self._tx_client is None
+            or self._tx_fingerprint != fp
+            or self._http_client is None
+            or self._http_client.is_closed
+        ):
             self._tx_client = TransmissionClient(
                 cfg.transmission_url,
                 username=cfg.transmission_username,

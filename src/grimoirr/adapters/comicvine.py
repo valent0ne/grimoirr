@@ -113,7 +113,13 @@ class ComicVineClient:
             "format": "json",
             "field_list": "id,name,start_year,count_of_issues,image,deck,description,publisher",
         }
-        data = await self._get_json(f"{COMICVINE_BASE_URL}/volume/4050-{vid}/", params)
+        try:
+            data = await self._get_json(f"{COMICVINE_BASE_URL}/volume/4050-{vid}/", params)
+        except RuntimeError as exc:
+            msg = str(exc)
+            if "status_code=101" in msg or "404" in msg:
+                return None
+            raise
         item = data.get("results")
         if not isinstance(item, dict):
             return None

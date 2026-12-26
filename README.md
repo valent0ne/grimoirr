@@ -67,7 +67,7 @@ docker build -t grimoirr:latest .
 docker run -d --name grimoirr -p 8787:8787 --env-file .env -v ./data:/app/data grimoirr:latest
 ```
 
-Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-style left sidebar (**Series** with search-first **Add Series** page & dedicated **Series Detail** view, **Downloads**, **History**, **Quality Profiles**, **Scoring**, **Automation**, **Settings**, and optional **Form Login**).
+Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-style left sidebar (**Series** with search-first **Add Series** page & dedicated **Series Detail** view with tabbed **Volumes** / **Collected / Unnumbered** lists, bulk monitor/delete actions, and a native volume search modal, **Downloads**, **History** sub-items **Recent Imports** & **Blocklist** with pagination, **Quality Profiles**, **Scoring**, **Automation**, **Settings** with per-item configuration modals, and optional **Form Login**).
 
 ### REST API
 
@@ -80,15 +80,18 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-st
 - `PUT /api/v1/profiles/{profile_id}` — update a quality profile
 - `DELETE /api/v1/profiles/{profile_id}` — delete an unused custom quality profile
 - `GET /api/v1/metadata/search?query=...&media_type=comics|manga` — search ComicVine / AniList metadata
+- `POST /api/v1/metadata/refresh-all` — enqueue rate-limited bulk metadata refresh (optional `?only_missing=true`)
 - `GET /api/v1/series` — list tracked series
 - `POST /api/v1/series` — add a comic or manga series
 - `GET /api/v1/series/{series_id}` — get full series detail with owned & missing volumes and unnumbered editions
 - `PATCH /api/v1/series/{series_id}` — update series status, profile, folder, or metadata
 - `DELETE /api/v1/series/{series_id}` — remove a tracked series
 - `POST /api/v1/series/{series_id}/metadata/refresh` — refresh rich metadata from AniList or ComicVine
-- `GET /api/v1/series/{series_id}/cover` — extract cover image from the first `.cbz` archive
+- `GET /api/v1/series/{series_id}/cover` — serve cached cover from `<db_dir>/covers/` or extract from the first `.cbz` archive
 - `GET /api/v1/series/{series_id}/volumes` — list owned volumes for a series
 - `PATCH /api/v1/series/{series_id}/volumes/{volume_number}/monitor` — toggle per-volume monitoring
+- `POST /api/v1/series/{series_id}/volumes/bulk-monitor` — bulk toggle monitoring for multiple volumes
+- `POST /api/v1/series/{series_id}/volumes/bulk-delete` — bulk delete owned volume files from disk and database
 - `DELETE /api/v1/series/{series_id}/volumes/{volume_id}` — delete an owned volume file from disk and database
 - `POST /api/v1/series/{series_id}/scan` — scan the series folder and record newly discovered volumes
 - `POST /api/v1/series/{series_id}/search` — search Prowlarr and rank candidates (optional `?volume=N` filter)
@@ -108,8 +111,8 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-st
 - `PATCH /api/v1/scheduler/jobs/{job}` — enable or pause a scheduled job (`import`, `watchdog`, `search`)
 - `PATCH /api/v1/scheduler/settings` — toggle auto-removal of completed Transmission torrents after import
 - `POST /api/v1/scheduler/run/{job}` — trigger `import`, `watchdog`, or `search` sweep on demand
-- `GET /api/v1/history` — list recent imports
-- `GET /api/v1/blocklist` — list blocklisted releases
+- `GET /api/v1/history` — list recent imports (supports `?limit=&offset=` and returns `X-Total-Count` header)
+- `GET /api/v1/blocklist` — list blocklisted releases (supports `?limit=&offset=` and returns `X-Total-Count` header)
 - `DELETE /api/v1/blocklist/{entry_id}` — remove an entry from the blocklist
 - `POST /api/v1/scoring/preview` — parse, reject/accept, and score candidate release titles against a profile
 
@@ -133,7 +136,8 @@ All settings use the `GRIMOIRR_` environment prefix (`pydantic-settings`). Secre
 | `GRIMOIRR_AUTH_USERNAME` / `GRIMOIRR_AUTH_PASSWORD` | Optional built-in Form Login (signed cookie + Basic Auth fallback) |
 | `GRIMOIRR_TRUSTED_PROXIES` | Comma-separated proxy IPs/CIDRs trusted for forwarding headers |
 | `GRIMOIRR_SCHEDULER_ENABLED` | Enable background automation loops (default `true`) |
-| `GRIMOIRR_IMPORT_POLL_SECONDS` / `GRIMOIRR_WATCHDOG_INTERVAL_MINUTES` / `GRIMOIRR_SEARCH_INTERVAL_MINUTES` / `GRIMOIRR_SEARCH_DELAY_SECONDS` | Automation loop intervals and search pacing delay |
+| `GRIMOIRR_IMPORT_POLL_SECONDS` / `GRIMOIRR_IDLE_POLL_SECONDS` / `GRIMOIRR_WATCHDOG_INTERVAL_MINUTES` / `GRIMOIRR_SEARCH_INTERVAL_MINUTES` / `GRIMOIRR_SEARCH_DELAY_SECONDS` | Automation loop intervals, idle backoff (default `3600s`), and search pacing delay |
+| `GRIMOIRR_AUTO_REFRESH_METADATA` / `GRIMOIRR_METADATA_REFRESH_DELAY_SECONDS` | Contextual metadata refresh on add/import (default `true`) and pacing delay (default `2.5s`) |
 | `GRIMOIRR_REMOVE_COMPLETED_TORRENTS` | Auto-remove completed Transmission torrents after clean copy (default `false`) |
 | `GRIMOIRR_SABNZBD_DOWNLOAD_DIR` / `GRIMOIRR_TRANSMISSION_DOWNLOAD_DIR` | Completed download directories |
 | `GRIMOIRR_SABNZBD_CATEGORY` / `GRIMOIRR_TRANSMISSION_LABELS` | Optional download client filters |
