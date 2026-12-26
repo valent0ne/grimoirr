@@ -1,9 +1,40 @@
 """Environment-backed configuration for Grimoirr."""
 
 from pathlib import Path
+from typing import Any
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+EDITABLE_URL_FIELDS: tuple[str, ...] = (
+    "prowlarr_url",
+    "sabnzbd_url",
+    "transmission_url",
+    "komga_url",
+)
+EDITABLE_STR_FIELDS: tuple[str, ...] = (
+    "transmission_username",
+    "telegram_chat_id",
+    "sabnzbd_category",
+    "transmission_labels",
+)
+EDITABLE_BOOL_FIELDS: tuple[str, ...] = ("sabnzbd_verify_ssl",)
+EDITABLE_PATH_FIELDS: tuple[str, ...] = (
+    "comics_root",
+    "manga_root",
+    "sabnzbd_download_dir",
+    "transmission_download_dir",
+)
+EDITABLE_SECRET_FIELDS: tuple[str, ...] = (
+    "prowlarr_api_key",
+    "sabnzbd_api_key",
+    "transmission_password",
+    "komga_api_key",
+    "anilist_token",
+    "comicvine_api_key",
+    "telegram_bot_token",
+)
+SETTINGS_KEY_PREFIX = "cfg:"
 
 
 class GrimoirrSettings(BaseSettings):
@@ -62,3 +93,36 @@ class GrimoirrSettings(BaseSettings):
     transmission_download_dir: Path = Path("/downloads/transmission/complete")
     sabnzbd_category: str | None = None
     transmission_labels: str = ""
+
+
+def apply_persisted_settings(cfg: GrimoirrSettings, repo: Any) -> None:
+    """Overlay persisted UI-configured settings from app_settings onto cfg."""
+    stored = repo.list_settings(prefix=SETTINGS_KEY_PREFIX)
+    for field in EDITABLE_URL_FIELDS + EDITABLE_STR_FIELDS:
+        key = f"{SETTINGS_KEY_PREFIX}{field}"
+        if key not in stored:
+            continue
+        raw = stored[key]
+        if field == "transmission_labels":
+            setattr(cfg, field, raw)
+        else:
+            setattr(cfg, field, raw or None)
+    for field in EDITABLE_BOOL_FIELDS:
+        key = f"{SETTINGS_KEY_PREFIX}{field}"
+        if key not in stored:
+            continue
+        setattr(cfg, field, stored[key].strip().lower() not in {"false", "0", "no", "off"})
+    for field in EDITABLE_PATH_FIELDS:
+        key = f"{SETTINGS_KEY_PREFIX}{field}"
+        if key not in stored:
+            continue
+        raw = stored[key].strip()
+        if raw and "\x00" not in raw:
+            setattr(cfg, field, Path(raw))
+    for field in EDITABLE_SECRET_FIELDS:
+        key = f"{SETTINGS_KEY_PREFIX}{field}"
+        if key not in stored:
+            continue
+        raw = stored[key]
+        if raw:
+            setattr(cfg, field, SecretStr(raw))
