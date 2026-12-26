@@ -46,5 +46,13 @@ class GrimoirrSettings(BaseSettings):
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
 
-    # Watchdog defaults
+    # Watchdog & automation scheduler defaults
     stalled_torrent_timeout_minutes: int = 120
+    scheduler_enabled: bool = True
+    import_poll_seconds: int = 120
+    watchdog_interval_minutes: int = 15
+    search_interval_minutes: int = 360
+    sabnzbd_download_dir: Path = Path("/downloads/sabnzbd/completed")
+    transmission_download_dir: Path = Path("/downloads/transmission/complete")
+    sabnzbd_category: str | None = None
+    transmission_labels: str = ""

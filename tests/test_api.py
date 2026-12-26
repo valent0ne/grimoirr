@@ -271,3 +271,88 @@ def test_api_configured_integrations_error_mapping_and_validation(
 
         monkeypatch.setattr(ProwlarrClient, "search", timeout_search)
         assert client.post(f"/api/v1/series/{sid}/search").status_code == 504
+
+
+def test_api_v020_metadata_profiles_patch_and_scheduler(tmp_path: Path, monkeypatch) -> None:
+    from pydantic import SecretStr
+
+    from grimoirr.adapters.comicvine import ComicVineClient
+    from grimoirr.models import MediaType, MetadataMatch
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "api_v020.db",
+        comicvine_api_key=SecretStr("cvk"),
+        scheduler_enabled=False,
+    )
+
+    async def fake_cv(self, query: str, limit: int = 10):
+        return [
+            MetadataMatch(
+                provider="comicvine",
+                external_id="555",
+                title=f"{query} Deluxe",
+                media_type=MediaType.COMICS,
+                year=2020,
+            )
+        ]
+
+    monkeypatch.setattr(ComicVineClient, "search_volumes", fake_cv)
+
+    with TestClient(create_app(settings)) as client:
+        # Metadata search (comics via ComicVine)
+        meta = client.get("/api/v1/metadata/search?query=Murder+Falcon&media_type=comics")
+        assert meta.status_code == 200
+        assert meta.json()[0]["external_id"] == "555"
+
+        # Profile CRUD
+        cp = client.post(
+            "/api/v1/profiles",
+            json={
+                "id": "comics-custom",
+                "name": "Comics Custom",
+                "media_type": "comics",
+                "allow_singles": False,
+                "upgrade_mode": "notify",
+            },
+        )
+        assert cp.status_code == 201
+        assert client.post(
+            "/api/v1/profiles",
+            json={"id": "comics-custom", "name": "Dup", "media_type": "comics"},
+        ).status_code == 409
+
+        up = client.put(
+            "/api/v1/profiles/comics-custom",
+            json={"name": "Comics Custom v2", "upgrade_mode": "auto", "min_seeders": 3},
+        )
+        assert up.status_code == 200 and up.json()["name"] == "Comics Custom v2"
+
+        # Default profile cannot be deleted
+        assert client.delete(f"/api/v1/profiles/{DEFAULT_COMICS_PROFILE_ID}").status_code == 409
+
+        # Series PATCH
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Patch Me",
+                "media_type": "comics",
+                "profile_id": "comics-custom",
+            },
+        ).json()
+        # Cannot delete profile in use
+        assert client.delete("/api/v1/profiles/comics-custom").status_code == 409
+
+        patched = client.patch(
+            f"/api/v1/series/{s['id']}",
+            json={"status": "complete", "profile_id": DEFAULT_COMICS_PROFILE_ID},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["status"] == "complete"
+        assert client.delete("/api/v1/profiles/comics-custom").status_code == 204
+
+        # Scheduler status & manual trigger
+        st = client.get("/api/v1/scheduler/status")
+        assert st.status_code == 200 and st.json()["enabled"] is False
+        assert client.post("/api/v1/scheduler/run/unknown").status_code == 400
+        imp = client.post("/api/v1/scheduler/run/import")
+        assert imp.status_code == 200 and imp.json()["imported"] == 0

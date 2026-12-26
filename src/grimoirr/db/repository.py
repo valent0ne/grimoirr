@@ -23,6 +23,8 @@ from grimoirr.models import (
     ReleaseProtocol,
     SeriesCreate,
     SeriesResponse,
+    SeriesStatus,
+    SeriesUpdate,
     UpgradeMode,
     sanitize_folder_name,
 )
@@ -117,6 +119,62 @@ class GrimoirrRepository:
             row = session.get(QualityProfileTable, profile_id)
             return _row_to_profile(row) if row is not None else None
 
+    def upsert_profile(self, profile: QualityProfile) -> QualityProfile:
+        formats_json = json.dumps([rule.model_dump() for rule in profile.custom_formats])
+        with self._session_factory() as session:
+            stmt = (
+                sqlite_insert(QualityProfileTable)
+                .values(
+                    id=profile.id,
+                    name=profile.name,
+                    media_type=profile.media_type.value,
+                    allow_singles=profile.allow_singles,
+                    upgrade_mode=profile.upgrade_mode.value,
+                    preferred_language=profile.preferred_language,
+                    min_seeders=profile.min_seeders,
+                    usenet_bonus=profile.usenet_bonus,
+                    digital_bonus=profile.digital_bonus,
+                    min_size_bytes=profile.min_size_bytes,
+                    custom_formats_json=formats_json,
+                )
+                .on_conflict_do_update(
+                    index_elements=["id"],
+                    set_={
+                        "name": profile.name,
+                        "media_type": profile.media_type.value,
+                        "allow_singles": profile.allow_singles,
+                        "upgrade_mode": profile.upgrade_mode.value,
+                        "preferred_language": profile.preferred_language,
+                        "min_seeders": profile.min_seeders,
+                        "usenet_bonus": profile.usenet_bonus,
+                        "digital_bonus": profile.digital_bonus,
+                        "min_size_bytes": profile.min_size_bytes,
+                        "custom_formats_json": formats_json,
+                    },
+                )
+            )
+            session.execute(stmt)
+            session.commit()
+            row = session.get(QualityProfileTable, profile.id)
+            assert row is not None
+            return _row_to_profile(row)
+
+    def delete_profile(self, profile_id: str) -> tuple[bool, str | None]:
+        """Delete a custom profile if unused. Returns (deleted, error_reason)."""
+        if profile_id in {DEFAULT_COMICS_PROFILE_ID, DEFAULT_MANGA_PROFILE_ID}:
+            return False, "Default profiles cannot be deleted."
+        with self._session_factory() as session:
+            in_use = session.scalars(
+                select(SeriesTable.id).where(SeriesTable.profile_id == profile_id).limit(1)
+            ).first()
+            if in_use is not None:
+                return False, "Profile is currently assigned to one or more series."
+            res = session.execute(
+                delete(QualityProfileTable).where(QualityProfileTable.id == profile_id)
+            )
+            session.commit()
+            return (res.rowcount or 0) > 0, None
+
     def create_series(self, payload: SeriesCreate) -> SeriesResponse:
         folder = sanitize_folder_name(payload.folder_name or payload.title)
         with self._session_factory() as session:
@@ -163,6 +221,35 @@ class GrimoirrRepository:
             )
             session.commit()
             return (res.rowcount or 0) > 0
+
+    def update_series_status(self, series_id: int, status: SeriesStatus) -> bool:
+        with self._session_factory() as session:
+            res = session.execute(
+                update(SeriesTable)
+                .where(SeriesTable.id == series_id)
+                .values(status=status.value)
+            )
+            session.commit()
+            return (res.rowcount or 0) > 0
+
+    def update_series(self, series_id: int, patch: SeriesUpdate) -> SeriesResponse | None:
+        values: dict[str, object] = {}
+        if patch.status is not None:
+            values["status"] = patch.status.value
+        if patch.profile_id is not None:
+            values["profile_id"] = patch.profile_id
+        if patch.total_volumes is not None:
+            values["total_volumes"] = patch.total_volumes
+        with self._session_factory() as session:
+            if values:
+                res = session.execute(
+                    update(SeriesTable).where(SeriesTable.id == series_id).values(**values)
+                )
+                if (res.rowcount or 0) == 0:
+                    return None
+                session.commit()
+            row = session.get(SeriesTable, series_id)
+            return SeriesResponse.model_validate(row) if row is not None else None
 
     def add_owned_volume(self, volume: OwnedVolume) -> OwnedVolume:
         with self._session_factory() as session:
