@@ -405,6 +405,8 @@ document.querySelectorAll("button[data-run-job]").forEach((btn) => {
 
 document.getElementById("series-type").addEventListener("change", () => {
   syncProfileOptionsForType();
+  document.getElementById("series-ext-provider").value = "";
+  document.getElementById("series-ext-id").value = "";
   document.getElementById("metadata-results").classList.add("hidden");
 });
 
@@ -484,6 +486,8 @@ toggleAddBtn.addEventListener("click", () => {
 document.getElementById("cancel-add-btn").addEventListener("click", () => {
   addForm.classList.add("hidden");
   metadataResults.classList.add("hidden");
+  document.getElementById("series-ext-provider").value = "";
+  document.getElementById("series-ext-id").value = "";
   toggleAddBtn.setAttribute("aria-expanded", "false");
 });
 
