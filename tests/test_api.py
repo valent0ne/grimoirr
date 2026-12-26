@@ -470,25 +470,68 @@ def test_api_v040_basic_auth_profile_slug_and_clear_total_volumes(tmp_path: Path
         unauth = client.get("/api/v1/series")
         assert unauth.status_code == 401
         assert "www-authenticate" not in {k.lower() for k in unauth.headers}
-        # Form login rejects bad creds, sets HttpOnly session cookie on valid creds
+        # Form login rejects bad creds, handles non-ASCII cleanly, sets secure cookie on HTTPS
         assert (
             client.post(
                 "/api/v1/auth/login", json={"username": "alice", "password": "wrong"}
             ).status_code
             == 401
         )
+        assert (
+            client.post(
+                "/api/v1/auth/login", json={"username": "àlice", "password": "ünicode"}
+            ).status_code
+            == 401
+        )
+        # Tampered session cookie returns 401, never 500
+        assert (
+            client.get(
+                "/api/v1/series", headers={"Cookie": "grimoirr_session=bad.sig"}
+            ).status_code
+            == 401
+        )
+        # Proxy chain with https sets Secure cookie flag
+        https_login = client.post(
+            "/api/v1/auth/login",
+            json={"username": "alice", "password": "s3cr3t"},
+            headers={"X-Forwarded-Proto": "https, http"},
+        )
+        assert https_login.status_code == 200
+        set_cookie = https_login.headers.get("set-cookie", "").lower()
+        assert "httponly" in set_cookie and "samesite=lax" in set_cookie and "secure" in set_cookie
+        # Plain HTTP login stores non-Secure cookie usable by TestClient
         ok_login = client.post(
             "/api/v1/auth/login", json={"username": "alice", "password": "s3cr3t"}
         )
         assert ok_login.status_code == 200
         assert "grimoirr_session" in client.cookies
         assert client.get("/api/v1/series").status_code == 200
+        assert client.get("/api/v1/auth/status").json() == {
+            "enabled": True,
+            "authenticated": True,
+        }
         # Logout clears cookie
         assert client.post("/api/v1/auth/logout").status_code == 200
         assert client.get("/api/v1/series").status_code == 401
         # Basic Auth still works for scripts/curl
         auth = ("alice", "s3cr3t")
         assert client.get("/api/v1/series", auth=auth).status_code == 200
+        # Defensive headers on /login
+        assert login_page.headers.get("x-frame-options") == "DENY"
+        assert login_page.headers.get("x-content-type-options") == "nosniff"
+        # Rate limiting kicks in after repeated failed logins
+        for _ in range(10):
+            client.post(
+                "/api/v1/auth/login",
+                json={"username": "alice", "password": "nope"},
+                headers={"X-Forwarded-For": "203.0.113.99"},
+            )
+        limited = client.post(
+            "/api/v1/auth/login",
+            json={"username": "alice", "password": "nope"},
+            headers={"X-Forwarded-For": "203.0.113.99"},
+        )
+        assert limited.status_code == 429 and "retry-after" in limited.headers
 
         # Invalid profile ID with slash rejected with 422
         bad_prof = client.post(

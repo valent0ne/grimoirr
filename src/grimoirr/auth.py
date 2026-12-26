@@ -1,10 +1,11 @@
-"""Signed session-cookie and optional Basic Auth helpers for Grimoirr."""
+"""Signed session-cookie, rate-limited login, and optional Basic Auth helpers for Grimoirr."""
 
 import base64
 import hashlib
 import hmac
-import secrets
 import time
+from collections import defaultdict, deque
+from functools import lru_cache
 
 from fastapi import Request
 
@@ -12,6 +13,8 @@ from grimoirr.config import GrimoirrSettings
 
 COOKIE_NAME = "grimoirr_session"
 SESSION_TTL_SECONDS = 30 * 24 * 3600
+_PBKDF2_ITERATIONS = 100_000
+_PBKDF2_SALT = b"grimoirr-session-v1"
 
 
 def auth_enabled(cfg: GrimoirrSettings) -> bool:
@@ -23,18 +26,29 @@ def auth_enabled(cfg: GrimoirrSettings) -> bool:
     )
 
 
+def _ct_equal(a: str, b: str) -> bool:
+    """Constant-time equality safe for arbitrary Unicode strings."""
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
+@lru_cache(maxsize=4)
+def _derive_signing_key(username: str, password: str) -> bytes:
+    raw = f"{username}:{password}".encode()
+    return hashlib.pbkdf2_hmac("sha256", raw, _PBKDF2_SALT, _PBKDF2_ITERATIONS)
+
+
 def _signing_key(cfg: GrimoirrSettings) -> bytes:
-    raw = f"{cfg.auth_username}:{cfg.auth_password.get_secret_value()}" if cfg.auth_password else ""
-    return hashlib.sha256(f"grimoirr-session-v1:{raw}".encode()).digest()
+    pwd = cfg.auth_password.get_secret_value() if cfg.auth_password else ""
+    return _derive_signing_key(cfg.auth_username or "", pwd)
 
 
 def verify_credentials(cfg: GrimoirrSettings, username: str, password: str) -> bool:
-    """Verify username and password using constant-time comparison."""
+    """Verify username and password using constant-time UTF-8 comparison."""
     if not auth_enabled(cfg):
         return False
     assert cfg.auth_username and cfg.auth_password
-    user_ok = secrets.compare_digest(username, cfg.auth_username)
-    pwd_ok = secrets.compare_digest(password, cfg.auth_password.get_secret_value())
+    user_ok = _ct_equal(username, cfg.auth_username)
+    pwd_ok = _ct_equal(password, cfg.auth_password.get_secret_value())
     return user_ok and pwd_ok
 
 
@@ -50,12 +64,13 @@ def verify_session_token(cfg: GrimoirrSettings, token: str) -> str | None:
     """Return the authenticated username if token signature and expiry are valid."""
     if not auth_enabled(cfg) or not token or "." not in token:
         return None
-    payload, _, sig = token.partition(".")
-    expected = hmac.new(_signing_key(cfg), payload.encode("ascii"), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(sig, expected):
-        return None
     try:
-        decoded = base64.urlsafe_b64decode(payload.encode("ascii")).decode("utf-8")
+        payload, _, sig = token.partition(".")
+        payload_bytes = payload.encode("ascii")
+        expected = hmac.new(_signing_key(cfg), payload_bytes, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig.encode("utf-8"), expected.encode("utf-8")):
+            return None
+        decoded = base64.urlsafe_b64decode(payload_bytes).decode("utf-8")
         username, exp_s = decoded.rsplit(":", 1)
         exp = int(exp_s)
     except Exception:
@@ -63,7 +78,7 @@ def verify_session_token(cfg: GrimoirrSettings, token: str) -> str | None:
     if exp <= int(time.time()):
         return None
     assert cfg.auth_username
-    if not secrets.compare_digest(username, cfg.auth_username):
+    if not _ct_equal(username, cfg.auth_username):
         return None
     return username
 
@@ -88,3 +103,44 @@ def authenticated_user(request: Request, cfg: GrimoirrSettings) -> str | None:
         except Exception:
             return None
     return None
+
+
+def client_ip(request: Request) -> str:
+    """Extract client IP from first X-Forwarded-For entry or socket peer."""
+    xff = request.headers.get("X-Forwarded-For", "")
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "unknown"
+
+
+class LoginRateLimiter:
+    """Simple per-IP sliding-window limiter for failed login attempts."""
+
+    def __init__(self, *, max_attempts: int = 10, window_seconds: int = 900) -> None:
+        self._max_attempts = max_attempts
+        self._window_seconds = window_seconds
+        self._failures: dict[str, deque[float]] = defaultdict(deque)
+
+    def _prune(self, key: str, now: float) -> deque[float]:
+        bucket = self._failures[key]
+        cutoff = now - self._window_seconds
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        return bucket
+
+    def retry_after_seconds(self, key: str) -> int:
+        now = time.monotonic()
+        bucket = self._prune(key, now)
+        if len(bucket) < self._max_attempts:
+            return 0
+        return max(1, int(self._window_seconds - (now - bucket[0])))
+
+    def record_failure(self, key: str) -> None:
+        now = time.monotonic()
+        bucket = self._prune(key, now)
+        bucket.append(now)
+
+    def reset(self, key: str) -> None:
+        self._failures.pop(key, None)
