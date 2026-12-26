@@ -694,3 +694,60 @@ def test_api_series_detail_monitor_and_delete_volume(tmp_path: Path) -> None:
         after_del = client.get(f"/api/v1/series/{sid}").json()
         assert after_del["volumes"][0]["owned"] is False
         assert after_del["volumes"][0]["files"] == []
+
+
+def test_api_scheduler_job_and_settings_toggles_and_symlink_dir_block(tmp_path: Path) -> None:
+    comics = tmp_path / "comics"
+    manga = tmp_path / "manga"
+    other = tmp_path / "other"
+    other.mkdir()
+    manga.mkdir()
+    (manga / "LinkedSeries").symlink_to(other)
+    victim = other / "victim.cbz"
+    victim.write_bytes(b"keep")
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "sched_ui.db",
+        comics_root=comics,
+        manga_root=manga,
+        scheduler_enabled=True,
+    )
+    with TestClient(create_app(settings)) as client:
+        # Per-job toggle persists
+        dis = client.patch("/api/v1/scheduler/jobs/search", json={"enabled": False})
+        assert dis.status_code == 200 and dis.json()["enabled"] is False
+        bad = client.patch("/api/v1/scheduler/jobs/bogus", json={"enabled": False})
+        assert bad.status_code == 400
+        st = client.get("/api/v1/scheduler/status").json()
+        search_job = next(j for j in st["jobs"] if j["name"] == "search")
+        assert search_job["enabled"] is False
+        assert st["remove_completed_torrents"] is False
+
+        # Auto-remove completed torrents toggle persists
+        upd = client.patch(
+            "/api/v1/scheduler/settings", json={"remove_completed_torrents": True}
+        )
+        assert upd.status_code == 200 and upd.json()["remove_completed_torrents"] is True
+
+        # Symlinked series directory is rejected with 422
+        from grimoirr.models import OwnedVolume
+
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "LinkedSeries",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        vol = client.app.state.repo.add_owned_volume(
+            OwnedVolume(
+                series_id=s["id"],
+                volume_label="v01",
+                filename="victim.cbz",
+                size_bytes=4,
+            )
+        )
+        resp = client.delete(f"/api/v1/series/{s['id']}/volumes/{vol.id}")
+        assert resp.status_code == 422
+        assert victim.exists()

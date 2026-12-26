@@ -57,6 +57,7 @@ class GrimoirrSettings(BaseSettings):
     watchdog_interval_minutes: int = 15
     search_interval_minutes: int = 360
     search_delay_seconds: float = 1.5
+    remove_completed_torrents: bool = False
     sabnzbd_download_dir: Path = Path("/downloads/sabnzbd/completed")
     transmission_download_dir: Path = Path("/downloads/transmission/complete")
     sabnzbd_category: str | None = None

@@ -50,10 +50,6 @@ def init_db(engine: Engine) -> None:
             "ON owned_volumes (series_id, filename)"
         )
         conn.exec_driver_sql(
-            "CREATE UNIQUE INDEX IF NOT EXISTS uq_volume_monitors_series_vol "
-            "ON series_volume_monitors (series_id, volume_number)"
-        )
-        conn.exec_driver_sql(
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_series_media_folder "
             "ON series (media_type, folder_name)"
         )
