@@ -1,4 +1,4 @@
-# grimoirr
+# 🔮 grimoirr
 
 [![Version](https://img.shields.io/github/v/tag/valent0ne/grimoirr?label=version&sort=semver&style=flat)](https://github.com/valent0ne/grimoirr/tags) ![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?style=flat&logo=python&logoColor=white) [![License](https://img.shields.io/github/license/valent0ne/grimoirr?style=flat)](LICENSE) [![Sponsor](https://img.shields.io/badge/Sponsor-valent0ne-EA4AAA?style=flat&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/valent0ne)
 
