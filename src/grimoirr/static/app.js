@@ -1,6 +1,7 @@
 let currentFilter = "all";
 let profilesCache = [];
 let seriesAbortController = null;
+const DEFAULT_PROFILE_IDS = new Set(["comics-collected-default", "manga-tankobon-default"]);
 
 async function api(path, opts = {}) {
   const { signal, headers, ...rest } = opts;
@@ -83,6 +84,68 @@ async function loadHealth() {
   }
 }
 
+async function loadSchedulerStatus() {
+  const badge = document.getElementById("scheduler-badge");
+  try {
+    const data = await api("/api/v1/scheduler/status");
+    const running = data.jobs.filter((j) => j.running).map((j) => j.name);
+    if (!data.enabled) {
+      badge.textContent = "Manual mode";
+      badge.className = "badge";
+    } else if (running.length) {
+      badge.textContent = `Running: ${running.join(", ")}`;
+      badge.className = "badge health-online";
+    } else {
+      badge.textContent = "Auto ON";
+      badge.className = "badge health-online";
+    }
+  } catch {
+    badge.textContent = "Unavailable";
+    badge.className = "badge health-offline";
+  }
+}
+
+function renderProfiles() {
+  const container = document.getElementById("profiles-list");
+  container.innerHTML = profilesCache
+    .map((p) => {
+      const isDefault = DEFAULT_PROFILE_IDS.has(p.id);
+      return `
+      <div class="card" data-profile-id="${escapeHtml(p.id)}">
+        <h3>${escapeHtml(p.name)}</h3>
+        <p class="muted">${escapeHtml(p.id)} · ${escapeHtml(p.media_type)}</p>
+        <p>Singles: <strong>${p.allow_singles ? "Allowed" : "Rejected"}</strong></p>
+        <p>Upgrade mode: <strong>${escapeHtml(p.upgrade_mode)}</strong></p>
+        <p>Min seeders: <strong>${p.min_seeders}</strong> · Usenet: <strong>+${p.usenet_bonus}</strong> · Digital: <strong>+${p.digital_bonus}</strong></p>
+        <div class="card-actions">
+          <button type="button" class="btn small" data-profile-action="edit" data-id="${escapeHtml(p.id)}">Edit</button>
+          ${isDefault ? "" : `<button type="button" class="btn small danger" data-profile-action="delete" data-id="${escapeHtml(p.id)}">Delete</button>`}
+        </div>
+        <form class="card-drawer hidden" data-profile-form="${escapeHtml(p.id)}">
+          <div class="form-grid">
+            <label>Name <input name="name" required value="${escapeHtml(p.name)}" /></label>
+            <label>Upgrade Mode
+              <select name="upgrade_mode">
+                <option value="auto"${p.upgrade_mode === "auto" ? " selected" : ""}>auto</option>
+                <option value="notify"${p.upgrade_mode === "notify" ? " selected" : ""}>notify</option>
+                <option value="off"${p.upgrade_mode === "off" ? " selected" : ""}>off</option>
+              </select>
+            </label>
+            <label>Min Seeders <input name="min_seeders" type="number" min="0" value="${p.min_seeders}" /></label>
+            <label>Usenet Bonus <input name="usenet_bonus" type="number" value="${p.usenet_bonus}" /></label>
+            <label>Digital Bonus <input name="digital_bonus" type="number" value="${p.digital_bonus}" /></label>
+            <label class="checkbox-row"><input name="allow_singles" type="checkbox"${p.allow_singles ? " checked" : ""} /> Allow Singles</label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn small primary">Save</button>
+            <button type="button" class="btn small" data-profile-action="cancel-edit" data-id="${escapeHtml(p.id)}">Cancel</button>
+          </div>
+        </form>
+      </div>`;
+    })
+    .join("");
+}
+
 async function loadProfiles() {
   profilesCache = await api("/api/v1/profiles");
   syncProfileOptionsForType();
@@ -90,18 +153,7 @@ async function loadProfiles() {
   scoreSel.innerHTML = profilesCache
     .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`)
     .join("");
-  document.getElementById("profiles-list").innerHTML = profilesCache
-    .map(
-      (p) => `
-      <div class="card">
-        <h3>${escapeHtml(p.name)}</h3>
-        <p class="muted">${escapeHtml(p.id)} · ${escapeHtml(p.media_type)}</p>
-        <p>Singles: <strong>${p.allow_singles ? "Allowed" : "Rejected"}</strong></p>
-        <p>Upgrade mode: <strong>${escapeHtml(p.upgrade_mode)}</strong></p>
-        <p>Min seeders: <strong>${p.min_seeders}</strong> · Usenet bonus: <strong>+${p.usenet_bonus}</strong></p>
-      </div>`
-    )
-    .join("");
+  renderProfiles();
 }
 
 async function loadSeries() {
@@ -120,8 +172,18 @@ async function loadSeries() {
         (s) => `
         <div class="card" data-series-id="${s.id}">
           <h3>${escapeHtml(s.title)}</h3>
-          <p class="muted">${escapeHtml(s.media_type)} · ${escapeHtml(s.status)}${s.total_volumes ? ` · ${s.total_volumes} vols` : ""}</p>
+          <p class="muted">${escapeHtml(s.media_type)}${s.total_volumes ? ` · ${s.total_volumes} vols` : ""}${s.external_provider ? ` · ${escapeHtml(s.external_provider)}` : ""}</p>
           <p class="muted">Profile: ${escapeHtml(s.profile_id)}</p>
+          <label class="inline-status">Status
+            <select data-action="status" data-id="${s.id}">
+              ${["wanted", "downloading", "complete", "manual_required"]
+                .map(
+                  (st) =>
+                    `<option value="${st}"${s.status === st ? " selected" : ""}>${st}</option>`
+                )
+                .join("")}
+            </select>
+          </label>
           <div class="card-actions">
             <button type="button" class="btn small" data-action="volumes" data-id="${s.id}">Volumes</button>
             <button type="button" class="btn small" data-action="scan" data-id="${s.id}">Scan</button>
@@ -323,11 +385,51 @@ document.querySelectorAll(".chip").forEach((chip) => {
   });
 });
 
-document.getElementById("series-type").addEventListener("change", syncProfileOptionsForType);
+document.querySelectorAll("button[data-run-job]").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const job = btn.dataset.runJob;
+    btn.disabled = true;
+    try {
+      const res = await api(`/api/v1/scheduler/run/${encodeURIComponent(job)}`, {
+        method: "POST",
+      });
+      showToast(`${job} sweep done: ${JSON.stringify(res)}`, "success");
+      await Promise.allSettled([loadSchedulerStatus(), loadSeries()]);
+    } catch (err) {
+      showToast(`${job} sweep failed: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+});
+
+document.getElementById("series-type").addEventListener("change", () => {
+  syncProfileOptionsForType();
+  document.getElementById("metadata-results").classList.add("hidden");
+});
 
 document.getElementById("series-list").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-action]");
   if (btn) handleSeriesAction(btn);
+});
+
+document.getElementById("series-list").addEventListener("change", async (e) => {
+  const sel = e.target.closest("select[data-action='status']");
+  if (!sel) return;
+  const id = Number(sel.dataset.id);
+  sel.disabled = true;
+  try {
+    await api(`/api/v1/series/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: sel.value }),
+    });
+    showToast(`Updated status to ${sel.value}.`, "success");
+  } catch (err) {
+    showToast(`Status update failed: ${err.message}`, "error");
+    await loadSeries();
+  } finally {
+    sel.disabled = false;
+  }
 });
 
 document.getElementById("blocklist-list").addEventListener("click", async (e) => {
@@ -373,13 +475,59 @@ document.getElementById("sync-anilist-btn").addEventListener("click", async (e) 
 
 const toggleAddBtn = document.getElementById("toggle-add-btn");
 const addForm = document.getElementById("add-form");
+const metadataResults = document.getElementById("metadata-results");
+
 toggleAddBtn.addEventListener("click", () => {
   const hidden = addForm.classList.toggle("hidden");
   toggleAddBtn.setAttribute("aria-expanded", String(!hidden));
 });
 document.getElementById("cancel-add-btn").addEventListener("click", () => {
   addForm.classList.add("hidden");
+  metadataResults.classList.add("hidden");
   toggleAddBtn.setAttribute("aria-expanded", "false");
+});
+
+document.getElementById("metadata-search-btn").addEventListener("click", async (e) => {
+  const query = document.getElementById("series-title").value.trim();
+  const mediaType = document.getElementById("series-type").value;
+  if (!query) {
+    showToast("Type a title first to search metadata.", "error");
+    return;
+  }
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const matches = await api(
+      `/api/v1/metadata/search?query=${encodeURIComponent(query)}&media_type=${encodeURIComponent(mediaType)}`
+    );
+    metadataResults.classList.remove("hidden");
+    metadataResults.innerHTML = matches.length
+      ? matches
+          .slice(0, 8)
+          .map(
+            (m) => `<button type="button" class="meta-match" data-title="${escapeHtml(m.title)}" data-provider="${escapeHtml(m.provider)}" data-ext-id="${escapeHtml(m.external_id)}" data-vols="${m.volume_count ?? ""}">
+              <strong>${escapeHtml(m.title)}</strong>
+              <span class="muted">${escapeHtml(m.provider)}${m.year ? ` · ${escapeHtml(m.year)}` : ""}${m.volume_count ? ` · ${escapeHtml(m.volume_count)} vols` : ""}</span>
+            </button>`
+          )
+          .join("")
+      : `<p class="muted">No metadata matches found.</p>`;
+  } catch (err) {
+    showToast(`Metadata lookup failed: ${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+metadataResults.addEventListener("click", (e) => {
+  const match = e.target.closest("button.meta-match");
+  if (!match) return;
+  document.getElementById("series-title").value = match.dataset.title;
+  document.getElementById("series-ext-provider").value = match.dataset.provider;
+  document.getElementById("series-ext-id").value = match.dataset.extId;
+  document.getElementById("series-vols").value = match.dataset.vols;
+  metadataResults.classList.add("hidden");
+  showToast(`Selected "${match.dataset.title}".`, "success");
 });
 
 addForm.addEventListener("submit", async (e) => {
@@ -397,6 +545,8 @@ addForm.addEventListener("submit", async (e) => {
   const saveBtn = document.getElementById("save-series-btn");
   saveBtn.disabled = true;
   const volsVal = document.getElementById("series-vols").value;
+  const extProvider = document.getElementById("series-ext-provider").value || null;
+  const extId = document.getElementById("series-ext-id").value || null;
   try {
     await api("/api/v1/series", {
       method: "POST",
@@ -404,10 +554,15 @@ addForm.addEventListener("submit", async (e) => {
         title,
         media_type: document.getElementById("series-type").value,
         profile_id: profileId,
+        external_provider: extProvider,
+        external_id: extId,
         total_volumes: volsVal ? Number(volsVal) : null,
       }),
     });
     e.target.reset();
+    document.getElementById("series-ext-provider").value = "";
+    document.getElementById("series-ext-id").value = "";
+    metadataResults.classList.add("hidden");
     syncProfileOptionsForType();
     addForm.classList.add("hidden");
     toggleAddBtn.setAttribute("aria-expanded", "false");
@@ -417,6 +572,96 @@ addForm.addEventListener("submit", async (e) => {
     showToast(`Failed to add series: ${err.message}`, "error");
   } finally {
     saveBtn.disabled = false;
+  }
+});
+
+// Profiles management
+const toggleProfileBtn = document.getElementById("toggle-profile-btn");
+const newProfileForm = document.getElementById("new-profile-form");
+toggleProfileBtn.addEventListener("click", () => {
+  const hidden = newProfileForm.classList.toggle("hidden");
+  toggleProfileBtn.setAttribute("aria-expanded", String(!hidden));
+});
+document.getElementById("cancel-profile-btn").addEventListener("click", () => {
+  newProfileForm.classList.add("hidden");
+  toggleProfileBtn.setAttribute("aria-expanded", "false");
+});
+
+newProfileForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/v1/profiles", {
+      method: "POST",
+      body: JSON.stringify({
+        id: document.getElementById("np-id").value.trim(),
+        name: document.getElementById("np-name").value.trim(),
+        media_type: document.getElementById("np-type").value,
+        upgrade_mode: document.getElementById("np-upgrade").value,
+        min_seeders: Number(document.getElementById("np-seeders").value) || 0,
+        usenet_bonus: Number(document.getElementById("np-usenet").value) || 0,
+        digital_bonus: Number(document.getElementById("np-digital").value) || 0,
+        allow_singles: document.getElementById("np-singles").checked,
+      }),
+    });
+    e.target.reset();
+    newProfileForm.classList.add("hidden");
+    toggleProfileBtn.setAttribute("aria-expanded", "false");
+    showToast("Created quality profile.", "success");
+    await loadProfiles();
+  } catch (err) {
+    showToast(`Create profile failed: ${err.message}`, "error");
+  }
+});
+
+document.getElementById("profiles-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-profile-action]");
+  if (!btn) return;
+  const action = btn.dataset.profileAction;
+  const pid = btn.dataset.id;
+  const form = document.querySelector(`form[data-profile-form="${CSS.escape(pid)}"]`);
+  if (action === "edit" && form) {
+    form.classList.toggle("hidden");
+    return;
+  }
+  if (action === "cancel-edit" && form) {
+    form.classList.add("hidden");
+    return;
+  }
+  if (action === "delete") {
+    if (!window.confirm(`Delete profile "${pid}"?`)) return;
+    btn.disabled = true;
+    try {
+      await api(`/api/v1/profiles/${encodeURIComponent(pid)}`, { method: "DELETE" });
+      showToast(`Deleted profile "${pid}".`, "success");
+      await loadProfiles();
+    } catch (err) {
+      showToast(`Delete failed: ${err.message}`, "error");
+      btn.disabled = false;
+    }
+  }
+});
+
+document.getElementById("profiles-list").addEventListener("submit", async (e) => {
+  const form = e.target.closest("form[data-profile-form]");
+  if (!form) return;
+  e.preventDefault();
+  const pid = form.dataset.profileForm;
+  try {
+    await api(`/api/v1/profiles/${encodeURIComponent(pid)}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        name: form.elements.name.value.trim(),
+        upgrade_mode: form.elements.upgrade_mode.value,
+        min_seeders: Number(form.elements.min_seeders.value) || 0,
+        usenet_bonus: Number(form.elements.usenet_bonus.value) || 0,
+        digital_bonus: Number(form.elements.digital_bonus.value) || 0,
+        allow_singles: form.elements.allow_singles.checked,
+      }),
+    });
+    showToast(`Updated profile "${pid}".`, "success");
+    await loadProfiles();
+  } catch (err) {
+    showToast(`Update failed: ${err.message}`, "error");
   }
 });
 
@@ -480,7 +725,12 @@ document.getElementById("score-btn").addEventListener("click", async (e) => {
 });
 
 (async () => {
-  const results = await Promise.allSettled([loadHealth(), loadProfiles(), loadSeries()]);
+  const results = await Promise.allSettled([
+    loadHealth(),
+    loadSchedulerStatus(),
+    loadProfiles(),
+    loadSeries(),
+  ]);
   const failed = results.filter((r) => r.status === "rejected");
   if (failed.length) {
     showToast(`Startup warning: ${failed[0].reason?.message || "API error"}`, "error");

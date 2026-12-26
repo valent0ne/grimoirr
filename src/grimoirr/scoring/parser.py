@@ -37,6 +37,14 @@ _NON_COMIC_MEDIA_RE = re.compile(
     r"aac|dts-hd|s\d{2}e\d{2})\b",
     re.IGNORECASE,
 )
+_PAR2_BLOCK_RE = re.compile(r"\.vol\d+\+\d+\.par2\b", re.IGNORECASE)
+_JUNK_FILE_RE = re.compile(
+    r"(?:\.par2\b|\bvol\d+\+\d+\b|\bbotscrape\b|\bscrape\b|\.(?:nzb|nfo|sfv|exe|srt)\b)",
+    re.IGNORECASE,
+)
+_BARE_SINGLE_ISSUE_RE = re.compile(
+    r"(?:^|[\s._])(?!19\d{2}|20\d{2})(\d{2,3})(?=[\s._]+\(?(?:19|20)\d{2}\)?(?:\b|$))"
+)
 _COLLECTED_KEYWORD_RE = re.compile(r"\b(tpb|hc|hardcover|trade\s+paperback)\b", re.IGNORECASE)
 _EXT_SUFFIX_RE = re.compile(r"\.(cbz|cbr|pdf|zip)$", re.IGNORECASE)
 _GROUP_TAG_RE = re.compile(r"(?:\(([^()]*-[^()]*)\)|-([A-Za-z0-9]{2,20}))$")
@@ -46,18 +54,25 @@ class ReleaseParser:
     """Parses raw indexer release names into typed ParsedRelease records."""
 
     def parse(self, raw_title: str) -> ParsedRelease:
-        archive_format = self._detect_format(raw_title)
-        volumes = self._detect_volumes(raw_title)
+        is_junk = bool(_JUNK_FILE_RE.search(raw_title))
+        cleaned_title = _PAR2_BLOCK_RE.sub("", raw_title)
+        archive_format = ArchiveFormat.UNKNOWN if is_junk else self._detect_format(cleaned_title)
+        volumes = [] if is_junk else self._detect_volumes(cleaned_title)
         has_collected = bool(
-            _OMNIBUS_RE.search(raw_title)
-            or _DELUXE_RE.search(raw_title)
-            or _COLLECTED_KEYWORD_RE.search(raw_title)
+            _OMNIBUS_RE.search(cleaned_title)
+            or _DELUXE_RE.search(cleaned_title)
+            or _COLLECTED_KEYWORD_RE.search(cleaned_title)
         )
-        has_single_marker = bool(_SINGLE_ISSUE_RE.search(raw_title))
-        is_single_issue = has_single_marker and not has_collected
-        edition_tier = self._detect_edition_tier(raw_title, volumes, is_single_issue)
-        year_match = _PAREN_YEAR_RE.search(raw_title) or _YEAR_RE.search(raw_title)
-        title_no_ext = _EXT_SUFFIX_RE.sub("", raw_title.strip())
+        has_single_marker = bool(_SINGLE_ISSUE_RE.search(cleaned_title))
+        has_bare_single = bool(
+            not volumes
+            and not has_collected
+            and _BARE_SINGLE_ISSUE_RE.search(cleaned_title)
+        )
+        is_single_issue = (has_single_marker and not has_collected) or has_bare_single
+        edition_tier = self._detect_edition_tier(cleaned_title, volumes, is_single_issue)
+        year_match = _PAREN_YEAR_RE.search(cleaned_title) or _YEAR_RE.search(cleaned_title)
+        title_no_ext = _EXT_SUFFIX_RE.sub("", cleaned_title.strip())
         group_match = _GROUP_TAG_RE.search(title_no_ext)
         release_group = None
         if group_match:
@@ -69,9 +84,9 @@ class ReleaseParser:
             archive_format=archive_format,
             volumes=volumes,
             is_single_issue=is_single_issue,
-            is_digital=bool(_DIGITAL_RE.search(raw_title)),
-            is_non_english=bool(_NON_ENGLISH_RE.search(raw_title)),
-            is_non_comic_media=bool(_NON_COMIC_MEDIA_RE.search(raw_title)),
+            is_digital=bool(_DIGITAL_RE.search(cleaned_title)),
+            is_non_english=bool(_NON_ENGLISH_RE.search(cleaned_title)),
+            is_non_comic_media=bool(_NON_COMIC_MEDIA_RE.search(cleaned_title)) or is_junk,
             year=int(year_match.group(1)) if year_match else None,
             release_group=release_group,
         )

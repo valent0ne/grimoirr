@@ -29,6 +29,18 @@
 
     <main class="container">
       <section id="tab-library" class="panel active" role="tabpanel" aria-labelledby="tab-btn-library">
+        <div class="card automation-bar">
+          <div class="automation-meta">
+            <strong>Automation</strong>
+            <span id="scheduler-badge" class="badge">Checking…</span>
+          </div>
+          <div class="toolbar-actions">
+            <button type="button" class="btn small" data-run-job="import">Import Sweep</button>
+            <button type="button" class="btn small" data-run-job="watchdog">Watchdog</button>
+            <button type="button" class="btn small primary" data-run-job="search">Search Wanted</button>
+          </div>
+        </div>
+
         <div class="panel-head">
           <div class="filters" role="group" aria-label="Filter by media type">
             <button type="button" class="chip active" aria-pressed="true" data-filter="all">All</button>
@@ -43,6 +55,8 @@
 
         <form id="add-form" class="card hidden">
           <h3>Add Series</h3>
+          <input type="hidden" id="series-ext-provider" />
+          <input type="hidden" id="series-ext-id" />
           <div class="form-grid">
             <label>Title <input id="series-title" required placeholder="e.g. Saga" /></label>
             <label>Type
@@ -59,9 +73,11 @@
             </label>
           </div>
           <div class="form-actions">
+            <button type="button" id="metadata-search-btn" class="btn">Lookup Metadata</button>
             <button type="submit" id="save-series-btn" class="btn primary">Save</button>
             <button type="button" id="cancel-add-btn" class="btn">Cancel</button>
           </div>
+          <div id="metadata-results" class="metadata-results hidden"></div>
         </form>
 
         <div id="series-list" class="grid"></div>
@@ -115,6 +131,38 @@
       </section>
 
       <section id="tab-profiles" class="panel" role="tabpanel" aria-labelledby="tab-btn-profiles">
+        <div class="panel-head">
+          <h2 class="section-title">Quality Profiles</h2>
+          <button type="button" id="toggle-profile-btn" class="btn primary" aria-expanded="false" aria-controls="new-profile-form">+ New Profile</button>
+        </div>
+        <form id="new-profile-form" class="card hidden">
+          <h3>Create Quality Profile</h3>
+          <div class="form-grid">
+            <label>Profile ID <input id="np-id" required placeholder="e.g. manga-hd-custom" /></label>
+            <label>Name <input id="np-name" required placeholder="e.g. Manga HD Custom" /></label>
+            <label>Media Type
+              <select id="np-type">
+                <option value="comics">Comics</option>
+                <option value="manga">Manga</option>
+              </select>
+            </label>
+            <label>Upgrade Mode
+              <select id="np-upgrade">
+                <option value="auto">auto</option>
+                <option value="notify">notify</option>
+                <option value="off">off</option>
+              </select>
+            </label>
+            <label>Min Seeders <input id="np-seeders" type="number" min="0" value="1" /></label>
+            <label>Usenet Bonus <input id="np-usenet" type="number" value="200" /></label>
+            <label>Digital Bonus <input id="np-digital" type="number" value="150" /></label>
+            <label class="checkbox-row"><input id="np-singles" type="checkbox" /> Allow Singles</label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn primary">Create Profile</button>
+            <button type="button" id="cancel-profile-btn" class="btn">Cancel</button>
+          </div>
+        </form>
         <div id="profiles-list" class="grid"></div>
       </section>
     </main>
