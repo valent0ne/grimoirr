@@ -304,8 +304,10 @@ class AutomationScheduler:
                         )
                     if report.imported_files or report.skipped_files:
                         self._update_status_after_import(series)
-                    elif report.rejected_files and series.status == SeriesStatus.DOWNLOADING:
-                        self._repo.update_series_status(series.id, SeriesStatus.WANTED)
+                    elif report.rejected_files:
+                        current = self._repo.get_series(series.id)
+                        if current is not None and current.status == SeriesStatus.DOWNLOADING:
+                            self._repo.update_series_status(series.id, SeriesStatus.WANTED)
                     skipped_count += len(report.skipped_files)
             except Exception as exc:
                 logger.exception("SABnzbd import sweep failed")
@@ -346,8 +348,10 @@ class AutomationScheduler:
                         )
                     if report.imported_files or report.skipped_files:
                         self._update_status_after_import(series)
-                    elif report.rejected_files and series.status == SeriesStatus.DOWNLOADING:
-                        self._repo.update_series_status(series.id, SeriesStatus.WANTED)
+                    elif report.rejected_files:
+                        current = self._repo.get_series(series.id)
+                        if current is not None and current.status == SeriesStatus.DOWNLOADING:
+                            self._repo.update_series_status(series.id, SeriesStatus.WANTED)
                     skipped_count += len(report.skipped_files)
                     if (
                         self._remove_completed_torrents
@@ -355,9 +359,11 @@ class AutomationScheduler:
                         and (report.imported_files or report.skipped_files)
                     ):
                         resolved_src = src_path.resolve()
-                        overlaps_media = resolved_src.is_relative_to(
-                            cfg.comics_root.resolve()
-                        ) or resolved_src.is_relative_to(cfg.manga_root.resolve())
+                        media_roots = (cfg.comics_root.resolve(), cfg.manga_root.resolve())
+                        overlaps_media = any(
+                            resolved_src.is_relative_to(r) or r.is_relative_to(resolved_src)
+                            for r in media_roots
+                        )
                         if not overlaps_media:
                             await tx.remove_torrents([torrent.id], delete_local_data=True)
                             removed_torrents += 1

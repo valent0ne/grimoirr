@@ -38,10 +38,14 @@
         e.preventDefault();
         errEl.classList.add("hidden");
         btn.disabled = true;
+        btn.textContent = "Signing in…";
         try {
           const resp = await fetch("/api/v1/auth/login", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "X-Requested-With": "fetch",
+            },
             body: JSON.stringify({
               username: document.getElementById("login-username").value,
               password: document.getElementById("login-password").value,
@@ -60,6 +64,10 @@
             errEl.textContent = msg;
             errEl.classList.remove("hidden");
             btn.disabled = false;
+            btn.textContent = "Sign In";
+            const pwEl = document.getElementById("login-password");
+            pwEl.focus();
+            pwEl.select();
             return;
           }
           window.location.href = "/";
@@ -67,6 +75,7 @@
           errEl.textContent = "Could not reach Grimoirr. Please try again.";
           errEl.classList.remove("hidden");
           btn.disabled = false;
+          btn.textContent = "Sign In";
         }
       });
     </script>

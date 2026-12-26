@@ -1,5 +1,6 @@
 """FastAPI application and CLI entrypoints for Grimoirr."""
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -39,6 +40,7 @@ class LoginPayload(BaseModel):
 
 def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
     """Build and configure the Grimoirr FastAPI application."""
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     cfg = settings or GrimoirrSettings()
 
     @asynccontextmanager
@@ -65,9 +67,13 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
     def _is_https(request: Request) -> bool:
         peer = request.client.host if request.client else None
         if _is_trusted_proxy(peer, cfg.trusted_proxies):
-            proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
-            if proto:
-                return proto == "https"
+            tokens = [
+                t.strip().lower()
+                for t in request.headers.get("X-Forwarded-Proto", "").split(",")
+                if t.strip()
+            ]
+            if tokens:
+                return tokens[-1] == "https"
         return request.url.scheme == "https"
 
     def _page_headers() -> dict[str, str]:
@@ -87,9 +93,20 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         ):
             return await call_next(request)
         if authenticated_user(request, cfg, login_limiter) is not None:
+            if (
+                request.method in {"POST", "PUT", "PATCH", "DELETE"}
+                and not request.headers.get("Authorization", "").startswith("Basic ")
+                and request.headers.get("X-Requested-With") != "fetch"
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Missing CSRF header."},
+                )
             return await call_next(request)
         if request.headers.get("Authorization", "").startswith("Basic "):
-            retry_after = login_limiter.retry_after_seconds(client_ip(request))
+            retry_after = login_limiter.retry_after_seconds(
+                client_ip(request, cfg.trusted_proxies)
+            )
             if retry_after > 0:
                 return JSONResponse(
                     status_code=429,

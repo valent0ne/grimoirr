@@ -81,7 +81,7 @@ class AniListSyncService:
                         genres=match.genres,
                     )
                 )
-            except IntegrityError:
+            except (IntegrityError, ValueError):
                 result.existing.append(title)
                 continue
             result.added.append(title)
