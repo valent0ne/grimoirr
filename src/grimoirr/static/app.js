@@ -8,6 +8,7 @@ let seriesAbortController = null;
 let activeTab = "library";
 let currentDetailSeriesId = null;
 let currentDetailData = null;
+let pendingMetadata = {};
 const DEFAULT_PROFILE_IDS = new Set(["comics-collected-default", "manga-tankobon-default"]);
 const STATUS_LABELS = {
   wanted: "Monitored",
@@ -523,13 +524,37 @@ function renderSearchDrawer(id, drawer, results, showAll = false) {
     : `${closeBtn}<p class="muted">No releases returned by Prowlarr.</p>`;
 }
 
+const PUB_STATUS_LABELS = {
+  FINISHED: "Finished",
+  RELEASING: "Ongoing",
+  NOT_YET_RELEASED: "Upcoming",
+  CANCELLED: "Cancelled",
+  HIATUS: "Hiatus",
+};
+
+function formatReleaseSpan(s) {
+  if (!s.start_year && !s.end_year) return "";
+  if (s.start_year && s.end_year && s.start_year !== s.end_year) {
+    return `${s.start_year} – ${s.end_year}`;
+  }
+  if (s.start_year && s.publication_status === "RELEASING") {
+    return `${s.start_year} – Present`;
+  }
+  return String(s.start_year || s.end_year);
+}
+
+function formatPubStatus(raw) {
+  if (!raw) return "";
+  return PUB_STATUS_LABELS[raw] || raw.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 function renderVolumeFileRow(seriesId, f) {
   return `<div class="vol-file-item">
     <div class="vol-file-meta">
       <div>${escapeHtml(f.filename)}</div>
       <div class="vol-file-sub">${escapeHtml(f.edition_tier)} · ${escapeHtml(f.archive_format)} · score ${f.score} · ${formatBytes(f.size_bytes)}</div>
     </div>
-    <button type="button" class="btn small danger" data-detail-action="delete-volume" data-series-id="${seriesId}" data-volume-id="${f.id}" data-filename="${escapeHtml(f.filename)}" title="Delete file from disk and database" aria-label="Delete ${escapeHtml(f.filename)}">${ICONS.remove}</button>
+    <button type="button" class="btn small danger vol-delete-btn" data-detail-action="delete-volume" data-series-id="${seriesId}" data-volume-id="${f.id}" data-filename="${escapeHtml(f.filename)}" title="Delete file from disk and database" aria-label="Delete ${escapeHtml(f.filename)}">${ICONS.remove}</button>
   </div>`;
 }
 
@@ -572,12 +597,30 @@ function renderSeriesDetail(detail) {
             </button>
             ${renderLiveBadge(s.status)}
           </div>
+          ${(() => {
+            const parts = [
+              s.authors ? `<span>${escapeHtml(s.authors)}</span>` : "",
+              s.publisher ? `<span>${escapeHtml(s.publisher)}</span>` : "",
+              formatReleaseSpan(s) ? `<span>${escapeHtml(formatReleaseSpan(s))}</span>` : "",
+              formatPubStatus(s.publication_status) ? `<span>${escapeHtml(formatPubStatus(s.publication_status))}</span>` : "",
+            ].filter(Boolean);
+            return parts.length ? `<p class="detail-byline">${parts.join(" · ")}</p>` : "";
+          })()}
+          ${s.genres ? `<div class="detail-genres">${s.genres.split(",").map((g) => g.trim()).filter(Boolean).map((g) => `<span class="genre-pill">${escapeHtml(g)}</span>`).join("")}</div>` : ""}
+          ${(() => {
+            if (!s.synopsis) return "";
+            const full = s.synopsis;
+            if (full.length <= 320) return `<p class="detail-synopsis">${escapeHtml(full)}</p>`;
+            const short = full.slice(0, 320).replace(/\s+\S*$/, "") + "…";
+            return `<p class="detail-synopsis" data-full="${escapeHtml(full)}" data-short="${escapeHtml(short)}" data-expanded="false"><span class="synopsis-text">${escapeHtml(short)}</span><button type="button" class="synopsis-toggle" data-detail-action="toggle-synopsis">Show more</button></p>`;
+          })()}
           <p class="muted detail-folder">Folder: <code>${escapeHtml(s.folder_name)}</code></p>
           <div class="detail-actions">
-            <button type="button" class="btn small" data-detail-action="scan">${ICONS.scan} Scan Folder</button>
-            <button type="button" class="btn small primary" data-detail-action="search">${ICONS.search} Search Releases</button>
-            <button type="button" class="btn small" data-detail-action="edit">${ICONS.edit} Edit Series</button>
-            <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}">${ICONS.remove} Remove Series</button>
+            <button type="button" class="btn small" data-detail-action="refresh-metadata">${ICONS.scan}<span>Refresh Metadata</span></button>
+            <button type="button" class="btn small" data-detail-action="scan">${ICONS.scan}<span>Scan Folder</span></button>
+            <button type="button" class="btn small primary" data-detail-action="search">${ICONS.search}<span>Search Releases</span></button>
+            <button type="button" class="btn small" data-detail-action="edit">${ICONS.edit}<span>Edit Series</span></button>
+            <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}">${ICONS.remove}<span>Remove Series</span></button>
           </div>
         </div>
       </div>
@@ -784,6 +827,28 @@ async function handleSeriesAction(btn) {
     } catch (err) {
       showToast(`Failed to load volumes: ${err.message}`, "error");
     } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+  if (action === "toggle-synopsis") {
+    const p = btn.closest(".detail-synopsis");
+    if (!p) return;
+    const expanded = p.dataset.expanded === "true";
+    p.dataset.expanded = String(!expanded);
+    const span = p.querySelector(".synopsis-text");
+    if (span) span.textContent = expanded ? p.dataset.short : p.dataset.full;
+    btn.textContent = expanded ? "Show more" : "Show less";
+    return;
+  }
+  if (action === "refresh-metadata") {
+    btn.disabled = true;
+    try {
+      await api(`/api/v1/series/${id}/metadata/refresh`, { method: "POST" });
+      showToast("Metadata refreshed.", "success");
+      await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
+    } catch (err) {
+      showToast(`Metadata refresh failed: ${err.message}`, "error");
       btn.disabled = false;
     }
     return;
@@ -1249,6 +1314,28 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     if (form) form.classList.add("hidden");
     return;
   }
+  if (action === "toggle-synopsis") {
+    const p = btn.closest(".detail-synopsis");
+    if (!p) return;
+    const expanded = p.dataset.expanded === "true";
+    p.dataset.expanded = String(!expanded);
+    const span = p.querySelector(".synopsis-text");
+    if (span) span.textContent = expanded ? p.dataset.short : p.dataset.full;
+    btn.textContent = expanded ? "Show more" : "Show less";
+    return;
+  }
+  if (action === "refresh-metadata") {
+    btn.disabled = true;
+    try {
+      await api(`/api/v1/series/${id}/metadata/refresh`, { method: "POST" });
+      showToast("Metadata refreshed.", "success");
+      await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
+    } catch (err) {
+      showToast(`Metadata refresh failed: ${err.message}`, "error");
+      btn.disabled = false;
+    }
+    return;
+  }
   if (action === "scan") {
     btn.disabled = true;
     try {
@@ -1443,6 +1530,7 @@ toggleAddBtn.addEventListener("click", () => {
 });
 document.getElementById("cancel-add-btn").addEventListener("click", () => {
   addForm.classList.add("hidden");
+  pendingMetadata = {};
   metadataResults.classList.add("hidden");
   document.getElementById("series-ext-provider").value = "";
   document.getElementById("series-ext-id").value = "";
@@ -1467,13 +1555,14 @@ document.getElementById("metadata-search-btn").addEventListener("click", async (
       ? matches
           .slice(0, 8)
           .map(
-            (m) => `<button type="button" class="meta-match" data-title="${escapeHtml(m.title)}" data-provider="${escapeHtml(m.provider)}" data-ext-id="${escapeHtml(m.external_id)}" data-vols="${m.volume_count ?? ""}" data-cover="${escapeHtml(m.cover_url || "")}">
+            (m, i) => `<button type="button" class="meta-match" data-match-idx="${i}" data-title="${escapeHtml(m.title)}" data-provider="${escapeHtml(m.provider)}" data-ext-id="${escapeHtml(m.external_id)}" data-vols="${m.volume_count ?? ""}" data-cover="${escapeHtml(m.cover_url || "")}">
               <strong>${escapeHtml(m.title)}</strong>
               <span class="muted">${escapeHtml(m.provider)}${m.year ? ` · ${escapeHtml(m.year)}` : ""}${m.volume_count ? ` · ${escapeHtml(m.volume_count)} vols` : ""}${m.status ? ` · ${escapeHtml(m.status)}` : ""}</span>
             </button>`
           )
           .join("")
       : `<p class="muted">No metadata matches found.</p>`;
+    metadataResults._matches = matches.slice(0, 8);
   } catch (err) {
     showToast(`Metadata lookup failed: ${err.message}`, "error");
   } finally {
@@ -1488,6 +1577,18 @@ metadataResults.addEventListener("click", (e) => {
   document.getElementById("series-ext-id").value = match.dataset.extId;
   document.getElementById("series-vols").value = match.dataset.vols;
   document.getElementById("series-cover-url").value = match.dataset.cover || "";
+  const chosen = metadataResults._matches?.[Number(match.dataset.matchIdx)];
+  pendingMetadata = chosen
+    ? {
+        synopsis: chosen.synopsis || null,
+        authors: chosen.authors || null,
+        publisher: chosen.publisher || null,
+        start_year: chosen.start_year || chosen.year || null,
+        end_year: chosen.end_year || null,
+        publication_status: chosen.publication_status || chosen.status || null,
+        genres: chosen.genres || null,
+      }
+    : {};
   metadataResults.classList.add("hidden");
   showToast(`Selected "${match.dataset.title}".`, "success");
 });
@@ -1523,9 +1624,11 @@ addForm.addEventListener("submit", async (e) => {
         external_id: extId,
         cover_url: coverUrl,
         total_volumes: volsVal ? Number(volsVal) : null,
+        ...pendingMetadata,
       }),
     });
     e.target.reset();
+    pendingMetadata = {};
     document.getElementById("series-ext-provider").value = "";
     document.getElementById("series-ext-id").value = "";
     document.getElementById("series-cover-url").value = "";

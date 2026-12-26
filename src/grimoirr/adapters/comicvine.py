@@ -1,5 +1,7 @@
 """ComicVine async API client for Western comic metadata."""
 
+import html
+import re
 from urllib.parse import quote, quote_plus
 
 import httpx
@@ -7,6 +9,8 @@ import httpx
 from grimoirr.models import MediaType, MetadataMatch
 
 COMICVINE_BASE_URL = "https://comicvine.gamespot.com/api"
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
 
 
 def _scrub_secret(text: str, secret: str) -> str:
@@ -37,7 +41,7 @@ class ComicVineClient:
             "query": query,
             "resources": "volume",
             "limit": str(limit),
-            "field_list": "id,name,start_year,count_of_issues,image",
+            "field_list": "id,name,start_year,count_of_issues,image,deck,description,publisher",
         }
         headers = {"User-Agent": "grimoirr/0.1"}
         url = f"{COMICVINE_BASE_URL}/search/"
@@ -64,16 +68,32 @@ class ComicVineClient:
         matches: list[MetadataMatch] = []
         for item in results:
             year_raw = item.get("start_year")
+            start_year = int(year_raw) if year_raw and str(year_raw).isdigit() else None
             image = item.get("image") or {}
+            publisher_obj = item.get("publisher") or {}
+            publisher_name = (
+                str(publisher_obj.get("name")).strip()[:120]
+                if isinstance(publisher_obj, dict) and publisher_obj.get("name")
+                else None
+            )
+            raw_synopsis = item.get("deck") or item.get("description") or ""
+            synopsis = None
+            if isinstance(raw_synopsis, str) and raw_synopsis.strip():
+                cleaned = html.unescape(_HTML_TAG_RE.sub(" ", raw_synopsis))
+                cleaned = _WS_RE.sub(" ", cleaned).strip()
+                synopsis = cleaned[:1500] if cleaned else None
             matches.append(
                 MetadataMatch(
                     provider="comicvine",
                     external_id=str(item["id"]),
                     title=str(item.get("name", "")),
                     media_type=MediaType.COMICS,
-                    year=int(year_raw) if year_raw and str(year_raw).isdigit() else None,
+                    year=start_year,
                     volume_count=None,
                     cover_url=image.get("medium_url"),
+                    synopsis=synopsis,
+                    publisher=publisher_name,
+                    start_year=start_year,
                 )
             )
         return matches

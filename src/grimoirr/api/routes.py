@@ -881,6 +881,73 @@ def list_series_volumes(request: Request, series_id: int) -> list[OwnedVolume]:
     return repo.list_owned_volumes(series_id)
 
 
+@router.post("/series/{series_id}/metadata/refresh", response_model=SeriesResponse)
+async def refresh_series_metadata(request: Request, series_id: int) -> SeriesResponse:
+    repo = _repo(request)
+    series = repo.get_series(series_id)
+    if series is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    cfg = _settings(request)
+    try:
+        if series.media_type == MediaType.MANGA:
+            token = cfg.anilist_token.get_secret_value() if cfg.anilist_token else None
+            matches = await AniListClient(access_token=token).search_manga(series.title)
+        else:
+            if not cfg.comicvine_api_key:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="ComicVine API key is not configured.",
+                )
+            matches = await ComicVineClient(
+                cfg.comicvine_api_key.get_secret_value()
+            ).search_volumes(series.title)
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Metadata provider timed out.",
+        ) from None
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Metadata lookup failed: {exc}",
+        ) from None
+
+    if not matches:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No metadata match found for '{series.title}'.",
+        )
+    chosen = next(
+        (m for m in matches if series.external_id and m.external_id == series.external_id),
+        matches[0],
+    )
+    patch_data: dict[str, object] = {
+        "synopsis": chosen.synopsis,
+        "authors": chosen.authors,
+        "publisher": chosen.publisher,
+        "start_year": chosen.start_year or chosen.year,
+        "end_year": chosen.end_year,
+        "publication_status": chosen.publication_status or chosen.status,
+        "genres": chosen.genres,
+    }
+    if not series.external_provider:
+        patch_data["external_provider"] = chosen.provider
+    if not series.external_id:
+        patch_data["external_id"] = chosen.external_id
+    if not series.cover_url and chosen.cover_url:
+        patch_data["cover_url"] = chosen.cover_url
+    if series.total_volumes is None and chosen.volume_count:
+        patch_data["total_volumes"] = chosen.volume_count
+    updated = repo.update_series(series_id, SeriesUpdate.model_validate(patch_data))
+    assert updated is not None
+    return updated
+
+
 @router.get("/series/{series_id}", response_model=SeriesDetailResponse)
 def get_series_detail(request: Request, series_id: int) -> SeriesDetailResponse:
     repo = _repo(request)

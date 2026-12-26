@@ -751,3 +751,64 @@ def test_api_scheduler_job_and_settings_toggles_and_symlink_dir_block(tmp_path: 
         resp = client.delete(f"/api/v1/series/{s['id']}/volumes/{vol.id}")
         assert resp.status_code == 422
         assert victim.exists()
+
+
+def test_api_refresh_series_metadata(tmp_path: Path, monkeypatch) -> None:
+    from grimoirr.models import MediaType, MetadataMatch
+
+    async def fake_search_manga(self, query: str):
+        return [
+            MetadataMatch(
+                provider="anilist",
+                external_id="42",
+                title=query,
+                media_type=MediaType.MANGA,
+                year=2003,
+                start_year=2003,
+                end_year=2011,
+                volume_count=15,
+                status="FINISHED",
+                publication_status="FINISHED",
+                synopsis="A psychological manga about trepanation.",
+                authors="Hideo Yamamoto",
+                genres="Drama, Horror, Psychological",
+                cover_url="https://example.com/cover.jpg",
+            )
+        ]
+
+    monkeypatch.setattr(
+        "grimoirr.adapters.anilist.AniListClient.search_manga",
+        fake_search_manga,
+    )
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "meta.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        assert client.post("/api/v1/series/9999/metadata/refresh").status_code == 404
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Homunculus",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        ref = client.post(f"/api/v1/series/{s['id']}/metadata/refresh")
+        assert ref.status_code == 200
+        body = ref.json()
+        assert body["authors"] == "Hideo Yamamoto"
+        assert body["start_year"] == 2003
+        assert body["end_year"] == 2011
+        assert body["publication_status"] == "FINISHED"
+        assert body["genres"] == "Drama, Horror, Psychological"
+        assert body["synopsis"] == "A psychological manga about trepanation."
+        assert body["total_volumes"] == 15
+        assert body["external_provider"] == "anilist"
+        assert body["external_id"] == "42"
+
+        detail = client.get(f"/api/v1/series/{s['id']}").json()
+        assert detail["series"]["authors"] == "Hideo Yamamoto"

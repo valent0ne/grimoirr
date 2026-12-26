@@ -46,6 +46,13 @@ class SeriesTable(Base):
     status: Mapped[str] = mapped_column(String(24), default="wanted", nullable=False)
     folder_name: Mapped[str] = mapped_column(String(300), nullable=False)
     cover_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    synopsis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    authors: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    publisher: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    start_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    publication_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    genres: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
