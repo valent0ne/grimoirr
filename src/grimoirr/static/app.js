@@ -613,23 +613,23 @@ function renderSeriesDetail(detail) {
             ].filter(Boolean);
             return parts.length ? `<p class="detail-byline">${parts.join(" · ")}</p>` : "";
           })()}
-          ${s.genres ? `<div class="detail-genres">${s.genres.split(",").map((g) => g.trim()).filter(Boolean).map((g) => `<span class="genre-pill">${escapeHtml(g)}</span>`).join("")}</div>` : ""}
-          ${(() => {
-            if (!s.synopsis) return "";
-            const full = s.synopsis;
-            if (full.length <= 320) return `<p class="detail-synopsis">${escapeHtml(full)}</p>`;
-            const short = full.slice(0, 320).replace(/\s+\S*$/, "") + "…";
-            return `<p class="detail-synopsis" data-full="${escapeHtml(full)}" data-short="${escapeHtml(short)}" data-expanded="false"><span class="synopsis-text">${escapeHtml(short)}</span><button type="button" class="synopsis-toggle" data-detail-action="toggle-synopsis">Show more</button></p>`;
-          })()}
           <p class="muted detail-folder">Folder: <code>${escapeHtml(s.folder_name)}</code></p>
-          <div class="detail-actions">
-            <button type="button" class="btn small primary" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search Releases</span></button>
-            <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Refresh Metadata</span></button>
-            <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan Folder</span></button>
-            <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit Series</span></button>
-            <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove Series</span></button>
-          </div>
         </div>
+      </div>
+      ${s.genres ? `<div class="detail-genres">${s.genres.split(",").map((g) => g.trim()).filter(Boolean).map((g) => `<span class="genre-pill">${escapeHtml(g)}</span>`).join("")}</div>` : ""}
+      ${(() => {
+        if (!s.synopsis) return "";
+        const full = s.synopsis;
+        if (full.length <= 320) return `<p class="detail-synopsis">${escapeHtml(full)}</p>`;
+        const short = full.slice(0, 320).replace(/\s+\S*$/, "") + "…";
+        return `<p class="detail-synopsis" data-full="${escapeHtml(full)}" data-short="${escapeHtml(short)}" data-expanded="false"><span class="synopsis-text">${escapeHtml(short)}</span><button type="button" class="synopsis-toggle" data-detail-action="toggle-synopsis">Show more</button></p>`;
+      })()}
+      <div class="detail-actions">
+        <button type="button" class="btn small primary" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search Releases</span></button>
+        <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Refresh Metadata</span></button>
+        <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan Folder</span></button>
+        <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit Series</span></button>
+        <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove Series</span></button>
       </div>
       <form class="card-drawer hidden" id="detail-edit-form">
         <div class="form-grid">
