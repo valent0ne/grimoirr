@@ -76,7 +76,82 @@ def test_webui_serves_index_and_history_endpoints(tmp_path: Path) -> None:
         page = client.get("/")
         assert page.status_code == 200
         assert "text/html" in page.headers.get("content-type", "")
+        assert page.headers.get("cache-control") == "no-cache"
         assert "Grimoirr" in page.text
 
         assert client.get("/api/v1/history").json() == []
         assert client.get("/api/v1/blocklist").json() == []
+        assert client.get("/api/v1/history?limit=0").status_code == 422
+
+
+def test_api_profile_mismatch_scan_blocklist_and_unconfigured_integrations(tmp_path: Path) -> None:
+    from grimoirr.models import ReleaseProtocol
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "api2.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+    )
+    with TestClient(create_app(settings)) as client:
+        # Profile media_type mismatch rejected with 422
+        mismatch = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Mismatch",
+                "media_type": "manga",
+                "profile_id": DEFAULT_COMICS_PROFILE_ID,
+            },
+        )
+        assert mismatch.status_code == 422
+
+        # Create valid comics series and scan empty folder
+        created = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Scan Me",
+                "media_type": "comics",
+                "profile_id": DEFAULT_COMICS_PROFILE_ID,
+            },
+        )
+        assert created.status_code == 201
+        sid = created.json()["id"]
+
+        scan = client.post(f"/api/v1/series/{sid}/scan")
+        assert scan.status_code == 200
+        assert scan.json()["scanned_files"] == 0
+
+        # Unconfigured integrations return 503
+        assert client.post(f"/api/v1/series/{sid}/search").status_code == 503
+        assert (
+            client.post(
+                f"/api/v1/series/{sid}/grab",
+                json={"guid": "g1", "indexer_id": 1},
+            ).status_code
+            == 503
+        )
+        assert client.post("/api/v1/sync/anilist", json={"user_id": 1}).status_code == 503
+
+        # Blocklist deletion
+        client.app.state.repo.add_blocklist_entry(
+            "Bad Release", ReleaseProtocol.USENET, "corrupt"
+        )
+        entries = client.get("/api/v1/blocklist").json()
+        assert len(entries) == 1
+        assert client.delete(f"/api/v1/blocklist/{entries[0]['id']}").status_code == 204
+        assert client.delete(f"/api/v1/blocklist/{entries[0]['id']}").status_code == 404
+
+
+def test_cli_version_and_doctor() -> None:
+    from typer.testing import CliRunner
+
+    from grimoirr import __version__
+    from grimoirr.main import cli
+
+    runner = CliRunner()
+    ver = runner.invoke(cli, ["version"])
+    assert ver.exit_code == 0
+    assert __version__ in ver.stdout
+
+    doc = runner.invoke(cli, ["doctor"])
+    assert doc.exit_code == 0
+    assert "db_path:" in doc.stdout

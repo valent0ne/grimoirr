@@ -6,7 +6,13 @@ from pydantic import BaseModel
 
 from grimoirr.db import GrimoirrRepository
 from grimoirr.importer.validator import ArchiveValidator
-from grimoirr.models import MediaType, OwnedVolume, ReleaseCandidate, ReleaseProtocol
+from grimoirr.models import (
+    MediaType,
+    OwnedVolume,
+    ReleaseCandidate,
+    ReleaseProtocol,
+    format_volume_label,
+)
 from grimoirr.scoring.engine import QualityScorer
 
 _ARCHIVE_SUFFIXES = frozenset({".cbz", ".cbr", ".pdf"})
@@ -47,7 +53,10 @@ class KomgaSyncService:
         media_root = (
             self._comics_root if series.media_type == MediaType.COMICS else self._manga_root
         )
-        series_dir = media_root / series.folder_name
+        root_resolved = media_root.resolve()
+        series_dir = (media_root / series.folder_name).resolve()
+        if not series_dir.is_relative_to(root_resolved) or series_dir == root_resolved:
+            raise ValueError(f"Series folder escapes media root: {series.folder_name!r}")
         result = LibraryScanResult(series_id=series_id)
         if not series_dir.is_dir():
             return result
@@ -65,16 +74,12 @@ class KomgaSyncService:
             scored = self._scorer.score(
                 ReleaseCandidate(
                     title=entry.name,
-                    protocol=ReleaseProtocol.USENET,
+                    protocol=ReleaseProtocol.DDL,
                     size_bytes=val.size_bytes,
                 ),
                 profile,
             )
-            label = (
-                f"v{scored.parsed.volumes[0]:02d}"
-                if len(scored.parsed.volumes) == 1
-                else entry.stem[:80]
-            )
+            label = format_volume_label(scored.parsed.volumes, entry.name)
             self._repo.add_owned_volume(
                 OwnedVolume(
                     series_id=series_id,

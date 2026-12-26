@@ -13,19 +13,23 @@ _VOLUME_RE = re.compile(
     r"\b(?:vol(?:ume)?\.?|v|tpb|book|collection|tome)\s*0?(\d{1,3})\b",
     re.IGNORECASE,
 )
-_RANGE_RE = re.compile(r"\bv(?:ol\.?)?\s*0?(\d{1,2})\s*[-–]\s*v?0?(\d{1,2})\b", re.IGNORECASE)
+_RANGE_RE = re.compile(
+    r"\bv(?:ol(?:ume)?\.?)?\s*0*(\d{1,3})\s*[-–]\s*(?:v(?:ol(?:ume)?\.?)?\s*)?0*(\d{1,3})\b",
+    re.IGNORECASE,
+)
 _SINGLE_ISSUE_RE = re.compile(
-    r"(?:(?<!\w)#\s*\d{1,4}\b|\b(?:issue|ch(?:apter)?\.?)\s*\d{1,4}\b)",
+    r"(?:(?<!\w)#\s*\d{1,4}(?!\s*[-–]\s*\d)|\b(?:issue|ch(?:apter)?\.?)\s*\d{1,4}\b)",
     re.IGNORECASE,
 )
 _FORMAT_CBZ_RE = re.compile(r"(?:\.cbz\b|\bcbz\b)", re.IGNORECASE)
 _FORMAT_CBR_RE = re.compile(r"(?:\.cbr\b|\bcbr\b)", re.IGNORECASE)
 _FORMAT_PDF_RE = re.compile(r"(?:\.pdf\b|\bpdf\b)", re.IGNORECASE)
 _DIGITAL_RE = re.compile(r"\b(digital|digital-hd|retail|official)\b", re.IGNORECASE)
+_PAREN_YEAR_RE = re.compile(r"\(((?:19|20)\d{2})\)")
 _YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
 _NON_ENGLISH_RE = re.compile(
     r"\b(french|fr|spanish|esp|german|deu|italian|ita|portuguese|por|russian|rus|polish|pol|"
-    r"integrale|raw|jpn)\b",
+    r"int[eé]grale|raw|jpn)\b",
     re.IGNORECASE,
 )
 _NON_COMIC_MEDIA_RE = re.compile(
@@ -33,6 +37,8 @@ _NON_COMIC_MEDIA_RE = re.compile(
     r"aac|dts-hd|s\d{2}e\d{2})\b",
     re.IGNORECASE,
 )
+_COLLECTED_KEYWORD_RE = re.compile(r"\b(tpb|hc|hardcover|trade\s+paperback)\b", re.IGNORECASE)
+_EXT_SUFFIX_RE = re.compile(r"\.(cbz|cbr|pdf|zip)$", re.IGNORECASE)
 _GROUP_TAG_RE = re.compile(r"(?:\(([^()]*-[^()]*)\)|-([A-Za-z0-9]{2,20}))$")
 
 
@@ -42,12 +48,17 @@ class ReleaseParser:
     def parse(self, raw_title: str) -> ParsedRelease:
         archive_format = self._detect_format(raw_title)
         volumes = self._detect_volumes(raw_title)
-        is_single_issue = bool(_SINGLE_ISSUE_RE.search(raw_title)) and not (
-            _OMNIBUS_RE.search(raw_title) or _DELUXE_RE.search(raw_title) or volumes
+        has_collected = bool(
+            _OMNIBUS_RE.search(raw_title)
+            or _DELUXE_RE.search(raw_title)
+            or _COLLECTED_KEYWORD_RE.search(raw_title)
         )
+        has_single_marker = bool(_SINGLE_ISSUE_RE.search(raw_title))
+        is_single_issue = has_single_marker and not has_collected
         edition_tier = self._detect_edition_tier(raw_title, volumes, is_single_issue)
-        year_match = _YEAR_RE.search(raw_title)
-        group_match = _GROUP_TAG_RE.search(raw_title.strip())
+        year_match = _PAREN_YEAR_RE.search(raw_title) or _YEAR_RE.search(raw_title)
+        title_no_ext = _EXT_SUFFIX_RE.sub("", raw_title.strip())
+        group_match = _GROUP_TAG_RE.search(title_no_ext)
         release_group = None
         if group_match:
             release_group = (group_match.group(1) or group_match.group(2) or "").strip() or None

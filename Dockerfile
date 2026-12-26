@@ -8,9 +8,16 @@ ENV UV_COMPILE_BYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 COPY pyproject.toml uv.lock README.md LICENSE ./
-COPY src ./src
+RUN uv sync --frozen --no-dev --no-install-project
 
+COPY src ./src
 RUN uv sync --frozen --no-dev
+
+RUN useradd --uid 1000 --gid 100 --no-create-home --shell /usr/sbin/nologin grimoirr \
+    && mkdir -p /app/data \
+    && chown -R 1000:100 /app/data
+
+USER 1000:100
 
 EXPOSE 8787
 

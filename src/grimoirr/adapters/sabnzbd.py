@@ -12,6 +12,7 @@ class SabnzbdItem(BaseModel):
     percentage: int = 0
     storage: str | None = None
     fail_message: str | None = None
+    category: str | None = None
 
 
 class SabnzbdClient:
@@ -39,6 +40,7 @@ class SabnzbdClient:
                 status=str(slot.get("status", "")),
                 size=str(slot.get("size", "")),
                 percentage=int(float(slot.get("percentage", 0) or 0)),
+                category=slot.get("cat") or slot.get("category") or None,
             )
             for slot in slots
         ]
@@ -55,6 +57,7 @@ class SabnzbdClient:
                 percentage=100 if slot.get("status") == "Completed" else 0,
                 storage=slot.get("storage") or None,
                 fail_message=slot.get("fail_message") or None,
+                category=slot.get("category") or None,
             )
             for slot in slots
         ]
@@ -72,11 +75,19 @@ class SabnzbdClient:
     async def _call(self, params: dict[str, str]) -> dict:
         query = {**params, "output": "json", "apikey": self._api_key}
         url = f"{self._base_url}/api"
-        if self._client is not None:
-            resp = await self._client.get(url, params=query)
-            resp.raise_for_status()
-            return resp.json()
-        async with httpx.AsyncClient(timeout=20.0, verify=self._verify_ssl) as client:
-            resp = await client.get(url, params=query)
-            resp.raise_for_status()
-            return resp.json()
+        try:
+            if self._client is not None:
+                resp = await self._client.get(url, params=query)
+                resp.raise_for_status()
+                data = resp.json()
+            else:
+                async with httpx.AsyncClient(timeout=20.0, verify=self._verify_ssl) as client:
+                    resp = await client.get(url, params=query)
+                    resp.raise_for_status()
+                    data = resp.json()
+        except httpx.HTTPError as exc:
+            sanitized = str(exc).replace(self._api_key, "***") if self._api_key else str(exc)
+            raise RuntimeError(f"SABnzbd request failed: {sanitized}") from None
+        if data.get("status") is False and data.get("error"):
+            raise RuntimeError(f"SABnzbd API error: {data['error']}")
+        return data

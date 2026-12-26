@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from grimoirr.db.engine import Base
@@ -50,6 +50,9 @@ class SeriesTable(Base):
 
 class OwnedVolumeTable(Base):
     __tablename__ = "owned_volumes"
+    __table_args__ = (
+        UniqueConstraint("series_id", "filename", name="uq_owned_volumes_series_filename"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     series_id: Mapped[int] = mapped_column(

@@ -13,7 +13,7 @@ query ($search: String!) {
       id
       status
       volumes
-      title { english romaji }
+      title { english romaji native }
       startDate { year }
       coverImage { large }
     }
@@ -31,7 +31,7 @@ query ($userId: Int!, $statuses: [MediaListStatus]) {
           id
           status
           volumes
-          title { english romaji }
+          title { english romaji native }
           startDate { year }
           coverImage { large }
         }
@@ -55,7 +55,7 @@ class AniListClient:
 
     async def search_manga(self, query: str) -> list[MetadataMatch]:
         data = await self._gql(_SEARCH_QUERY, {"search": query})
-        media_items = data.get("data", {}).get("Page", {}).get("media", [])
+        media_items = ((data.get("data") or {}).get("Page") or {}).get("media") or []
         return [self._to_match(item) for item in media_items]
 
     async def get_wanted_manga(
@@ -64,7 +64,9 @@ class AniListClient:
         statuses: tuple[str, ...] = ("PLANNING", "CURRENT"),
     ) -> list[MetadataMatch]:
         data = await self._gql(_WANTED_QUERY, {"userId": user_id, "statuses": list(statuses)})
-        lists = data.get("data", {}).get("MediaListCollection", {}).get("lists", [])
+        lists = (
+            ((data.get("data") or {}).get("MediaListCollection") or {}).get("lists") or []
+        )
         matches: list[MetadataMatch] = []
         seen_ids: set[str] = set()
         for lst in lists:
@@ -85,16 +87,22 @@ class AniListClient:
         if self._client is not None:
             resp = await self._client.post(ANILIST_GRAPHQL_URL, json=payload, headers=headers)
             resp.raise_for_status()
-            return resp.json()
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(ANILIST_GRAPHQL_URL, json=payload, headers=headers)
-            resp.raise_for_status()
-            return resp.json()
+            data = resp.json()
+        else:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(ANILIST_GRAPHQL_URL, json=payload, headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
+        if data.get("errors"):
+            raise RuntimeError(f"AniList GraphQL error: {data['errors']}")
+        return data
 
     @staticmethod
     def _to_match(item: dict) -> MetadataMatch:
         title_obj = item.get("title") or {}
-        title = str(title_obj.get("english") or title_obj.get("romaji") or "")
+        title = str(
+            title_obj.get("english") or title_obj.get("romaji") or title_obj.get("native") or ""
+        )
         start_date = item.get("startDate") or {}
         cover = item.get("coverImage") or {}
         return MetadataMatch(

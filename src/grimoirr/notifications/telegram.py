@@ -35,11 +35,15 @@ class TelegramNotifier:
 
     async def send(self, text: str) -> None:
         url = f"https://api.telegram.org/bot{self._bot_token}/sendMessage"
-        payload = {"chat_id": self._chat_id, "text": text}
-        if self._client is not None:
-            resp = await self._client.post(url, json=payload)
-            resp.raise_for_status()
-            return
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(url, json=payload)
-            resp.raise_for_status()
+        payload = {"chat_id": self._chat_id, "text": text[:4096]}
+        try:
+            if self._client is not None:
+                resp = await self._client.post(url, json=payload)
+                resp.raise_for_status()
+                return
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(url, json=payload)
+                resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            sanitized = str(exc).replace(self._bot_token, "***") if self._bot_token else str(exc)
+            raise RuntimeError(f"Telegram notification failed: {sanitized}") from None

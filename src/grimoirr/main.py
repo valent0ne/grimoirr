@@ -6,7 +6,7 @@ from pathlib import Path
 
 import typer
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -41,7 +41,10 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
 
     @application.get("/", include_in_schema=False)
     def index() -> FileResponse:
-        return FileResponse(_STATIC_DIR / "index.html")
+        index_path = _STATIC_DIR / "index.html"
+        if not index_path.is_file():
+            raise HTTPException(status_code=404, detail="Web UI asset not found.")
+        return FileResponse(index_path, headers={"Cache-Control": "no-cache"})
 
     @application.get("/api/v1/health")
     def health() -> dict[str, str]:
