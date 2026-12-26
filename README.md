@@ -93,6 +93,7 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI (**Library & Wan
 - `POST /api/v1/library/import` — bulk-register discovered folders and scan owned volumes
 - `POST /api/v1/library/scan-all` — rescan all tracked series folders
 - `POST /api/v1/komga/scan` — trigger Komga library scan
+- `POST /api/v1/notifications/test` — send a test Telegram notification
 - `GET /api/v1/scheduler/status` — inspect background automation job status
 - `POST /api/v1/scheduler/run/{job}` — trigger `import`, `watchdog`, or `search` sweep on demand
 - `GET /api/v1/history` — list recent imports

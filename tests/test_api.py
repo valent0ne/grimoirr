@@ -447,3 +447,51 @@ def test_api_v030_system_downloads_discover_import_and_scan_all(tmp_path: Path) 
         assert pv.status_code == 200
         assert pv.json()[0]["accepted"] is False
         assert "title does not match series" in pv.json()[0]["rejection_reasons"]
+
+
+def test_api_v040_basic_auth_profile_slug_and_clear_total_volumes(tmp_path: Path) -> None:
+    from pydantic import SecretStr
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "api_v040.db",
+        auth_username="alice",
+        auth_password=SecretStr("s3cr3t"),
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        # Health stays open for Docker HEALTHCHECK
+        assert client.get("/api/v1/health").status_code == 200
+        # Protected endpoints require Basic Auth
+        assert client.get("/api/v1/series").status_code == 401
+        auth = ("alice", "s3cr3t")
+        assert client.get("/api/v1/series", auth=auth).status_code == 200
+
+        # Invalid profile ID with slash rejected with 422
+        bad_prof = client.post(
+            "/api/v1/profiles",
+            auth=auth,
+            json={"id": "bad/slug", "name": "Bad", "media_type": "comics"},
+        )
+        assert bad_prof.status_code == 422
+
+        # Clearing total_volumes via explicit null works
+        s = client.post(
+            "/api/v1/series",
+            auth=auth,
+            json={
+                "title": "Clear Me",
+                "media_type": "comics",
+                "profile_id": DEFAULT_COMICS_PROFILE_ID,
+                "total_volumes": 5,
+            },
+        ).json()
+        assert s["total_volumes"] == 5
+        cleared = client.patch(
+            f"/api/v1/series/{s['id']}",
+            auth=auth,
+            json={"total_volumes": None},
+        )
+        assert cleared.status_code == 200 and cleared.json()["total_volumes"] is None
+
+        # Telegram test returns 503 when unconfigured
+        assert client.post("/api/v1/notifications/test", auth=auth).status_code == 503

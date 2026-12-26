@@ -30,19 +30,42 @@ FORMAT_SCORES: dict[ArchiveFormat, int] = {
 
 
 _BRACKET_TAG_RE = re.compile(r"\[[^\]]*\]")
+_LEADING_BRACKET_RE = re.compile(r"^(?:\s*\[[^\]]*\])+\s*")
 _TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 _STOP_WORDS = frozenset({"the", "of", "and", "a", "an"})
+_BOUNDARY_TOKEN_RE = re.compile(
+    r"^(?:v\d+|vol|volume|tpb|hc|hardcover|omnibus|compendium|deluxe|absolute|book|tome|"
+    r"complete|digital|issue|ch|chapter|cbz|cbr|pdf|retail|perfect|library|edition|collection|"
+    r"(?:19|20)\d{2}|\d{1,3})$",
+    re.IGNORECASE,
+)
 
 
-def _title_matches_expected(candidate_title: str, expected_title: str) -> bool:
-    """Verify significant tokens of expected_title appear outside bracketed tags."""
-    unbracketed = _BRACKET_TAG_RE.sub(" ", candidate_title).casefold()
-    candidate_tokens = set(_TOKEN_RE.findall(unbracketed))
-    raw_expected = _TOKEN_RE.findall(expected_title.casefold())
-    expected_tokens = [tok for tok in raw_expected if tok not in _STOP_WORDS] or raw_expected
-    if not expected_tokens:
+def title_matches_expected(candidate_title: str, expected_title: str) -> bool:
+    """Verify expected_title matches as a contiguous prefix outside leading bracket tags."""
+    stripped = _LEADING_BRACKET_RE.sub("", candidate_title)
+    unbracketed = _BRACKET_TAG_RE.sub(" ", stripped).casefold()
+    cand_raw = _TOKEN_RE.findall(unbracketed)
+    exp_raw = _TOKEN_RE.findall(expected_title.casefold())
+    if not exp_raw:
         return False
-    return all(tok in candidate_tokens for tok in expected_tokens)
+    expected_tokens = [tok for tok in exp_raw if tok not in _STOP_WORDS] or exp_raw
+    cand_tokens = [tok for tok in cand_raw if tok not in _STOP_WORDS] or cand_raw
+    n = len(expected_tokens)
+    if len(cand_tokens) < n or cand_tokens[:n] != expected_tokens:
+        return False
+    # For short / single-word titles (e.g. DIE, ORIGIN, Saga), require next token to be a boundary
+    is_short = n == 1 or len("".join(expected_tokens)) <= 6
+    if is_short and len(cand_tokens) > n:
+        if not _BOUNDARY_TOKEN_RE.match(cand_tokens[n]):
+            return False
+    return True
+
+
+def protocol_neutral_score(scored: ScoredRelease, profile: QualityProfile) -> int:
+    """Return release score excluding protocol bonus for fair local-vs-Usenet comparison."""
+    bonus = profile.usenet_bonus if scored.candidate.protocol == ReleaseProtocol.USENET else 0
+    return scored.score - bonus
 
 
 class QualityScorer:
@@ -61,7 +84,7 @@ class QualityScorer:
         parsed = self._parser.parse(candidate.title)
         rejections: list[str] = []
 
-        if expected_title and not _title_matches_expected(candidate.title, expected_title):
+        if expected_title and not title_matches_expected(candidate.title, expected_title):
             rejections.append("title does not match series")
         if parsed.is_non_comic_media:
             rejections.append("non-comic media detected")

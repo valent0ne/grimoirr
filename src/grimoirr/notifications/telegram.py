@@ -1,5 +1,7 @@
 """Async Telegram Bot notification client."""
 
+from urllib.parse import quote, quote_plus
+
 import httpx
 
 
@@ -45,5 +47,13 @@ class TelegramNotifier:
                 resp = await client.post(url, json=payload)
                 resp.raise_for_status()
         except httpx.HTTPError as exc:
-            sanitized = str(exc).replace(self._bot_token, "***") if self._bot_token else str(exc)
+            sanitized = str(exc)
+            if self._bot_token:
+                for variant in (
+                    self._bot_token,
+                    quote_plus(self._bot_token),
+                    quote(self._bot_token, safe=""),
+                ):
+                    if variant:
+                        sanitized = sanitized.replace(variant, "***")
             raise RuntimeError(f"Telegram notification failed: {sanitized}") from None

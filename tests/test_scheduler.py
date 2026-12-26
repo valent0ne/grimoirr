@@ -139,3 +139,67 @@ def test_resolve_under_blocks_traversal_and_symlinks(tmp_path: Path) -> None:
     assert _resolve_under(base, str(base), ".") is None
     assert _resolve_under(base, str(link), "link.cbz") is None
     assert _resolve_under(base, str(good), "ok.cbz") == good
+
+
+def test_match_series_strict_and_watchdog_resets_downloading(tmp_path: Path) -> None:
+    from grimoirr.scheduler import _match_series_for_download
+
+    repo = _make_repo(tmp_path)
+    die = repo.create_series(
+        SeriesCreate(
+            title="DIE",
+            media_type=MediaType.COMICS,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+            status=SeriesStatus.DOWNLOADING,
+        )
+    )
+    series_list = [die]
+    assert _match_series_for_download("Die Hard Year One.cbz", series_list) is None
+    assert _match_series_for_download("DIE Vol. 1 (2020).cbz", series_list).id == die.id
+
+    # Missing volume 2 must still be grabbed even when volume 1 is already owned
+    from grimoirr.models import ArchiveFormat, EditionTier, OwnedVolume
+
+    manga = repo.create_series(
+        SeriesCreate(
+            title="Homunculus",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+            status=SeriesStatus.WANTED,
+        )
+    )
+    repo.add_owned_volume(
+        OwnedVolume(
+            series_id=manga.id,
+            volume_label="v01",
+            filename="Homunculus v01 (2023).cbz",
+            archive_format=ArchiveFormat.CBZ,
+            edition_tier=EditionTier.VOLUME,
+            score=950,
+            size_bytes=500_000_000,
+        )
+    )
+    grabbed: list[ReleaseCandidate] = []
+
+    class FakeProwlarr:
+        async def search(self, query: str):
+            return [
+                ReleaseCandidate(
+                    title="Homunculus v02 (2023) (Digital).cbz",
+                    protocol=ReleaseProtocol.TORRENT,
+                    seeders=5,
+                    guid="g2",
+                    indexer_id=1,
+                    size_bytes=500_000_000,
+                )
+            ]
+
+        async def grab(self, candidate: ReleaseCandidate) -> None:
+            grabbed.append(candidate)
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "sched.db", scheduler_enabled=False, search_delay_seconds=0
+    )
+    sched = AutomationScheduler(settings, repo)
+    asyncio.run(sched.run_wanted_search(prowlarr_client=FakeProwlarr()))
+    assert [c.guid for c in grabbed] == ["g2"]

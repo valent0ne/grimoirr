@@ -88,6 +88,12 @@ def test_komga_local_scan_records_volumes_idempotently(tmp_path: Path) -> None:
     assert first.discovered == 1 and first.added == 1
     assert second.discovered == 1 and second.added == 0
 
+    # Deleting file on disk prunes it from owned_volumes
+    (manga_dir / "Example Manga v01 (2024).cbz").unlink()
+    third = svc.scan_series(series.id)
+    assert third.discovered == 0
+    assert repo.list_owned_volumes(series.id) == []
+
 
 def test_anilist_sync_updates_total_volumes(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)

@@ -276,3 +276,14 @@ def test_live_scoring_regressions_par2_scrape_and_bare_singles() -> None:
     )
     assert cjk_bad.accepted is False
     assert "title does not match series" in cjk_bad.rejection_reasons
+
+
+def test_strict_prefix_title_matching_for_short_titles() -> None:
+    from grimoirr.scoring.engine import title_matches_expected
+
+    assert title_matches_expected("DIE Vol. 1 (2020) (Digital).cbz", "DIE") is True
+    assert title_matches_expected("Die Hard Year One (2010).cbz", "DIE") is False
+    assert title_matches_expected("Saga Compendium One (2019).cbz", "Saga") is True
+    assert title_matches_expected("Vinland Saga v01 (2023).cbz", "Saga") is False
+    assert title_matches_expected("[DigitalGroup] ORIGIN v01 (2024).cbz", "ORIGIN") is True
+    assert title_matches_expected("Wolverine Origin TPB (2014).cbz", "ORIGIN") is False
