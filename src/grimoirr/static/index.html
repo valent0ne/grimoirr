@@ -150,6 +150,7 @@
         <div class="panel-head">
           <h2 class="section-title">Activity &amp; System Health</h2>
           <div class="toolbar-actions">
+            <button type="button" id="test-telegram-btn" class="btn">Test Telegram</button>
             <button type="button" id="komga-scan-btn" class="btn">Scan Komga Libraries</button>
             <button type="button" id="refresh-system-btn" class="btn primary">Refresh</button>
           </div>
@@ -230,7 +231,7 @@
         <form id="new-profile-form" class="card hidden">
           <h3>Create Quality Profile</h3>
           <div class="form-grid">
-            <label>Profile ID <input id="np-id" required placeholder="e.g. manga-hd-custom" /></label>
+            <label>Profile ID <input id="np-id" required pattern="[A-Za-z0-9_-]+" title="Letters, numbers, hyphens, and underscores only" placeholder="e.g. manga-hd-custom" /></label>
             <label>Name <input id="np-name" required placeholder="e.g. Manga HD Custom" /></label>
             <label>Media Type
               <select id="np-type">

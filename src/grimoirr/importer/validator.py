@@ -112,10 +112,19 @@ class ArchiveValidator:
             )
 
         if header.startswith(_PDF_MAGIC):
-            with path.open("rb") as fh:
-                seek_pos = max(0, size_bytes - 1024)
-                fh.seek(seek_pos)
-                tail = fh.read()
+            try:
+                with path.open("rb") as fh:
+                    seek_pos = max(0, size_bytes - 1024)
+                    fh.seek(seek_pos)
+                    tail = fh.read()
+            except OSError as exc:
+                return ValidationResult(
+                    path=path,
+                    valid=False,
+                    archive_format=ArchiveFormat.PDF,
+                    size_bytes=size_bytes,
+                    reason=f"file unreadable: {exc}",
+                )
             if b"%%EOF" not in tail:
                 return ValidationResult(
                     path=path,

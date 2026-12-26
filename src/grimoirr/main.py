@@ -1,13 +1,15 @@
 """FastAPI application and CLI entrypoints for Grimoirr."""
 
+import base64
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import typer
 import uvicorn
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from grimoirr import __version__
@@ -40,6 +42,36 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         engine.dispose()
 
     application = FastAPI(title="Grimoirr", version=__version__, lifespan=lifespan)
+
+    @application.middleware("http")
+    async def _optional_basic_auth(request: Request, call_next):
+        if (
+            cfg.auth_username
+            and cfg.auth_password
+            and request.url.path != "/api/v1/health"
+        ):
+            auth_hdr = request.headers.get("Authorization", "")
+            authorized = False
+            if auth_hdr.startswith("Basic "):
+                try:
+                    decoded = base64.b64decode(auth_hdr[6:].strip()).decode("utf-8")
+                    user, sep, pwd = decoded.partition(":")
+                    if sep:
+                        user_ok = secrets.compare_digest(user, cfg.auth_username)
+                        pwd_ok = secrets.compare_digest(
+                            pwd, cfg.auth_password.get_secret_value()
+                        )
+                        authorized = user_ok and pwd_ok
+                except Exception:
+                    authorized = False
+            if not authorized:
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Authentication required."},
+                    headers={"WWW-Authenticate": 'Basic realm="Grimoirr"'},
+                )
+        return await call_next(request)
+
     application.include_router(api_router)
     if _STATIC_DIR.is_dir():
         application.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")

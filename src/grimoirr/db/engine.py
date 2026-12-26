@@ -28,6 +28,7 @@ def create_sqlite_engine(db_path: Path) -> Engine:
         cursor.execute("PRAGMA busy_timeout=5000")
         if str(db_path) != ":memory:":
             cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.close()
 
     return engine
@@ -51,4 +52,12 @@ def init_db(engine: Engine) -> None:
         conn.exec_driver_sql(
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_series_media_folder "
             "ON series (media_type, folder_name)"
+        )
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_blocklist_release_title "
+            "ON blocklist (release_title)"
+        )
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_import_history_imported_at "
+            "ON import_history (imported_at)"
         )

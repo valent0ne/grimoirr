@@ -257,7 +257,7 @@ class GrimoirrRepository:
             values["status"] = patch.status.value
         if patch.profile_id is not None:
             values["profile_id"] = patch.profile_id
-        if patch.total_volumes is not None:
+        if "total_volumes" in patch.model_fields_set:
             values["total_volumes"] = patch.total_volumes
         if patch.folder_name is not None:
             values["folder_name"] = sanitize_folder_name(patch.folder_name)
@@ -304,6 +304,46 @@ class GrimoirrRepository:
                 )
             ).one()
             return OwnedVolume.model_validate(row)
+
+    def add_owned_volumes_bulk(self, volumes: list[OwnedVolume]) -> int:
+        if not volumes:
+            return 0
+        with self._session_factory() as session:
+            for volume in volumes:
+                stmt = (
+                    sqlite_insert(OwnedVolumeTable)
+                    .values(
+                        series_id=volume.series_id,
+                        volume_label=volume.volume_label,
+                        filename=volume.filename,
+                        archive_format=volume.archive_format.value,
+                        edition_tier=volume.edition_tier.value,
+                        score=volume.score,
+                        size_bytes=volume.size_bytes,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=["series_id", "filename"],
+                        set_={
+                            "volume_label": volume.volume_label,
+                            "archive_format": volume.archive_format.value,
+                            "edition_tier": volume.edition_tier.value,
+                            "score": volume.score,
+                            "size_bytes": volume.size_bytes,
+                        },
+                    )
+                )
+                session.execute(stmt)
+            session.commit()
+        return len(volumes)
+
+    def prune_owned_volumes(self, series_id: int, keep_filenames: set[str]) -> int:
+        with self._session_factory() as session:
+            stmt = delete(OwnedVolumeTable).where(OwnedVolumeTable.series_id == series_id)
+            if keep_filenames:
+                stmt = stmt.where(OwnedVolumeTable.filename.not_in(keep_filenames))
+            res = session.execute(stmt)
+            session.commit()
+            return int(res.rowcount or 0)
 
     def is_blocklisted(self, release_title: str, series_id: int | None = None) -> bool:
         with self._session_factory() as session:
@@ -359,9 +399,13 @@ class GrimoirrRepository:
             rows = session.scalars(stmt).all()
             return [OwnedVolume.model_validate(row) for row in rows]
 
-    def list_blocklist(self) -> list[BlocklistEntry]:
+    def list_blocklist(self, limit: int = 200) -> list[BlocklistEntry]:
         with self._session_factory() as session:
-            stmt = select(BlocklistTable).order_by(BlocklistTable.created_at.desc())
+            stmt = (
+                select(BlocklistTable)
+                .order_by(BlocklistTable.created_at.desc())
+                .limit(limit)
+            )
             rows = session.scalars(stmt).all()
             return [BlocklistEntry.model_validate(row) for row in rows]
 

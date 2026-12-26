@@ -76,7 +76,7 @@ class BlocklistTable(Base):
     series_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("series.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    release_title: Mapped[str] = mapped_column(String(500), nullable=False)
+    release_title: Mapped[str] = mapped_column(String(500), nullable=False, index=True)
     protocol: Mapped[str] = mapped_column(String(16), nullable=False)
     reason: Mapped[str] = mapped_column(String(300), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
@@ -91,7 +91,7 @@ class QueueItemTable(Base):
     )
     client: Mapped[str] = mapped_column(String(24), nullable=False)
     external_id: Mapped[str] = mapped_column(String(120), nullable=False)
-    release_title: Mapped[str] = mapped_column(String(500), nullable=False)
+    release_title: Mapped[str] = mapped_column(String(500), nullable=False, index=True)
     state: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
@@ -106,4 +106,6 @@ class ImportHistoryTable(Base):
     filename: Mapped[str] = mapped_column(String(500), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    imported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )

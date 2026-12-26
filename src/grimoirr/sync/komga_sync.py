@@ -62,6 +62,8 @@ class KomgaSyncService:
             return result
 
         existing_names = {vol.filename for vol in self._repo.list_owned_volumes(series_id)}
+        discovered_names: set[str] = set()
+        new_volumes: list[OwnedVolume] = []
         for entry in sorted(series_dir.iterdir()):
             if (
                 entry.is_symlink()
@@ -70,6 +72,7 @@ class KomgaSyncService:
             ):
                 continue
             result.discovered += 1
+            discovered_names.add(entry.name)
             if entry.name in existing_names:
                 continue
             val = self._validator.validate(entry)
@@ -84,7 +87,7 @@ class KomgaSyncService:
                 profile,
             )
             label = format_volume_label(scored.parsed.volumes, entry.name)
-            self._repo.add_owned_volume(
+            new_volumes.append(
                 OwnedVolume(
                     series_id=series_id,
                     volume_label=label,
@@ -95,5 +98,7 @@ class KomgaSyncService:
                     size_bytes=val.size_bytes,
                 )
             )
-            result.added += 1
+        if new_volumes:
+            result.added = self._repo.add_owned_volumes_bulk(new_volumes)
+        self._repo.prune_owned_volumes(series_id, discovered_names)
         return result
