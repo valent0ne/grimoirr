@@ -407,3 +407,9 @@ def test_scheduler_skips_processed_download_and_prefilters_complete_wanted(
     repo.update_series_status(series.id, SeriesStatus.WANTED)
     asyncio.run(sched.run_wanted_search(prowlarr_client=FakeProwlarr()))
     assert search_calls == []
+
+    # notify_download_started immediately wakes idle import event
+    assert not sched._import_wake.is_set()
+    sched.notify_download_started()
+    assert sched._import_wake.is_set()
+    assert sched._idle_import_mode is False

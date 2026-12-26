@@ -245,8 +245,11 @@ async function apiWithHeaders(path, opts = {}) {
 function formatDate(iso) {
   if (!iso) return "—";
   let raw = String(iso).trim();
-  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw)) {
-    raw = raw.replace(" ", "T") + "Z";
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(raw)) {
+    raw = raw.replace(" ", "T");
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw)) {
+    raw += "Z";
   }
   const d = new Date(raw);
   return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
@@ -462,7 +465,7 @@ async function loadDownloadsSection() {
                 <td><span class="progress-cell"><span class="progress-track"><span class="progress-fill" style="width:${pct}%"></span></span>${Math.round(pct)}%</span></td>
                 <td>${escapeHtml(d.size)}</td>
                 <td>${escapeHtml([rateStr, peerStr].filter(Boolean).join(" · "))}</td>
-                <td><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${pct}" aria-label="Delete ${escapeHtml(d.name)}">Delete</button></td>
+                <td><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${pct}" aria-label="Delete ${escapeHtml(d.name)}">${ICONS.remove}<span>Delete</span></button></td>
               </tr>`;
             })
             .join("")}</tbody></table>`
@@ -735,27 +738,27 @@ if (searchModalEl) {
     const grabBtn = ev.target.closest('button[data-modal-action="grab"]');
     if (!grabBtn) return;
     const sid = Number(grabBtn.dataset.id);
-    grabBtn.disabled = true;
-    try {
-      await api(`/api/v1/series/${sid}/grab`, {
-        method: "POST",
-        body: JSON.stringify({
-          guid: grabBtn.dataset.guid,
-          indexer_id: Number(grabBtn.dataset.indexerId),
-          title: grabBtn.dataset.title,
-          protocol: grabBtn.dataset.protocol || "usenet",
-        }),
-      });
-      showToast(`Grabbed "${grabBtn.dataset.title}" — marked downloading.`, "success");
-      closeSearchModal();
-      await loadSeries();
-      if (currentDetailSeriesId === sid) {
-        await openSeriesDetail(sid, { updateHash: false, preserveScroll: true });
+    await withButtonSpinner(grabBtn, async () => {
+      try {
+        await api(`/api/v1/series/${sid}/grab`, {
+          method: "POST",
+          body: JSON.stringify({
+            guid: grabBtn.dataset.guid,
+            indexer_id: Number(grabBtn.dataset.indexerId),
+            title: grabBtn.dataset.title,
+            protocol: grabBtn.dataset.protocol || "usenet",
+          }),
+        });
+        showToast(`Grabbed "${grabBtn.dataset.title}" — marked downloading.`, "success");
+        closeSearchModal();
+        await loadSeries();
+        if (currentDetailSeriesId === sid) {
+          await openSeriesDetail(sid, { updateHash: false, preserveScroll: true });
+        }
+      } catch (err) {
+        showToast(`Grab failed: ${err.message}`, "error");
       }
-    } catch (err) {
-      showToast(`Grab failed: ${err.message}`, "error");
-      grabBtn.disabled = false;
-    }
+    });
   });
 }
 
@@ -1265,6 +1268,7 @@ function syncRouteFromHash() {
     if (activeTab !== "library") {
       document.querySelectorAll(".nav-item").forEach((b) => {
         const isLib = b.dataset.tab === "library";
+        b.classList.remove("parent-active");
         b.classList.toggle("active", isLib);
         b.setAttribute("aria-selected", String(isLib));
       });
@@ -1416,6 +1420,12 @@ async function handleSeriesAction(btn) {
 
 function renderPagination(container, { page, pageSize, total, onPageChange, onPageSizeChange }) {
   if (!container) return;
+  if (total === 0) {
+    container.innerHTML = "";
+    container.classList.add("hidden");
+    return;
+  }
+  container.classList.remove("hidden");
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(Math.max(1, page), totalPages);
   const start = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
@@ -1502,7 +1512,7 @@ async function loadBlocklist() {
       ? `<table><thead><tr><th>Release</th><th>Protocol</th><th>Reason</th><th>Created</th><th>Action</th></tr></thead><tbody>${blocklist
           .map(
             (b) =>
-              `<tr><td>${escapeHtml(b.release_title)}</td><td>${escapeHtml(b.protocol)}</td><td>${escapeHtml(b.reason)}</td><td>${escapeHtml(formatDate(b.created_at))}</td><td><button type="button" class="btn small danger" data-action="unblock" data-id="${b.id}">Delete</button></td></tr>`
+              `<tr><td>${escapeHtml(b.release_title)}</td><td>${escapeHtml(labelProtocol(b.protocol))}</td><td>${escapeHtml(b.reason)}</td><td>${escapeHtml(formatDate(b.created_at))}</td><td><button type="button" class="btn small danger" data-action="unblock" data-id="${b.id}">${ICONS.remove}<span>Delete</span></button></td></tr>`
           )
           .join("")}</tbody></table>`
       : `<p class="muted">Blocklist is empty.</p>`;
@@ -2120,7 +2130,15 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   const tabBtn = e.target.closest("button[data-detail-tab]");
   if (tabBtn && currentDetailData) {
     activeDetailFilesTab = tabBtn.dataset.detailTab;
-    renderSeriesDetail(currentDetailData);
+    e.currentTarget.querySelectorAll("button[data-detail-tab]").forEach((b) => {
+      const isAct = b.dataset.detailTab === activeDetailFilesTab;
+      b.classList.toggle("active", isAct);
+      b.setAttribute("aria-selected", String(isAct));
+    });
+    e.currentTarget.querySelectorAll("[data-detail-tabpanel]").forEach((p) => {
+      p.classList.toggle("hidden", p.dataset.detailTabpanel !== activeDetailFilesTab);
+    });
+    renderDetailBulkBar(currentDetailData);
     return;
   }
   const btn = e.target.closest("button[data-detail-action], button[data-action]");
@@ -2297,6 +2315,10 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
         "aria-label",
         `${nextMonitored ? "Unmonitor" : "Monitor"} Volume ${volNum}`
       );
+      if (currentDetailData && Array.isArray(currentDetailData.volumes)) {
+        const entry = currentDetailData.volumes.find((v) => v.volume_number === volNum);
+        if (entry) entry.monitored = nextMonitored;
+      }
       showToast(
         `Vol. ${String(volNum).padStart(2, "0")} ${nextMonitored ? "monitored" : "unmonitored"}.`,
         "success"
@@ -2334,9 +2356,18 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     return;
   }
   if (action === "bulk-clear") {
-    if (activeDetailFilesTab === "volumes") selectedVolumeNumbers.clear();
-    else selectedUnnumberedIds.clear();
-    if (currentDetailData) renderSeriesDetail(currentDetailData);
+    if (activeDetailFilesTab === "volumes") {
+      selectedVolumeNumbers.clear();
+      document.querySelectorAll("input[data-select-vol], #vol-select-all").forEach((cb) => {
+        cb.checked = false;
+      });
+    } else {
+      selectedUnnumberedIds.clear();
+      document.querySelectorAll("input[data-select-unnumbered], #unnumbered-select-all").forEach((cb) => {
+        cb.checked = false;
+      });
+    }
+    if (currentDetailData) renderDetailBulkBar(currentDetailData);
     return;
   }
   if (action === "bulk-monitor-on" || action === "bulk-monitor-off") {
@@ -2821,9 +2852,9 @@ document.getElementById("score-btn").addEventListener("click", async (e) => {
           return `<tr>
           <td class="${r.accepted ? "status-ok" : "status-bad"}">${r.accepted ? "ACCEPT" : "REJECT"}</td>
           <td><strong>${r.score}</strong></td>
-          <td>${escapeHtml(r.parsed.edition_tier)}</td>
+          <td>${escapeHtml(labelTier(r.parsed.edition_tier))}</td>
           <td>${r.parsed.volumes?.length ? escapeHtml(r.parsed.volumes.join(", ")) : "—"}</td>
-          <td>${escapeHtml(r.parsed.archive_format)}</td>
+          <td>${escapeHtml(labelFormat(r.parsed.archive_format))}</td>
           <td>${escapeHtml(r.candidate.title)}</td>
           <td class="muted">${escapeHtml(notes)}</td>
         </tr>`;

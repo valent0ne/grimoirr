@@ -53,7 +53,9 @@ class SeriesTable(Base):
     end_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     publication_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
     genres: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
@@ -87,7 +89,9 @@ class BlocklistTable(Base):
     release_title: Mapped[str] = mapped_column(String(500), nullable=False, index=True)
     protocol: Mapped[str] = mapped_column(String(16), nullable=False)
     reason: Mapped[str] = mapped_column(String(300), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )
 
 
 class QueueItemTable(Base):
@@ -101,7 +105,9 @@ class QueueItemTable(Base):
     external_id: Mapped[str] = mapped_column(String(120), nullable=False)
     release_title: Mapped[str] = mapped_column(String(500), nullable=False, index=True)
     state: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )
 
 
 class ImportHistoryTable(Base):

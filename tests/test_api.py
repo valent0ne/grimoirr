@@ -1326,3 +1326,36 @@ def test_bulk_monitor_and_bulk_delete_volumes(tmp_path: Path) -> None:
         assert not f2.exists()
         assert client.get(f"/api/v1/series/{sid}/volumes").json() == []
 
+
+def test_cjk_title_variants_and_folder_rename_cover_invalidation(tmp_path: Path) -> None:
+    from grimoirr.api.routes import _cover_missing_cache, _title_search_variants
+
+    # Combining diacritics stripped while CJK characters are preserved
+    assert "Nausicaa of the Valley of the Wind" in _title_search_variants(
+        "Nausicaä of the Valley of the Wind"
+    )
+    cjk_variants = _title_search_variants("名探偵コナン 2024")
+    assert cjk_variants[0] == "名探偵コナン 2024"
+    assert "2024" not in cjk_variants
+
+    # Renaming folder_name clears negative cover cache entry
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "rename.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+    )
+    with TestClient(create_app(settings)) as client:
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "RenameMe",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        sid = s["id"]
+        assert client.get(f"/api/v1/series/{sid}/cover").status_code == 404
+        assert (str(settings.db_path), sid) in _cover_missing_cache
+        client.patch(f"/api/v1/series/{sid}", json={"folder_name": "RenameMe New"})
+        assert (str(settings.db_path), sid) not in _cover_missing_cache
+

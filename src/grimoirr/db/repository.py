@@ -471,6 +471,29 @@ class GrimoirrRepository:
             session.commit()
             return True
 
+    def set_volumes_monitored_bulk(
+        self, series_id: int, volume_numbers: list[int], monitored: bool
+    ) -> int:
+        if not volume_numbers:
+            return 0
+        with self._session_factory() as session:
+            for vol_num in volume_numbers:
+                stmt = (
+                    sqlite_insert(VolumeMonitorTable)
+                    .values(
+                        series_id=series_id,
+                        volume_number=vol_num,
+                        monitored=monitored,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=["series_id", "volume_number"],
+                        set_={"monitored": monitored},
+                    )
+                )
+                session.execute(stmt)
+            session.commit()
+        return len(volume_numbers)
+
     def get_setting(self, key: str) -> str | None:
         with self._session_factory() as session:
             row = session.get(AppSettingTable, key)
@@ -516,7 +539,7 @@ class GrimoirrRepository:
         with self._session_factory() as session:
             stmt = (
                 select(BlocklistTable)
-                .order_by(BlocklistTable.created_at.desc())
+                .order_by(BlocklistTable.created_at.desc(), BlocklistTable.id.desc())
                 .limit(limit)
                 .offset(offset)
             )
@@ -551,7 +574,7 @@ class GrimoirrRepository:
             stmt = (
                 select(ImportHistoryTable, SeriesTable.title)
                 .outerjoin(SeriesTable, SeriesTable.id == ImportHistoryTable.series_id)
-                .order_by(ImportHistoryTable.imported_at.desc())
+                .order_by(ImportHistoryTable.imported_at.desc(), ImportHistoryTable.id.desc())
                 .limit(limit)
                 .offset(offset)
             )
