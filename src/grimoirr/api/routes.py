@@ -1,6 +1,8 @@
 """REST API endpoints for profiles, series, metadata, scoring, scanning, search, and scheduler."""
 
+import logging
 import os
+import stat
 import zipfile
 
 import httpx
@@ -38,12 +40,18 @@ from grimoirr.models import (
     VolumeMonitorUpdate,
 )
 from grimoirr.notifications import TelegramNotifier
-from grimoirr.scheduler import AutomationScheduler, SchedulerStatus, _matches_komga_library
+from grimoirr.scheduler import (
+    AutomationScheduler,
+    JobStatus,
+    SchedulerStatus,
+    _matches_komga_library,
+)
 from grimoirr.scoring import QualityScorer
 from grimoirr.sync.anilist_sync import AniListSyncResult, AniListSyncService
 from grimoirr.sync.komga_sync import KomgaSyncService
 
 router = APIRouter(prefix="/api/v1")
+logger = logging.getLogger(__name__)
 _scorer = QualityScorer()
 _ARCHIVE_SUFFIXES = frozenset({".cbz", ".cbr", ".pdf"})
 _IMAGE_MEDIA_TYPES = {
@@ -60,6 +68,14 @@ class ScoringPreviewRequest(BaseModel):
     profile_id: str
     candidates: list[ReleaseCandidate]
     expected_title: str | None = None
+
+
+class SchedulerJobUpdate(BaseModel):
+    enabled: bool
+
+
+class SchedulerSettingsUpdate(BaseModel):
+    remove_completed_torrents: bool
 
 
 class PathStatus(BaseModel):
@@ -454,6 +470,27 @@ async def sync_anilist(request: Request, payload: AniListSyncRequest) -> AniList
 @router.get("/scheduler/status", response_model=SchedulerStatus)
 def scheduler_status(request: Request) -> SchedulerStatus:
     return _scheduler(request).status()
+
+
+@router.patch("/scheduler/jobs/{job}", response_model=JobStatus)
+def update_scheduler_job(
+    request: Request, job: str, payload: SchedulerJobUpdate
+) -> JobStatus:
+    if job not in {"import", "watchdog", "search"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown scheduler job: {job}",
+        )
+    return _scheduler(request).set_job_enabled(job, payload.enabled)
+
+
+@router.patch("/scheduler/settings", response_model=SchedulerStatus)
+def update_scheduler_settings(
+    request: Request, payload: SchedulerSettingsUpdate
+) -> SchedulerStatus:
+    sched = _scheduler(request)
+    sched.set_remove_completed_torrents(payload.remove_completed_torrents)
+    return sched.status()
 
 
 @router.post("/scheduler/run/{job}")
@@ -935,35 +972,53 @@ def delete_series_volume(
         )
     if delete_file:
         cfg = _settings(request)
+        if "/" in vol.filename or "\\" in vol.filename or vol.filename in {"", ".", ".."}:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Invalid volume filename.",
+            )
         media_root = (
             cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
         ).resolve()
-        series_dir = (media_root / series.folder_name).resolve()
+        series_path = media_root / series.folder_name
+        if series_path.is_symlink():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Refusing to delete from symlinked series directory.",
+            )
+        series_dir = series_path.resolve()
         if not series_dir.is_relative_to(media_root) or series_dir == media_root:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Invalid series directory path.",
             )
-        target = series_dir / vol.filename
-        if target.is_symlink():
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Refusing to delete symlinked volume file.",
-            )
-        resolved_target = target.resolve()
-        if not resolved_target.is_relative_to(series_dir) or resolved_target == series_dir:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Volume filename escapes series directory.",
-            )
-        if resolved_target.is_file():
+        if series_dir.is_dir():
+            dir_fd: int | None = None
             try:
-                resolved_target.unlink()
+                dir_fd = os.open(series_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    st = os.lstat(vol.filename, dir_fd=dir_fd)
+                except FileNotFoundError:
+                    st = None
+                if st is not None:
+                    if stat.S_ISLNK(st.st_mode):
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            detail="Refusing to delete symlinked volume file.",
+                        )
+                    if stat.S_ISREG(st.st_mode):
+                        os.unlink(vol.filename, dir_fd=dir_fd)
+            except HTTPException:
+                raise
             except OSError as exc:
+                logger.warning("Failed to delete volume file id=%s: %s", volume_id, exc)
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=f"Failed to delete file from disk: {exc}",
+                    detail="Failed to delete file from disk.",
                 ) from None
+            finally:
+                if dir_fd is not None:
+                    os.close(dir_fd)
     repo.delete_owned_volume(series_id, volume_id)
 
 

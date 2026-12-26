@@ -7,6 +7,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from grimoirr.db.tables import (
+    AppSettingTable,
     BlocklistTable,
     ImportHistoryTable,
     OwnedVolumeTable,
@@ -450,6 +451,24 @@ class GrimoirrRepository:
             session.execute(stmt)
             session.commit()
             return True
+
+    def get_setting(self, key: str) -> str | None:
+        with self._session_factory() as session:
+            row = session.get(AppSettingTable, key)
+            return row.value if row is not None else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._session_factory() as session:
+            stmt = (
+                sqlite_insert(AppSettingTable)
+                .values(key=key, value=value)
+                .on_conflict_do_update(
+                    index_elements=["key"],
+                    set_={"value": value},
+                )
+            )
+            session.execute(stmt)
+            session.commit()
 
     def list_blocklist(self, limit: int = 200) -> list[BlocklistEntry]:
         with self._session_factory() as session:
