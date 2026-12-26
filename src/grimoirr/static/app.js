@@ -249,79 +249,88 @@ async function loadSystemTab() {
   const jobsEl = document.getElementById("scheduler-jobs-list");
   const intEl = document.getElementById("integrations-list");
   const pathsEl = document.getElementById("paths-list");
-  try {
-    const [statusData, downloads] = await Promise.all([
-      api("/api/v1/system/status"),
-      api("/api/v1/downloads"),
-    ]);
 
-    // Downloads
-    const dlRows = downloads.items || [];
-    const dlErr = (downloads.errors || []).length
-      ? `<p class="status-bad">${escapeHtml(downloads.errors.join(" | "))}</p>`
-      : "";
-    dlEl.innerHTML =
-      dlErr +
-      (dlRows.length
-        ? `<table><thead><tr><th>Client</th><th>Status</th><th>Progress</th><th>Size</th><th>Speed / Peers</th><th>Name</th><th>Action</th></tr></thead><tbody>${dlRows
-            .map((d) => {
-              const rateStr = d.rate_bps ? `${(d.rate_bps / 1024).toFixed(0)} KB/s` : "—";
-              const peerStr = d.peers != null ? `${d.peers}p` : "";
-              const bad = ["failed", "aborted"].includes(d.status.toLowerCase());
-              return `<tr>
-                <td>${escapeHtml(d.client)}</td>
-                <td class="${bad ? "status-bad" : ""}">${escapeHtml(d.status)}${d.fail_message ? `<div class="muted">${escapeHtml(d.fail_message)}</div>` : ""}</td>
-                <td><div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, Math.max(0, d.progress_pct))}%"></div></div> ${d.progress_pct}%</td>
-                <td>${escapeHtml(d.size)}</td>
-                <td>${escapeHtml([rateStr, peerStr].filter(Boolean).join(" · "))}</td>
-                <td>${escapeHtml(d.name)}</td>
-                <td><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${d.progress_pct}">Delete</button></td>
-              </tr>`;
-            })
-            .join("")}</tbody></table>`
-        : `<p class="muted">No active or failed downloads.</p>`);
+  const statusTask = (async () => {
+    try {
+      const statusData = await api("/api/v1/system/status");
 
-    // Scheduler jobs
-    const autoRemoveToggle = document.getElementById("auto-remove-torrents-toggle");
-    if (autoRemoveToggle) {
-      autoRemoveToggle.checked = Boolean(statusData.scheduler.remove_completed_torrents);
-    }
-    const jobs = statusData.scheduler.jobs || [];
-    jobsEl.innerHTML = `<table><thead><tr><th>Job</th><th>Schedule</th><th>Interval</th><th>State</th><th>Last Run</th><th>Last Result</th><th>Action</th></tr></thead><tbody>${jobs
-      .map(
-        (j) => {
+      // Scheduler jobs
+      const autoRemoveToggle = document.getElementById("auto-remove-torrents-toggle");
+      if (autoRemoveToggle) {
+        autoRemoveToggle.checked = Boolean(statusData.scheduler.remove_completed_torrents);
+      }
+      const jobs = statusData.scheduler.jobs || [];
+      jobsEl.innerHTML = `<table><thead><tr><th>Job</th><th>Schedule</th><th>Interval</th><th>State</th><th>Last Run</th><th>Last Result</th><th>Action</th></tr></thead><tbody>${jobs
+        .map((j) => {
           const isEnabled = j.enabled !== false;
           return `<tr>
-        <td><strong>${escapeHtml(j.name)}</strong></td>
-        <td><button type="button" class="btn small ${isEnabled ? "job-toggle-on" : "job-toggle-off"}" data-toggle-job="${escapeHtml(j.name)}" data-enabled="${isEnabled ? "true" : "false"}" aria-pressed="${isEnabled ? "true" : "false"}">${isEnabled ? "Enabled" : "Paused"}</button></td>
-        <td>${Math.round(j.interval_seconds / 60)}m</td>
-        <td>${j.running ? "Running" : "Idle"}</td>
-        <td>${escapeHtml(formatDate(j.last_run))}</td>
-        <td class="${j.last_error ? "status-bad" : "muted"}">${escapeHtml(j.last_error || summarizeJobResult(j.name, j.last_result))}</td>
-        <td><button type="button" class="btn small" data-run-job="${escapeHtml(j.name)}"${j.running ? " disabled" : ""}>Run Now</button></td>
-      </tr>`;
-        }
-      )
-      .join("")}</tbody></table>`;
+          <td><strong>${escapeHtml(j.name)}</strong></td>
+          <td><button type="button" class="btn small ${isEnabled ? "job-toggle-on" : "job-toggle-off"}" data-toggle-job="${escapeHtml(j.name)}" data-enabled="${isEnabled ? "true" : "false"}" aria-pressed="${isEnabled ? "true" : "false"}">${isEnabled ? "Enabled" : "Paused"}</button></td>
+          <td>${Math.round(j.interval_seconds / 60)}m</td>
+          <td>${j.running ? "Running" : "Idle"}</td>
+          <td>${escapeHtml(formatDate(j.last_run))}</td>
+          <td class="${j.last_error ? "status-bad" : "muted"}">${escapeHtml(j.last_error || summarizeJobResult(j.name, j.last_result))}</td>
+          <td><button type="button" class="btn small" data-run-job="${escapeHtml(j.name)}"${j.running ? " disabled" : ""}>Run Now</button></td>
+        </tr>`;
+        })
+        .join("")}</tbody></table>`;
 
-    // Integrations
-    intEl.innerHTML = Object.entries(statusData.integrations)
-      .map(
-        ([name, ok]) =>
-          `<div class="status-pill ${ok ? "health-online" : "health-offline"}"><span>${escapeHtml(name)}</span><strong>${ok ? "configured" : "unset"}</strong></div>`
-      )
-      .join("");
+      // Integrations
+      intEl.innerHTML = Object.entries(statusData.integrations)
+        .map(
+          ([name, ok]) =>
+            `<div class="status-pill ${ok ? "health-online" : "health-offline"}"><span>${escapeHtml(name)}</span><strong>${ok ? "configured" : "unset"}</strong></div>`
+        )
+        .join("");
 
-    // Paths
-    pathsEl.innerHTML = `<table><thead><tr><th>Setting</th><th>Path</th><th>Exists</th></tr></thead><tbody>${statusData.paths
-      .map(
-        (p) =>
-          `<tr><td>${escapeHtml(p.name)}</td><td><code>${escapeHtml(p.path)}</code></td><td class="${p.exists ? "status-ok" : "status-bad"}">${p.exists ? "yes" : "no"}</td></tr>`
-      )
-      .join("")}</tbody></table>`;
-  } catch (err) {
-    showToast(`Failed to load system status: ${err.message}`, "error");
-  }
+      // Paths
+      pathsEl.innerHTML = `<table><thead><tr><th>Setting</th><th>Path</th><th>Exists</th></tr></thead><tbody>${statusData.paths
+        .map(
+          (p) =>
+            `<tr><td>${escapeHtml(p.name)}</td><td><code>${escapeHtml(p.path)}</code></td><td class="${p.exists ? "status-ok" : "status-bad"}">${p.exists ? "yes" : "no"}</td></tr>`
+        )
+        .join("")}</tbody></table>`;
+    } catch (err) {
+      showToast(`Failed to load system status: ${err.message}`, "error");
+    }
+  })();
+
+  const downloadsTask = (async () => {
+    if (!dlEl.innerHTML.trim()) {
+      dlEl.innerHTML = `<p class="muted">Loading downloads…</p>`;
+    }
+    try {
+      const downloads = await api("/api/v1/downloads");
+      const dlRows = downloads.items || [];
+      const dlErr = (downloads.errors || []).length
+        ? `<p class="status-bad">${escapeHtml(downloads.errors.join(" | "))}</p>`
+        : "";
+      dlEl.innerHTML =
+        dlErr +
+        (dlRows.length
+          ? `<table><thead><tr><th>Client</th><th>Status</th><th>Progress</th><th>Size</th><th>Speed / Peers</th><th>Name</th><th>Action</th></tr></thead><tbody>${dlRows
+              .map((d) => {
+                const rateStr = d.rate_bps ? `${(d.rate_bps / 1024).toFixed(0)} KB/s` : "—";
+                const peerStr = d.peers != null ? `${d.peers}p` : "";
+                const bad = ["failed", "aborted"].includes(d.status.toLowerCase());
+                return `<tr>
+                  <td>${escapeHtml(d.client)}</td>
+                  <td class="${bad ? "status-bad" : ""}">${escapeHtml(d.status)}${d.fail_message ? `<div class="muted">${escapeHtml(d.fail_message)}</div>` : ""}</td>
+                  <td><div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, Math.max(0, d.progress_pct))}%"></div></div> ${d.progress_pct}%</td>
+                  <td>${escapeHtml(d.size)}</td>
+                  <td>${escapeHtml([rateStr, peerStr].filter(Boolean).join(" · "))}</td>
+                  <td>${escapeHtml(d.name)}</td>
+                  <td><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${d.progress_pct}">Delete</button></td>
+                </tr>`;
+              })
+              .join("")}</tbody></table>`
+          : `<p class="muted">No active or failed downloads.</p>`);
+    } catch (err) {
+      dlEl.innerHTML = `<p class="status-bad">Could not load downloads: ${escapeHtml(err.message)}</p>`;
+    }
+  })();
+
+  await Promise.allSettled([statusTask, downloadsTask]);
 }
 
 function renderProfiles() {
