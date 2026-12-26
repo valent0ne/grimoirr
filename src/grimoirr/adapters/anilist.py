@@ -1,10 +1,16 @@
 """AniList GraphQL async client for manga metadata and wanted-list sync."""
 
+import html
+import re
+
 import httpx
 
 from grimoirr.models import MediaType, MetadataMatch
 
 ANILIST_GRAPHQL_URL = "https://graphql.anilist.co"
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
+_AUTHOR_ROLE_KEYS = ("story", "art", "original creator", "author", "writer")
 
 _SEARCH_QUERY = """
 query ($search: String!) {
@@ -15,6 +21,12 @@ query ($search: String!) {
       volumes
       title { english romaji native }
       startDate { year }
+      endDate { year }
+      description(asHtml: false)
+      genres
+      staff(perPage: 6, sort: RELEVANCE) {
+        edges { role node { name { full } } }
+      }
       coverImage { large }
     }
   }
@@ -33,6 +45,12 @@ query ($userId: Int!, $statuses: [MediaListStatus]) {
           volumes
           title { english romaji native }
           startDate { year }
+          endDate { year }
+          description(asHtml: false)
+          genres
+          staff(perPage: 6, sort: RELEVANCE) {
+            edges { role node { name { full } } }
+          }
           coverImage { large }
         }
       }
@@ -98,20 +116,61 @@ class AniListClient:
         return data
 
     @staticmethod
+    def _clean_synopsis(raw: object) -> str | None:
+        if not raw or not isinstance(raw, str):
+            return None
+        text = html.unescape(_HTML_TAG_RE.sub(" ", raw))
+        text = _WS_RE.sub(" ", text).strip()
+        return text[:1500] if text else None
+
+    @staticmethod
+    def _extract_authors(item: dict) -> str | None:
+        edges = ((item.get("staff") or {}).get("edges")) or []
+        preferred: list[str] = []
+        fallback: list[str] = []
+        seen: set[str] = set()
+        for edge in edges:
+            name = ((edge.get("node") or {}).get("name") or {}).get("full")
+            if not name or not isinstance(name, str):
+                continue
+            cleaned = name.strip()
+            if not cleaned or cleaned in seen:
+                continue
+            seen.add(cleaned)
+            role = str(edge.get("role") or "").lower()
+            if any(k in role for k in _AUTHOR_ROLE_KEYS):
+                preferred.append(cleaned)
+            fallback.append(cleaned)
+        picked = preferred[:3] if preferred else fallback[:3]
+        return ", ".join(picked) if picked else None
+
+    @staticmethod
     def _to_match(item: dict) -> MetadataMatch:
         title_obj = item.get("title") or {}
         title = str(
             title_obj.get("english") or title_obj.get("romaji") or title_obj.get("native") or ""
         )
         start_date = item.get("startDate") or {}
+        end_date = item.get("endDate") or {}
         cover = item.get("coverImage") or {}
+        raw_genres = item.get("genres") or []
+        genres = ", ".join(str(g) for g in raw_genres[:6] if g) or None
+        start_year = start_date.get("year")
+        end_year = end_date.get("year")
+        pub_status = item.get("status")
         return MetadataMatch(
             provider="anilist",
             external_id=str(item["id"]),
             title=title,
             media_type=MediaType.MANGA,
-            year=start_date.get("year"),
+            year=start_year,
             volume_count=item.get("volumes"),
-            status=item.get("status"),
+            status=pub_status,
             cover_url=cover.get("large"),
+            synopsis=AniListClient._clean_synopsis(item.get("description")),
+            authors=AniListClient._extract_authors(item),
+            start_year=start_year,
+            end_year=end_year,
+            publication_status=pub_status,
+            genres=genres,
         )

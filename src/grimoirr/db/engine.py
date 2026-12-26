@@ -62,5 +62,16 @@ def init_db(engine: Engine) -> None:
             "ON import_history (imported_at)"
         )
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(series)").fetchall()}
-        if "cover_url" not in cols:
-            conn.exec_driver_sql("ALTER TABLE series ADD COLUMN cover_url VARCHAR(1000)")
+        migrations = {
+            "cover_url": "VARCHAR(1000)",
+            "synopsis": "TEXT",
+            "authors": "VARCHAR(300)",
+            "publisher": "VARCHAR(120)",
+            "start_year": "INTEGER",
+            "end_year": "INTEGER",
+            "publication_status": "VARCHAR(40)",
+            "genres": "VARCHAR(300)",
+        }
+        for col_name, col_type in migrations.items():
+            if col_name not in cols:
+                conn.exec_driver_sql(f"ALTER TABLE series ADD COLUMN {col_name} {col_type}")

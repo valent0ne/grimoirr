@@ -166,6 +166,13 @@ class MetadataMatch(BaseModel):
     volume_count: int | None = None
     status: str | None = None
     cover_url: str | None = None
+    synopsis: str | None = None
+    authors: str | None = None
+    publisher: str | None = None
+    start_year: int | None = None
+    end_year: int | None = None
+    publication_status: str | None = None
+    genres: str | None = None
 
 
 class OwnedVolume(BaseModel):
@@ -222,6 +229,13 @@ class SeriesCreate(BaseModel):
     status: SeriesStatus = SeriesStatus.WANTED
     folder_name: str | None = None
     cover_url: str | None = None
+    synopsis: str | None = None
+    authors: str | None = None
+    publisher: str | None = None
+    start_year: int | None = None
+    end_year: int | None = None
+    publication_status: str | None = None
+    genres: str | None = None
 
     @field_validator("title")
     @classmethod
@@ -268,6 +282,15 @@ class SeriesUpdate(BaseModel):
     total_volumes: int | None = Field(default=None, ge=1)
     folder_name: str | None = None
     cover_url: str | None = None
+    external_provider: str | None = None
+    external_id: str | None = None
+    synopsis: str | None = None
+    authors: str | None = None
+    publisher: str | None = None
+    start_year: int | None = None
+    end_year: int | None = None
+    publication_status: str | None = None
+    genres: str | None = None
 
     @field_validator("folder_name")
     @classmethod
@@ -296,6 +319,13 @@ class SeriesResponse(BaseModel):
     status: SeriesStatus
     folder_name: str
     cover_url: str | None = None
+    synopsis: str | None = None
+    authors: str | None = None
+    publisher: str | None = None
+    start_year: int | None = None
+    end_year: int | None = None
+    publication_status: str | None = None
+    genres: str | None = None
     created_at: datetime
     updated_at: datetime
 
