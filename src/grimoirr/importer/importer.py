@@ -254,6 +254,7 @@ class ArchiveImporter:
                         report.skipped_files.append(filename)
                         continue
 
+                    os.chmod(tmp_path, 0o644)
                     os.replace(tmp_path, dst_file)
                     tmp_path = None
                 except ValueError as exc:
