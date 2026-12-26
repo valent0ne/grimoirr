@@ -19,8 +19,36 @@ const ICONS = {
   bookmarkOn: `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
   bookmarkOff: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
   metadata: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`,
+  spinner: `<svg class="spin" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`,
   back: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>`,
 };
+
+async function withButtonSpinner(btn, fn) {
+  if (!btn) return fn();
+  const original = btn.innerHTML;
+  const svg = btn.querySelector("svg");
+  if (svg) {
+    svg.outerHTML = ICONS.spinner;
+  } else {
+    btn.innerHTML = ICONS.spinner;
+  }
+  btn.disabled = true;
+  try {
+    return await fn();
+  } finally {
+    if (btn.isConnected) {
+      btn.innerHTML = original;
+      btn.disabled = false;
+    }
+  }
+}
+
+function showDrawerLoading(drawer, text) {
+  if (!drawer) return;
+  drawer.dataset.mode = "loading";
+  drawer.classList.remove("hidden");
+  drawer.innerHTML = `<div class="loading-row">${ICONS.spinner}<span>${escapeHtml(text)}</span></div>`;
+}
 
 function isSeriesMonitored(status) {
   return status === "wanted" || status === "downloading";
@@ -439,7 +467,6 @@ function renderSeriesList() {
         </div>
         <div class="icon-actions" role="group" aria-label="Actions for ${escapeHtml(s.title)}">
           <button type="button" class="btn icon-btn" data-action="search" data-id="${s.id}" title="Search releases" aria-label="Search releases">${ICONS.search}</button>
-          <button type="button" class="btn icon-btn" data-action="open-detail" data-id="${s.id}" title="Series details &amp; volumes" aria-label="Series details and volumes">${ICONS.volumes}</button>
           <button type="button" class="btn icon-btn" data-action="scan" data-id="${s.id}" title="Scan folder" aria-label="Scan folder">${ICONS.scan}</button>
           <button type="button" class="btn icon-btn" data-action="edit" data-id="${s.id}" title="Edit series" aria-label="Edit series">${ICONS.edit}</button>
           <button type="button" class="btn icon-btn danger" data-action="remove" data-id="${s.id}" data-title="${escapeHtml(s.title)}" title="Remove series" aria-label="Remove series">${ICONS.remove}</button>
@@ -1060,15 +1087,17 @@ async function handleSeriesAction(btn) {
     return;
   }
   if (action === "search") {
-    btn.disabled = true;
-    try {
-      const results = await api(`/api/v1/series/${id}/search`, { method: "POST" });
-      renderSearchDrawer(id, drawer, results, false);
-    } catch (err) {
-      showToast(`Search failed: ${err.message}`, "error");
-    } finally {
-      btn.disabled = false;
-    }
+    showDrawerLoading(drawer, "Searching Prowlarr…");
+    await withButtonSpinner(btn, async () => {
+      try {
+        const results = await api(`/api/v1/series/${id}/search`, { method: "POST" });
+        renderSearchDrawer(id, drawer, results, false);
+        if (!results.length) showToast("No releases found.", "info");
+      } catch (err) {
+        drawer.classList.add("hidden");
+        showToast(`Search failed: ${err.message}`, "error");
+      }
+    });
     return;
   }
   if (action === "grab") {
@@ -1657,63 +1686,69 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     return;
   }
   if (action === "refresh-metadata") {
-    btn.disabled = true;
-    try {
-      await api(`/api/v1/series/${id}/metadata/refresh`, { method: "POST" });
-      showToast("Metadata refreshed.", "success");
-      await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
-    } catch (err) {
-      showToast(`Metadata refresh failed: ${err.message}`, "error");
-      btn.disabled = false;
-    }
+    await withButtonSpinner(btn, async () => {
+      try {
+        await api(`/api/v1/series/${id}/metadata/refresh`, { method: "POST" });
+        showToast("Metadata refreshed.", "success");
+        await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
+      } catch (err) {
+        showToast(`Metadata refresh failed: ${err.message}`, "error");
+      }
+    });
     return;
   }
   if (action === "scan") {
-    btn.disabled = true;
-    try {
-      const res = await api(`/api/v1/series/${id}/scan`, { method: "POST" });
-      showToast(
-        `Scan complete: ${res.scanned_files} found, ${res.added_files} added (${res.total_volumes_owned} total).`,
-        "success"
-      );
-      await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
-    } catch (err) {
-      showToast(`Scan failed: ${err.message}`, "error");
-      btn.disabled = false;
-    }
+    await withButtonSpinner(btn, async () => {
+      try {
+        const res = await api(`/api/v1/series/${id}/scan`, { method: "POST" });
+        showToast(
+          `Scan complete: ${res.scanned_files} found, ${res.added_files} added (${res.total_volumes_owned} total).`,
+          "success"
+        );
+        await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
+      } catch (err) {
+        showToast(`Scan failed: ${err.message}`, "error");
+      }
+    });
     return;
   }
   if (action === "search") {
-    btn.disabled = true;
-    try {
-      const results = await api(`/api/v1/series/${id}/search`, { method: "POST" });
-      const drawer = document.getElementById("detail-search-drawer");
-      if (drawer) renderSearchDrawer(id, drawer, results, false, "Results");
-    } catch (err) {
-      showToast(`Search failed: ${err.message}`, "error");
-    } finally {
-      btn.disabled = false;
-    }
+    const drawer = document.getElementById("detail-search-drawer");
+    showDrawerLoading(drawer, "Searching Prowlarr…");
+    if (drawer) drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    await withButtonSpinner(btn, async () => {
+      try {
+        const results = await api(`/api/v1/series/${id}/search`, { method: "POST" });
+        if (drawer) renderSearchDrawer(id, drawer, results, false, "Results");
+        if (!results.length) showToast("No releases found.", "info");
+      } catch (err) {
+        if (drawer) drawer.classList.add("hidden");
+        showToast(`Search failed: ${err.message}`, "error");
+      }
+    });
     return;
   }
   if (action === "search-volume") {
     const volNum = Number(btn.dataset.volumeNumber);
     const pad = String(volNum).padStart(2, "0");
-    btn.disabled = true;
-    try {
-      const results = await api(`/api/v1/series/${id}/search?volume=${volNum}`, {
-        method: "POST",
-      });
-      const drawer = document.getElementById("detail-search-drawer");
-      if (drawer) {
-        renderSearchDrawer(id, drawer, results, false, `Vol. ${pad} Results`);
-        drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const drawer = document.getElementById("detail-search-drawer");
+    showDrawerLoading(drawer, `Searching Prowlarr for Vol. ${pad}…`);
+    if (drawer) drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    await withButtonSpinner(btn, async () => {
+      try {
+        const results = await api(`/api/v1/series/${id}/search?volume=${volNum}`, {
+          method: "POST",
+        });
+        if (drawer) {
+          renderSearchDrawer(id, drawer, results, false, `Vol. ${pad} Results`);
+          drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        if (!results.length) showToast(`No releases found for Vol. ${pad}.`, "info");
+      } catch (err) {
+        if (drawer) drawer.classList.add("hidden");
+        showToast(`Search failed: ${err.message}`, "error");
       }
-    } catch (err) {
-      showToast(`Search failed: ${err.message}`, "error");
-    } finally {
-      btn.disabled = false;
-    }
+    });
     return;
   }
   if (action === "remove") {
