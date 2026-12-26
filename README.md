@@ -54,16 +54,31 @@ uv run pytest -v
 
 ```bash
 uv run grimoirr version
+uv run grimoirr doctor
+uv run grimoirr series-list
 uv run grimoirr serve --host 0.0.0.0 --port 8787
 ```
 
-### REST API (M1 Endpoints)
+### Docker
+
+```bash
+cp .env.example .env
+docker build -t grimoirr:latest .
+docker run -d --name grimoirr -p 8787:8787 --env-file .env -v ./data:/app/data grimoirr:latest
+```
+
+Open `http://localhost:8787/` for the built-in dark-mode Web UI (**Library & Wanted**, **Scoring Preview**, **History & Blocklist**, **Quality Profiles**).
+
+### REST API
 
 - `GET /api/v1/health` — service health and version
 - `GET /api/v1/profiles` — list quality profiles (`comics-collected-default`, `manga-tankobon-default`)
 - `GET /api/v1/series` — list tracked series
 - `POST /api/v1/series` — add a comic or manga series
 - `DELETE /api/v1/series/{series_id}` — remove a tracked series
+- `GET /api/v1/series/{series_id}/volumes` — list owned volumes for a series
+- `GET /api/v1/history` — list recent imports
+- `GET /api/v1/blocklist` — list blocklisted releases
 - `POST /api/v1/scoring/preview` — parse, reject/accept, and score candidate release titles against a profile
 
 ## Configuration

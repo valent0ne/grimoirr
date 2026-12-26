@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Grimoirr — Volume-First Comics &amp; Manga</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">G</span>
+        <div>
+          <h1>Grimoirr</h1>
+          <p class="subtitle">Volume-first comics &amp; manga automation</p>
+        </div>
+      </div>
+      <span id="version-badge" class="badge">v0.1.0</span>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="library">Library &amp; Wanted</button>
+      <button class="tab" data-tab="scoring">Scoring Preview</button>
+      <button class="tab" data-tab="history">History &amp; Blocklist</button>
+      <button class="tab" data-tab="profiles">Quality Profiles</button>
+    </nav>
+
+    <main class="container">
+      <section id="tab-library" class="panel active">
+        <div class="panel-head">
+          <div class="filters">
+            <button class="chip active" data-filter="all">All</button>
+            <button class="chip" data-filter="comics">Comics</button>
+            <button class="chip" data-filter="manga">Manga</button>
+          </div>
+          <button id="toggle-add-btn" class="btn primary">+ Add Series</button>
+        </div>
+
+        <form id="add-form" class="card hidden">
+          <h3>Add Series</h3>
+          <div class="form-grid">
+            <label>Title <input id="series-title" required placeholder="e.g. Saga" /></label>
+            <label>Type
+              <select id="series-type">
+                <option value="comics">Comics</option>
+                <option value="manga">Manga</option>
+              </select>
+            </label>
+            <label>Quality Profile
+              <select id="series-profile"></select>
+            </label>
+            <label>Total Volumes (optional)
+              <input id="series-vols" type="number" min="1" placeholder="e.g. 12" />
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn primary">Save</button>
+            <button type="button" id="cancel-add-btn" class="btn">Cancel</button>
+          </div>
+        </form>
+
+        <div id="series-list" class="grid"></div>
+      </section>
+
+      <section id="tab-scoring" class="panel">
+        <div class="card">
+          <h3>Test Release Scoring</h3>
+          <p class="muted">Paste one release title per line to inspect parsed edition tiers, format scores, and rejections.</p>
+          <div class="form-grid">
+            <label>Quality Profile
+              <select id="score-profile"></select>
+            </label>
+          </div>
+          <label>Candidate Titles
+            <textarea id="score-input" rows="5" placeholder="Example Omnibus (2024) (Digital).cbz&#10;Example #001 (2024).cbz&#10;Example Vol. 1 (2024).pdf"></textarea>
+          </label>
+          <div class="form-actions">
+            <button id="score-btn" class="btn primary">Score Candidates</button>
+          </div>
+        </div>
+        <div id="score-results"></div>
+      </section>
+
+      <section id="tab-history" class="panel">
+        <div class="card">
+          <h3>Recent Imports</h3>
+          <div id="history-list"></div>
+        </div>
+        <div class="card">
+          <h3>Blocklist</h3>
+          <div id="blocklist-list"></div>
+        </div>
+      </section>
+
+      <section id="tab-profiles" class="panel">
+        <div id="profiles-list" class="grid"></div>
+      </section>
+    </main>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

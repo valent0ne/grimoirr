@@ -2,15 +2,20 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import typer
 import uvicorn
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from grimoirr import __version__
 from grimoirr.api import router as api_router
 from grimoirr.config import GrimoirrSettings
 from grimoirr.db import GrimoirrRepository, create_session_factory, create_sqlite_engine, init_db
+
+_STATIC_DIR = Path(__file__).parent / "static"
 
 
 def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
@@ -31,6 +36,12 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
 
     application = FastAPI(title="Grimoirr", version=__version__, lifespan=lifespan)
     application.include_router(api_router)
+    if _STATIC_DIR.is_dir():
+        application.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+
+    @application.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(_STATIC_DIR / "index.html")
 
     @application.get("/api/v1/health")
     def health() -> dict[str, str]:
@@ -54,3 +65,38 @@ def serve(host: str = "0.0.0.0", port: int = 8787) -> None:
 def version() -> None:
     """Print the installed Grimoirr version."""
     typer.echo(__version__)
+
+
+@cli.command()
+def doctor() -> None:
+    """Print configured paths and integration readiness (never prints secrets)."""
+    cfg = GrimoirrSettings()
+    checks = {
+        "db_path": str(cfg.db_path),
+        "comics_root": str(cfg.comics_root),
+        "manga_root": str(cfg.manga_root),
+        "prowlarr": "configured" if cfg.prowlarr_url and cfg.prowlarr_api_key else "unset",
+        "sabnzbd": "configured" if cfg.sabnzbd_url and cfg.sabnzbd_api_key else "unset",
+        "transmission": "configured" if cfg.transmission_url else "unset",
+        "komga": "configured" if cfg.komga_url and cfg.komga_api_key else "unset",
+        "anilist": "configured" if cfg.anilist_token else "unset",
+        "comicvine": "configured" if cfg.comicvine_api_key else "unset",
+        "telegram": "configured"
+        if cfg.telegram_bot_token and cfg.telegram_chat_id
+        else "unset",
+    }
+    for key, val in checks.items():
+        typer.echo(f"{key}: {val}")
+
+
+@cli.command("series-list")
+def series_list() -> None:
+    """List tracked series from the configured SQLite database."""
+    cfg = GrimoirrSettings()
+    engine = create_sqlite_engine(cfg.db_path)
+    init_db(engine)
+    repo = GrimoirrRepository(create_session_factory(engine))
+    repo.seed_default_profiles()
+    for item in repo.list_series():
+        typer.echo(f"[{item.media_type.value}] {item.id}: {item.title} ({item.status.value})")
+    engine.dispose()

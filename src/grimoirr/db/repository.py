@@ -5,9 +5,17 @@ import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from grimoirr.db.tables import BlocklistTable, OwnedVolumeTable, QualityProfileTable, SeriesTable
+from grimoirr.db.tables import (
+    BlocklistTable,
+    ImportHistoryTable,
+    OwnedVolumeTable,
+    QualityProfileTable,
+    SeriesTable,
+)
 from grimoirr.models import (
+    BlocklistEntry,
     CustomFormatRule,
+    ImportHistoryEntry,
     MediaType,
     OwnedVolume,
     QualityProfile,
@@ -189,3 +197,53 @@ class GrimoirrRepository:
                 )
             )
             session.commit()
+
+    def find_series_by_external_id(self, provider: str, external_id: str) -> SeriesResponse | None:
+        with self._session_factory() as session:
+            stmt = select(SeriesTable).where(
+                SeriesTable.external_provider == provider,
+                SeriesTable.external_id == external_id,
+            )
+            row = session.scalars(stmt).first()
+            return SeriesResponse.model_validate(row) if row is not None else None
+
+    def list_owned_volumes(self, series_id: int) -> list[OwnedVolume]:
+        with self._session_factory() as session:
+            stmt = (
+                select(OwnedVolumeTable)
+                .where(OwnedVolumeTable.series_id == series_id)
+                .order_by(OwnedVolumeTable.filename)
+            )
+            rows = session.scalars(stmt).all()
+            return [OwnedVolume.model_validate(row) for row in rows]
+
+    def list_blocklist(self) -> list[BlocklistEntry]:
+        with self._session_factory() as session:
+            stmt = select(BlocklistTable).order_by(BlocklistTable.created_at.desc())
+            rows = session.scalars(stmt).all()
+            return [BlocklistEntry.model_validate(row) for row in rows]
+
+    def add_import_history(
+        self, series_id: int, filename: str, size_bytes: int, score: int
+    ) -> ImportHistoryEntry:
+        with self._session_factory() as session:
+            row = ImportHistoryTable(
+                series_id=series_id,
+                filename=filename,
+                size_bytes=size_bytes,
+                score=score,
+            )
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return ImportHistoryEntry.model_validate(row)
+
+    def list_import_history(self, limit: int = 100) -> list[ImportHistoryEntry]:
+        with self._session_factory() as session:
+            stmt = (
+                select(ImportHistoryTable)
+                .order_by(ImportHistoryTable.imported_at.desc())
+                .limit(limit)
+            )
+            rows = session.scalars(stmt).all()
+            return [ImportHistoryEntry.model_validate(row) for row in rows]
