@@ -1009,3 +1009,96 @@ def test_api_config_security_and_metadata_preserve(tmp_path: Path, monkeypatch) 
         assert ref.status_code == 200
         assert ref.json()["publisher"] == "Image"
         assert ref.json()["synopsis"] == "Existing synopsis"
+
+
+def test_contextual_and_bulk_metadata_refresh_and_brand_link(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import time
+
+    from grimoirr.models import MediaType, MetadataMatch
+
+    calls: list[str] = []
+
+    async def fake_anilist_search(self, query: str) -> list[MetadataMatch]:
+        calls.append(f"anilist:{query}")
+        return [
+            MetadataMatch(
+                provider="anilist",
+                external_id="101",
+                title=query,
+                media_type=MediaType.MANGA,
+                synopsis="Auto-populated synopsis",
+                authors="Test Author",
+                cover_url="https://cdn.example.com/cover.jpg",
+                volume_count=12,
+                start_year=2020,
+                publication_status="RELEASING",
+            )
+        ]
+
+    monkeypatch.setattr(
+        "grimoirr.adapters.anilist.AniListClient.search_manga",
+        fake_anilist_search,
+    )
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "meta.db",
+        auto_refresh_metadata=True,
+        metadata_refresh_delay_seconds=0.0,
+    )
+    with TestClient(create_app(settings)) as client:
+        # Brand home link exists in index.html
+        page = client.get("/")
+        assert page.status_code == 200
+        assert 'id="brand-home-link"' in page.text
+
+        # Manual add without metadata triggers contextual refresh
+        manual = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Auto Meta Manga",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        )
+        assert manual.status_code == 201
+        data = manual.json()
+        assert data["external_id"] == "101"
+        assert data["synopsis"] == "Auto-populated synopsis"
+        assert data["authors"] == "Test Author"
+        assert data["cover_url"] == "https://cdn.example.com/cover.jpg"
+        assert calls == ["anilist:Auto Meta Manga"]
+
+        # Adding with existing external_id skips provider lookup
+        calls.clear()
+        linked = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Already Linked",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "external_provider": "anilist",
+                "external_id": "101",
+            },
+        )
+        assert linked.status_code == 201
+        linked_id = linked.json()["id"]
+        assert calls == []
+
+        # Bulk refresh-all updates missing entries
+        res = client.post("/api/v1/metadata/refresh-all?only_missing=false")
+        assert res.status_code == 200
+        assert res.json() == {"queued": 2, "already_running": False}
+
+        # Allow background task to finish
+        for _ in range(20):
+            detail = client.get(f"/api/v1/series/{linked_id}")
+            if detail.status_code == 200 and detail.json()["series"]["synopsis"]:
+                break
+            time.sleep(0.05)
+
+        final = client.get(f"/api/v1/series/{linked_id}").json()["series"]
+        assert final["synopsis"] == "Auto-populated synopsis"
+        assert final["authors"] == "Test Author"
+

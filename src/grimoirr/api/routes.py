@@ -1,5 +1,6 @@
 """REST API endpoints for profiles, series, metadata, scoring, scanning, search, and scheduler."""
 
+import asyncio
 import ipaddress
 import logging
 import os
@@ -38,6 +39,7 @@ from grimoirr.models import (
     ImportHistoryEntry,
     MediaType,
     MetadataMatch,
+    MetadataRateLimitError,
     OwnedVolume,
     ProfileUpdate,
     QualityProfile,
@@ -442,8 +444,167 @@ def list_series(request: Request, media_type: MediaType | None = None) -> list[S
     return _repo(request).list_series(media_type=media_type)
 
 
+async def _fetch_metadata_matches(
+    cfg: GrimoirrSettings, series: SeriesResponse
+) -> list[MetadataMatch]:
+    if series.media_type == MediaType.MANGA:
+        token = cfg.anilist_token.get_secret_value() if cfg.anilist_token else None
+        return await AniListClient(access_token=token).search_manga(series.title)
+    if not cfg.comicvine_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="ComicVine API key is not configured.",
+        )
+    return await ComicVineClient(
+        cfg.comicvine_api_key.get_secret_value()
+    ).search_volumes(series.title)
+
+
+def _apply_metadata_match(
+    repo: GrimoirrRepository, series: SeriesResponse, matches: list[MetadataMatch]
+) -> SeriesResponse:
+    if not matches:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No metadata match found for '{series.title}'.",
+        )
+    if series.external_id:
+        chosen = next((m for m in matches if m.external_id == series.external_id), None)
+        if chosen is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Linked metadata ID '{series.external_id}' not found in search results.",
+            )
+    else:
+        chosen = matches[0]
+    patch_data: dict[str, object] = {}
+    for key, val in (
+        ("synopsis", chosen.synopsis),
+        ("authors", chosen.authors),
+        ("publisher", chosen.publisher),
+        ("start_year", chosen.start_year or chosen.year),
+        ("end_year", chosen.end_year),
+        ("publication_status", chosen.publication_status or chosen.status),
+        ("genres", chosen.genres),
+    ):
+        if val is not None:
+            patch_data[key] = val
+    if not series.external_provider:
+        patch_data["external_provider"] = chosen.provider
+    if not series.external_id:
+        patch_data["external_id"] = chosen.external_id
+    if not series.cover_url and chosen.cover_url:
+        patch_data["cover_url"] = chosen.cover_url
+    if series.total_volumes is None and chosen.volume_count:
+        patch_data["total_volumes"] = chosen.volume_count
+    updated = repo.update_series(series.id, SeriesUpdate.model_validate(patch_data))
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series.id}",
+        )
+    return updated
+
+
+async def _refresh_series_metadata_once(
+    repo: GrimoirrRepository, cfg: GrimoirrSettings, series: SeriesResponse
+) -> SeriesResponse | None:
+    if series.media_type == MediaType.COMICS and not cfg.comicvine_api_key:
+        return None
+    for attempt in range(2):
+        try:
+            matches = await _fetch_metadata_matches(cfg, series)
+            return _apply_metadata_match(repo, series, matches)
+        except MetadataRateLimitError as exc:
+            if attempt == 0:
+                logger.warning(
+                    "Metadata rate limit for '%s' (id=%d); sleeping %.1fs before retry",
+                    series.title,
+                    series.id,
+                    exc.retry_after,
+                )
+                await asyncio.sleep(exc.retry_after)
+                continue
+            logger.warning(
+                "Metadata refresh skipped after rate limit for '%s' (id=%d): %s",
+                series.title,
+                series.id,
+                exc,
+            )
+            return None
+        except HTTPException as exc:
+            logger.warning(
+                "Metadata refresh skipped for '%s' (id=%d): %s",
+                series.title,
+                series.id,
+                exc.detail,
+            )
+            return None
+        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+            logger.warning(
+                "Metadata refresh failed for '%s' (id=%d): %s",
+                series.title,
+                series.id,
+                exc,
+            )
+            return None
+    return None
+
+
+async def _run_metadata_refresh_batch(
+    repo: GrimoirrRepository, cfg: GrimoirrSettings, series_ids: list[int]
+) -> None:
+    refreshed = 0
+    failed = 0
+    skipped = 0
+    delay = max(0.0, float(cfg.metadata_refresh_delay_seconds))
+    for idx, sid in enumerate(series_ids):
+        series = repo.get_series(sid)
+        if series is None:
+            skipped += 1
+            continue
+        if series.media_type == MediaType.COMICS and not cfg.comicvine_api_key:
+            skipped += 1
+            continue
+        updated = await _refresh_series_metadata_once(repo, cfg, series)
+        if updated is not None:
+            refreshed += 1
+        else:
+            failed += 1
+        if idx < len(series_ids) - 1 and delay > 0:
+            await asyncio.sleep(delay)
+    logger.info(
+        "Metadata refresh-all finished: refreshed=%d failed=%d skipped=%d",
+        refreshed,
+        failed,
+        skipped,
+    )
+
+
+@router.post("/metadata/refresh-all")
+async def refresh_all_metadata(
+    request: Request,
+    only_missing: bool = Query(default=False),
+) -> dict[str, int | bool]:
+    existing_task = getattr(request.app.state, "metadata_refresh_task", None)
+    if existing_task is not None and not existing_task.done():
+        return {"queued": 0, "already_running": True}
+    repo = _repo(request)
+    cfg = _settings(request)
+    target_ids = [
+        s.id
+        for s in repo.list_series()
+        if not only_missing or (not s.synopsis and not s.external_id)
+    ]
+    if target_ids:
+        request.app.state.metadata_refresh_task = asyncio.create_task(
+            _run_metadata_refresh_batch(repo, cfg, target_ids)
+        )
+    return {"queued": len(target_ids), "already_running": False}
+
+
 @router.post("/series", response_model=SeriesResponse, status_code=status.HTTP_201_CREATED)
-def create_series(request: Request, payload: SeriesCreate) -> SeriesResponse:
+async def create_series(request: Request, payload: SeriesCreate) -> SeriesResponse:
     repo = _repo(request)
     profile = repo.get_profile(payload.profile_id)
     if profile is None:
@@ -460,12 +621,24 @@ def create_series(request: Request, payload: SeriesCreate) -> SeriesResponse:
             ),
         )
     try:
-        return repo.create_series(payload)
+        created = repo.create_series(payload)
     except IntegrityError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A series with that folder already exists for this media type.",
         ) from None
+    cfg = _settings(request)
+    if (
+        cfg.auto_refresh_metadata
+        and not created.external_id
+        and not created.synopsis
+        and not created.authors
+        and not created.publisher
+    ):
+        updated = await _refresh_series_metadata_once(repo, cfg, created)
+        if updated is not None:
+            return updated
+    return created
 
 
 @router.patch("/series/{series_id}", response_model=SeriesResponse)
@@ -1038,13 +1211,14 @@ def discover_library(request: Request) -> list[DiscoveredFolder]:
 
 
 @router.post("/library/import", response_model=LibraryImportResponse)
-def import_library_folders(
+async def import_library_folders(
     request: Request, payload: LibraryImportRequest
 ) -> LibraryImportResponse:
     repo = _repo(request)
     cfg = _settings(request)
     scanner = KomgaSyncService(repo, cfg.comics_root, cfg.manga_root)
     added: list[str] = []
+    added_ids: list[int] = []
     skipped: list[str] = []
     volumes_added = 0
     for item in payload.items:
@@ -1066,11 +1240,18 @@ def import_library_folders(
             skipped.append(item.folder_name)
             continue
         added.append(series.title)
+        added_ids.append(series.id)
         try:
             scan_res = scanner.scan_series(series.id)
             volumes_added += scan_res.added
         except (ValueError, OSError):
             pass
+    if cfg.auto_refresh_metadata and added_ids:
+        existing_task = getattr(request.app.state, "metadata_refresh_task", None)
+        if existing_task is None or existing_task.done():
+            request.app.state.metadata_refresh_task = asyncio.create_task(
+                _run_metadata_refresh_batch(repo, cfg, added_ids)
+            )
     return LibraryImportResponse(added=added, skipped=skipped, volumes_added=volumes_added)
 
 
@@ -1191,18 +1372,7 @@ async def refresh_series_metadata(request: Request, series_id: int) -> SeriesRes
         )
     cfg = _settings(request)
     try:
-        if series.media_type == MediaType.MANGA:
-            token = cfg.anilist_token.get_secret_value() if cfg.anilist_token else None
-            matches = await AniListClient(access_token=token).search_manga(series.title)
-        else:
-            if not cfg.comicvine_api_key:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="ComicVine API key is not configured.",
-                )
-            matches = await ComicVineClient(
-                cfg.comicvine_api_key.get_secret_value()
-            ).search_volumes(series.title)
+        matches = await _fetch_metadata_matches(cfg, series)
     except HTTPException:
         raise
     except httpx.TimeoutException:
@@ -1215,48 +1385,7 @@ async def refresh_series_metadata(request: Request, series_id: int) -> SeriesRes
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Metadata lookup failed: {exc}",
         ) from None
-
-    if not matches:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No metadata match found for '{series.title}'.",
-        )
-    if series.external_id:
-        chosen = next((m for m in matches if m.external_id == series.external_id), None)
-        if chosen is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Linked metadata ID '{series.external_id}' not found in search results.",
-            )
-    else:
-        chosen = matches[0]
-    patch_data: dict[str, object] = {}
-    for key, val in (
-        ("synopsis", chosen.synopsis),
-        ("authors", chosen.authors),
-        ("publisher", chosen.publisher),
-        ("start_year", chosen.start_year or chosen.year),
-        ("end_year", chosen.end_year),
-        ("publication_status", chosen.publication_status or chosen.status),
-        ("genres", chosen.genres),
-    ):
-        if val is not None:
-            patch_data[key] = val
-    if not series.external_provider:
-        patch_data["external_provider"] = chosen.provider
-    if not series.external_id:
-        patch_data["external_id"] = chosen.external_id
-    if not series.cover_url and chosen.cover_url:
-        patch_data["cover_url"] = chosen.cover_url
-    if series.total_volumes is None and chosen.volume_count:
-        patch_data["total_volumes"] = chosen.volume_count
-    updated = repo.update_series(series_id, SeriesUpdate.model_validate(patch_data))
-    if updated is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Series not found: {series_id}",
-        )
-    return updated
+    return _apply_metadata_match(repo, series, matches)
 
 
 @router.get("/series/{series_id}", response_model=SeriesDetailResponse)

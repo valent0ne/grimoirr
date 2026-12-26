@@ -6,7 +6,7 @@ from urllib.parse import quote, quote_plus
 
 import httpx
 
-from grimoirr.models import MediaType, MetadataMatch
+from grimoirr.models import MediaType, MetadataMatch, MetadataRateLimitError
 
 COMICVINE_BASE_URL = "https://comicvine.gamespot.com/api"
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -48,11 +48,25 @@ class ComicVineClient:
         try:
             if self._client is not None:
                 resp = await self._client.get(url, params=params, headers=headers)
+                if resp.status_code == 429:
+                    retry_raw = resp.headers.get("Retry-After", "")
+                    try:
+                        retry_after = float(retry_raw)
+                    except ValueError:
+                        retry_after = 60.0
+                    raise MetadataRateLimitError("ComicVine", retry_after=retry_after)
                 resp.raise_for_status()
                 data = resp.json()
             else:
                 async with httpx.AsyncClient(timeout=20.0) as client:
                     resp = await client.get(url, params=params, headers=headers)
+                    if resp.status_code == 429:
+                        retry_raw = resp.headers.get("Retry-After", "")
+                        try:
+                            retry_after = float(retry_raw)
+                        except ValueError:
+                            retry_after = 60.0
+                        raise MetadataRateLimitError("ComicVine", retry_after=retry_after)
                     resp.raise_for_status()
                     data = resp.json()
         except httpx.HTTPError as exc:
