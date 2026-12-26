@@ -254,6 +254,68 @@ th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 }
 .inline-status select { padding: 0.25rem 0.5rem; font-size: 0.82rem; }
 .checkbox-row { flex-direction: row; align-items: center; gap: 0.5rem; padding-top: 1.3rem; }
+.card-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.library-controls {
+  display: flex;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+}
+.library-controls input[type="search"] { flex: 1 1 240px; }
+.discover-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 0.4rem;
+  margin-top: 0.8rem;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.discover-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 0.6rem;
+}
+.status-pill {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.45rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 0.85rem;
+}
+.status-pill.health-online { color: var(--ok); border-color: rgba(46, 204, 113, 0.35); }
+.status-pill.health-offline { color: var(--bad); border-color: rgba(255, 92, 114, 0.45); }
+.progress-track {
+  display: inline-block;
+  width: 72px;
+  height: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+  vertical-align: middle;
+  margin-right: 0.35rem;
+}
+.progress-fill {
+  height: 100%;
+  background: var(--accent);
+}
 
 @media (max-width: 640px) {
   .topbar { padding: 0.85rem 1rem; }

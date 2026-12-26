@@ -47,18 +47,28 @@ def _match_series_for_download(
     return matches[0][1]
 
 
+def _is_confined_existing(candidate: Path, base_resolved: Path) -> bool:
+    if not candidate.exists() or candidate.is_symlink():
+        return False
+    resolved = candidate.resolve()
+    return resolved.is_relative_to(base_resolved) and resolved != base_resolved
+
+
 def _resolve_under(base_dir: Path, raw_path: str | None, fallback_name: str) -> Path | None:
-    """Resolve a download path reported by a client against the container's mounted root."""
+    """Resolve a download path safely confined inside the container's mounted root."""
+    base_resolved = base_dir.resolve()
     if raw_path:
         direct = Path(raw_path)
-        if direct.exists():
+        if _is_confined_existing(direct, base_resolved):
             return direct
-        rebased = base_dir / direct.name
-        if rebased.exists():
-            return rebased
-    candidate = base_dir / fallback_name
-    if candidate.exists():
-        return candidate
+        if direct.name and direct.name not in {".", ".."}:
+            rebased = base_dir / direct.name
+            if _is_confined_existing(rebased, base_resolved):
+                return rebased
+    if fallback_name and fallback_name not in {".", ".."}:
+        candidate = base_dir / fallback_name
+        if _is_confined_existing(candidate, base_resolved):
+            return candidate
     return None
 
 
@@ -210,7 +220,9 @@ class AutomationScheduler:
                     src_path = _resolve_under(cfg.sabnzbd_download_dir, item.storage, item.name)
                     if src_path is None:
                         continue
-                    report = importer.import_path(series.id, src_path, mode=ImportMode.MOVE)
+                    report = await asyncio.to_thread(
+                        importer.import_path, series.id, src_path, mode=ImportMode.MOVE
+                    )
                     if report.imported_files:
                         imported_count += len(report.imported_files)
                         touched_types.add(series.media_type)
@@ -246,7 +258,9 @@ class AutomationScheduler:
                     src_path = _resolve_under(cfg.transmission_download_dir, raw, torrent.name)
                     if src_path is None:
                         continue
-                    report = importer.import_path(series.id, src_path, mode=ImportMode.COPY)
+                    report = await asyncio.to_thread(
+                        importer.import_path, series.id, src_path, mode=ImportMode.COPY
+                    )
                     if report.imported_files:
                         imported_count += len(report.imported_files)
                         touched_types.add(series.media_type)

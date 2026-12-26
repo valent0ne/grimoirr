@@ -365,3 +365,85 @@ def test_api_v020_metadata_profiles_patch_and_scheduler(tmp_path: Path, monkeypa
         assert client.post("/api/v1/scheduler/run/unknown").status_code == 400
         imp = client.post("/api/v1/scheduler/run/import")
         assert imp.status_code == 200 and imp.json()["imported"] == 0
+
+
+def test_api_v030_system_downloads_discover_import_and_scan_all(tmp_path: Path) -> None:
+    import zipfile
+
+    comics = tmp_path / "comics"
+    manga = tmp_path / "manga"
+    (comics / "Existing Comic").mkdir(parents=True)
+    with zipfile.ZipFile(comics / "Existing Comic" / "Vol 1.cbz", "w") as zf:
+        zf.writestr("001.jpg", b"a" * 1_100_000)
+    (manga / "kfx").mkdir(parents=True)  # ignored dir
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "api_v030.db",
+        comics_root=comics,
+        manga_root=manga,
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        # System status ("doctor" view)
+        sys_st = client.get("/api/v1/system/status")
+        assert sys_st.status_code == 200
+        body = sys_st.json()
+        assert body["integrations"]["prowlarr"] is False
+        assert any(p["name"] == "comics_root" and p["exists"] is True for p in body["paths"])
+
+        # Unified downloads endpoint works even when unconfigured
+        dl = client.get("/api/v1/downloads")
+        assert dl.status_code == 200 and dl.json() == {"items": [], "errors": []}
+
+        # Discover untracked folders (skips kfx)
+        disc = client.get("/api/v1/library/discover")
+        assert disc.status_code == 200
+        assert disc.json() == [
+            {"folder_name": "Existing Comic", "media_type": "comics", "archive_count": 1}
+        ]
+
+        # Bulk import discovered folder + verify owned_volumes on SeriesResponse
+        imp = client.post(
+            "/api/v1/library/import",
+            json={
+                "items": [
+                    {
+                        "folder_name": "Existing Comic",
+                        "media_type": "comics",
+                        "profile_id": DEFAULT_COMICS_PROFILE_ID,
+                        "status": "complete",
+                    }
+                ]
+            },
+        )
+        assert imp.status_code == 200
+        assert imp.json()["added"] == ["Existing Comic"]
+        assert imp.json()["volumes_added"] == 1
+
+        series = client.get("/api/v1/series").json()
+        assert series[0]["owned_volumes"] == 1
+
+        # Scan all is idempotent
+        scan_all = client.post("/api/v1/library/scan-all")
+        assert scan_all.status_code == 200
+        assert scan_all.json()["series_scanned"] == 1
+        assert scan_all.json()["files_added"] == 0
+
+        # Scoring preview with expected_title rejects mismatch
+        pv = client.post(
+            "/api/v1/scoring/preview",
+            json={
+                "profile_id": DEFAULT_COMICS_PROFILE_ID,
+                "expected_title": "Saga",
+                "candidates": [
+                    {
+                        "title": "Other Book Omnibus (2024).cbz",
+                        "protocol": "usenet",
+                        "size_bytes": 50_000_000,
+                    }
+                ],
+            },
+        )
+        assert pv.status_code == 200
+        assert pv.json()[0]["accepted"] is False
+        assert "title does not match series" in pv.json()[0]["rejection_reasons"]
