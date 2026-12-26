@@ -141,6 +141,32 @@ class OwnedVolume(BaseModel):
     size_bytes: int = 0
 
 
+class BlocklistEntry(BaseModel):
+    """Recorded bad or stalled release that should be skipped on retry."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    series_id: int | None = None
+    release_title: str
+    protocol: ReleaseProtocol
+    reason: str
+    created_at: datetime
+
+
+class ImportHistoryEntry(BaseModel):
+    """Recorded successful import into the media library."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    series_id: int
+    filename: str
+    size_bytes: int
+    score: int
+    imported_at: datetime
+
+
 class SeriesCreate(BaseModel):
     """Payload to register a new comic or manga series for tracking."""
 

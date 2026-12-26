@@ -54,3 +54,38 @@ def serve(host: str = "0.0.0.0", port: int = 8787) -> None:
 def version() -> None:
     """Print the installed Grimoirr version."""
     typer.echo(__version__)
+
+
+@cli.command()
+def doctor() -> None:
+    """Print configured paths and integration readiness (never prints secrets)."""
+    cfg = GrimoirrSettings()
+    checks = {
+        "db_path": str(cfg.db_path),
+        "comics_root": str(cfg.comics_root),
+        "manga_root": str(cfg.manga_root),
+        "prowlarr": "configured" if cfg.prowlarr_url and cfg.prowlarr_api_key else "unset",
+        "sabnzbd": "configured" if cfg.sabnzbd_url and cfg.sabnzbd_api_key else "unset",
+        "transmission": "configured" if cfg.transmission_url else "unset",
+        "komga": "configured" if cfg.komga_url and cfg.komga_api_key else "unset",
+        "anilist": "configured" if cfg.anilist_token else "unset",
+        "comicvine": "configured" if cfg.comicvine_api_key else "unset",
+        "telegram": "configured"
+        if cfg.telegram_bot_token and cfg.telegram_chat_id
+        else "unset",
+    }
+    for key, val in checks.items():
+        typer.echo(f"{key}: {val}")
+
+
+@cli.command("series-list")
+def series_list() -> None:
+    """List tracked series from the configured SQLite database."""
+    cfg = GrimoirrSettings()
+    engine = create_sqlite_engine(cfg.db_path)
+    init_db(engine)
+    repo = GrimoirrRepository(create_session_factory(engine))
+    repo.seed_default_profiles()
+    for item in repo.list_series():
+        typer.echo(f"[{item.media_type.value}] {item.id}: {item.title} ({item.status.value})")
+    engine.dispose()
