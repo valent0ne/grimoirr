@@ -16,8 +16,10 @@ from grimoirr.api import router as api_router
 from grimoirr.auth import (
     COOKIE_NAME,
     SESSION_TTL_SECONDS,
+    LoginRateLimiter,
     auth_enabled,
     authenticated_user,
+    client_ip,
     create_session_token,
     verify_credentials,
 )
@@ -55,6 +57,19 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         engine.dispose()
 
     application = FastAPI(title="Grimoirr", version=__version__, lifespan=lifespan)
+    login_limiter = LoginRateLimiter()
+    application.state.login_limiter = login_limiter
+
+    def _is_https(request: Request) -> bool:
+        proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+        return proto == "https" or request.url.scheme == "https"
+
+    def _page_headers() -> dict[str, str]:
+        return {
+            "Cache-Control": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+        }
 
     @application.middleware("http")
     async def _session_auth_middleware(request: Request, call_next):
@@ -85,7 +100,7 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         login_path = _STATIC_DIR / "login.html"
         if not login_path.is_file():
             raise HTTPException(status_code=404, detail="Login page not found.")
-        return FileResponse(login_path, headers={"Cache-Control": "no-cache"})
+        return FileResponse(login_path, headers=_page_headers())
 
     @application.get("/api/v1/auth/status")
     def auth_status(request: Request) -> dict[str, object]:
@@ -97,16 +112,22 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
     def auth_login(request: Request, payload: LoginPayload) -> JSONResponse:
         if not auth_enabled(cfg):
             return JSONResponse({"status": "ok", "auth": "disabled"})
+        ip = client_ip(request)
+        retry_after = login_limiter.retry_after_seconds(ip)
+        if retry_after > 0:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Too many failed login attempts. Try again later."},
+                headers={"Retry-After": str(retry_after)},
+            )
         if not verify_credentials(cfg, payload.username, payload.password):
+            login_limiter.record_failure(ip)
             return JSONResponse(
                 status_code=401,
                 content={"detail": "Invalid username or password."},
             )
+        login_limiter.reset(ip)
         token = create_session_token(cfg, payload.username)
-        is_https = (
-            request.headers.get("X-Forwarded-Proto", "").lower() == "https"
-            or request.url.scheme == "https"
-        )
         resp = JSONResponse({"status": "ok", "username": payload.username})
         resp.set_cookie(
             key=COOKIE_NAME,
@@ -115,14 +136,20 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
             path="/",
             httponly=True,
             samesite="lax",
-            secure=is_https,
+            secure=_is_https(request),
         )
         return resp
 
     @application.post("/api/v1/auth/logout")
-    def auth_logout() -> JSONResponse:
+    def auth_logout(request: Request) -> JSONResponse:
         resp = JSONResponse({"status": "logged_out"})
-        resp.delete_cookie(key=COOKIE_NAME, path="/")
+        resp.delete_cookie(
+            key=COOKIE_NAME,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=_is_https(request),
+        )
         return resp
 
     @application.get("/", include_in_schema=False)
@@ -130,7 +157,7 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         index_path = _STATIC_DIR / "index.html"
         if not index_path.is_file():
             raise HTTPException(status_code=404, detail="Web UI asset not found.")
-        return FileResponse(index_path, headers={"Cache-Control": "no-cache"})
+        return FileResponse(index_path, headers=_page_headers())
 
     @application.get("/api/v1/health")
     def health() -> dict[str, str]:

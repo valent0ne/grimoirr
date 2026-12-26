@@ -17,7 +17,7 @@
           </div>
         </div>
         <div id="login-error" class="login-error hidden" role="alert"></div>
-        <form id="login-form">
+        <form id="login-form" method="post">
           <label>Username
             <input id="login-username" name="username" autocomplete="username" required autofocus />
           </label>
@@ -50,7 +50,11 @@
             let msg = "Invalid username or password.";
             try {
               const data = await resp.json();
-              if (data && data.detail) msg = data.detail;
+              if (data && typeof data.detail === "string") {
+                msg = data.detail;
+              } else if (data && Array.isArray(data.detail) && data.detail[0]?.msg) {
+                msg = data.detail[0].msg;
+              }
             } catch {}
             errEl.textContent = msg;
             errEl.classList.remove("hidden");
