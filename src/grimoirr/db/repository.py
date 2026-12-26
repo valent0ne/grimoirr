@@ -512,15 +512,22 @@ class GrimoirrRepository:
                 stmt = stmt.where(AppSettingTable.key.startswith(prefix))
             return {str(k): str(v) for k, v in session.execute(stmt).all()}
 
-    def list_blocklist(self, limit: int = 200) -> list[BlocklistEntry]:
+    def list_blocklist(self, limit: int = 200, offset: int = 0) -> list[BlocklistEntry]:
         with self._session_factory() as session:
             stmt = (
                 select(BlocklistTable)
                 .order_by(BlocklistTable.created_at.desc())
                 .limit(limit)
+                .offset(offset)
             )
             rows = session.scalars(stmt).all()
             return [BlocklistEntry.model_validate(row) for row in rows]
+
+    def count_blocklist(self) -> int:
+        with self._session_factory() as session:
+            return int(
+                session.scalar(select(func.count()).select_from(BlocklistTable)) or 0
+            )
 
     def add_import_history(
         self, series_id: int, filename: str, size_bytes: int, score: int
@@ -537,13 +544,16 @@ class GrimoirrRepository:
             session.refresh(row)
             return ImportHistoryEntry.model_validate(row)
 
-    def list_import_history(self, limit: int = 100) -> list[ImportHistoryEntry]:
+    def list_import_history(
+        self, limit: int = 100, offset: int = 0
+    ) -> list[ImportHistoryEntry]:
         with self._session_factory() as session:
             stmt = (
                 select(ImportHistoryTable, SeriesTable.title)
                 .outerjoin(SeriesTable, SeriesTable.id == ImportHistoryTable.series_id)
                 .order_by(ImportHistoryTable.imported_at.desc())
                 .limit(limit)
+                .offset(offset)
             )
             results: list[ImportHistoryEntry] = []
             for row, series_title in session.execute(stmt).all():
@@ -551,3 +561,9 @@ class GrimoirrRepository:
                 entry.series_title = series_title
                 results.append(entry)
             return results
+
+    def count_import_history(self) -> int:
+        with self._session_factory() as session:
+            return int(
+                session.scalar(select(func.count()).select_from(ImportHistoryTable)) or 0
+            )

@@ -1827,17 +1827,25 @@ def get_series_cover(request: Request, series_id: int) -> Response:
 @router.get("/history", response_model=list[ImportHistoryEntry])
 def list_history(
     request: Request,
+    response: Response,
     limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
 ) -> list[ImportHistoryEntry]:
-    return _repo(request).list_import_history(limit=limit)
+    repo = _repo(request)
+    response.headers["X-Total-Count"] = str(repo.count_import_history())
+    return repo.list_import_history(limit=limit, offset=offset)
 
 
 @router.get("/blocklist", response_model=list[BlocklistEntry])
 def list_blocklist(
     request: Request,
+    response: Response,
     limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
 ) -> list[BlocklistEntry]:
-    return _repo(request).list_blocklist(limit=limit)
+    repo = _repo(request)
+    response.headers["X-Total-Count"] = str(repo.count_blocklist())
+    return repo.list_blocklist(limit=limit, offset=offset)
 
 
 @router.delete("/blocklist/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
