@@ -111,7 +111,7 @@ class ArchiveImporter:
 
         for src_file in candidates:
             if self._is_wrapper_zip(src_file):
-                imported_count, error_count = self._import_wrapper_zip(
+                imported_count, skipped_count, error_count = self._import_wrapper_zip(
                     series_id,
                     src_file,
                     dest_dir,
@@ -119,9 +119,27 @@ class ArchiveImporter:
                     score=score,
                     profile=profile,
                 )
-                if mode == ImportMode.MOVE and imported_count > 0 and error_count == 0:
+                if (
+                    mode == ImportMode.MOVE
+                    and (imported_count > 0 or skipped_count > 0)
+                    and error_count == 0
+                ):
                     src_file.unlink(missing_ok=True)
                 continue
+
+            if src_file.suffix.lower() != ".zip":
+                dst_file = dest_dir / src_file.name
+                if src_file.resolve() == dst_file.resolve():
+                    report.skipped_files.append(src_file.name)
+                    continue
+                try:
+                    if dst_file.is_file() and dst_file.stat().st_size == src_file.stat().st_size:
+                        report.skipped_files.append(src_file.name)
+                        if mode == ImportMode.MOVE:
+                            src_file.unlink(missing_ok=True)
+                        continue
+                except OSError:
+                    pass
 
             result = self._validator.validate(src_file)
             if not result.valid:
@@ -191,8 +209,9 @@ class ArchiveImporter:
         *,
         score: int | None,
         profile: QualityProfile | None,
-    ) -> tuple[int, int]:
+    ) -> tuple[int, int, int]:
         imported_count = 0
+        skipped_count = 0
         error_count = 0
         total_written = 0
 
@@ -200,7 +219,7 @@ class ArchiveImporter:
             zf = zipfile.ZipFile(zip_path)
         except (zipfile.BadZipFile, OSError) as exc:
             report.rejected_files.append((zip_path.name, f"invalid wrapper zip: {exc}"))
-            return 0, 1
+            return 0, 0, 1
 
         with zf:
             members = [
@@ -228,6 +247,7 @@ class ArchiveImporter:
                     and dst_file.stat().st_size == info.file_size
                 ):
                     report.skipped_files.append(filename)
+                    skipped_count += 1
                     continue
                 tmp_path: Path | None = None
                 member_written = 0
@@ -259,6 +279,7 @@ class ArchiveImporter:
 
                     if dst_file.is_file() and dst_file.stat().st_size == result.size_bytes:
                         report.skipped_files.append(filename)
+                        skipped_count += 1
                         continue
 
                     os.chmod(tmp_path, 0o644)
@@ -288,7 +309,7 @@ class ArchiveImporter:
                 report.imported_files.append(dst_file.name)
                 imported_count += 1
 
-        return imported_count, error_count
+        return imported_count, skipped_count, error_count
 
     def _resolve_score(
         self,

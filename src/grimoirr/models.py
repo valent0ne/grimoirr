@@ -89,6 +89,9 @@ class CustomFormatRule(BaseModel):
         return value
 
 
+_PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+
+
 class QualityProfile(BaseModel):
     """Volume-first quality scoring and upgrade policy."""
 
@@ -103,6 +106,15 @@ class QualityProfile(BaseModel):
     digital_bonus: int = 150
     min_size_bytes: int = 1_000_000
     custom_formats: list[CustomFormatRule] = Field(default_factory=list)
+
+    @field_validator("id")
+    @classmethod
+    def _validate_profile_id(cls, value: str) -> str:
+        if not _PROFILE_ID_RE.match(value):
+            raise ValueError(
+                "Profile ID must be 1-80 chars using letters, digits, hyphens, or underscores."
+            )
+        return value
 
 
 class ParsedRelease(BaseModel):

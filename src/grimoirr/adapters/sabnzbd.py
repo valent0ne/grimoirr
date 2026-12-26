@@ -64,12 +64,14 @@ class SabnzbdClient:
             for slot in slots
         ]
 
-    async def delete_item(self, nzo_id: str, *, history: bool = False) -> bool:
+    async def delete_item(
+        self, nzo_id: str, *, history: bool = False, delete_files: bool = True
+    ) -> bool:
         params = {
             "mode": "history" if history else "queue",
             "name": "delete",
             "value": nzo_id,
-            "del_files": "1",
+            "del_files": "1" if delete_files else "0",
         }
         data = await self._call(params)
         return bool(data.get("status", False))

@@ -166,7 +166,7 @@ async function loadSystemTab() {
                 <td>${escapeHtml(d.size)}</td>
                 <td>${escapeHtml([rateStr, peerStr].filter(Boolean).join(" · "))}</td>
                 <td>${escapeHtml(d.name)}</td>
-                <td><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}">Delete</button></td>
+                <td><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${d.progress_pct}">Delete</button></td>
               </tr>`;
             })
             .join("")}</tbody></table>`
@@ -182,7 +182,7 @@ async function loadSystemTab() {
         <td>${j.running ? "Running" : "Idle"}</td>
         <td>${escapeHtml(formatDate(j.last_run))}</td>
         <td class="${j.last_error ? "status-bad" : "muted"}">${escapeHtml(j.last_error || summarizeJobResult(j.name, j.last_result))}</td>
-        <td><button type="button" class="btn small" data-run-job="${escapeHtml(j.name)}">Run Now</button></td>
+        <td><button type="button" class="btn small" data-run-job="${escapeHtml(j.name)}"${j.running ? " disabled" : ""}>Run Now</button></td>
       </tr>`
       )
       .join("")}</tbody></table>`;
@@ -214,7 +214,7 @@ function renderProfiles() {
       const isDefault = DEFAULT_PROFILE_IDS.has(p.id);
       const cfCount = (p.custom_formats || []).length;
       const minMb = Math.round((Number(p.min_size_bytes) || 0) / 1e6);
-      const cfJson = JSON.stringify(p.custom_formats || []);
+      const cfJson = JSON.stringify(p.custom_formats || [], null, 2);
       return `
       <div class="card" data-profile-id="${escapeHtml(p.id)}">
         <h3>${escapeHtml(p.name)}</h3>
@@ -242,8 +242,8 @@ function renderProfiles() {
             <label>Digital Bonus <input name="digital_bonus" type="number" value="${p.digital_bonus}" /></label>
             <label class="checkbox-row"><input name="allow_singles" type="checkbox"${p.allow_singles ? " checked" : ""} /> Allow Singles</label>
           </div>
-          <label>Custom Formats (JSON)
-            <textarea name="custom_formats_json" rows="2">${escapeHtml(cfJson)}</textarea>
+          <label>Custom Formats JSON (<code>[{"name":"hq","pattern":"remastered","score":100}]</code>)
+            <textarea name="custom_formats_json" rows="4">${escapeHtml(cfJson)}</textarea>
           </label>
           <div class="form-actions">
             <button type="submit" class="btn small primary">Save</button>
@@ -262,6 +262,7 @@ async function loadProfiles() {
     .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`)
     .join("");
   renderProfiles();
+  if (seriesCache.length) renderSeriesList();
 }
 
 function renderSeriesList() {
@@ -599,6 +600,18 @@ document.addEventListener("click", (e) => {
 
 // System tab actions
 document.getElementById("refresh-system-btn").addEventListener("click", loadSystemTab);
+document.getElementById("test-telegram-btn").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    await api("/api/v1/notifications/test", { method: "POST" });
+    showToast("Telegram test notification sent!", "success");
+  } catch (err) {
+    showToast(`Telegram test failed: ${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
 document.getElementById("komga-scan-btn").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
@@ -616,12 +629,20 @@ document.getElementById("downloads-list").addEventListener("click", async (e) =>
   if (!btn) return;
   const client = btn.dataset.dlClient;
   const id = btn.dataset.dlId;
+  const name = btn.dataset.dlName || id;
+  const progress = Number(btn.dataset.dlProgress) || 0;
   const isHistory = btn.dataset.dlHistory === "true";
-  if (!window.confirm(`Delete this item from ${client}?`)) return;
+  const keepFiles = client === "transmission" && progress >= 100;
+  const msg = keepFiles
+    ? `Remove completed torrent "${name}" from Transmission? (Local files will be kept.)`
+    : client === "transmission"
+      ? `Delete "${name}" from Transmission AND delete its local downloaded files?`
+      : `Delete "${name}" from SABnzbd?`;
+  if (!window.confirm(msg)) return;
   btn.disabled = true;
   try {
     await api(
-      `/api/v1/downloads/${encodeURIComponent(client)}/${encodeURIComponent(id)}?history=${isHistory}`,
+      `/api/v1/downloads/${encodeURIComponent(client)}/${encodeURIComponent(id)}?history=${isHistory}&delete_data=${keepFiles ? "false" : "true"}`,
       { method: "DELETE" }
     );
     showToast("Download deleted.", "success");
@@ -790,10 +811,12 @@ document.getElementById("series-list").addEventListener("submit", async (e) => {
   e.preventDefault();
   const id = Number(form.dataset.seriesEdit);
   const totalRaw = form.elements.total_volumes.value.trim();
+  const submitBtn = form.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
   const payload = {
     profile_id: form.elements.profile_id.value,
     folder_name: form.elements.folder_name.value.trim() || null,
-    ...(totalRaw ? { total_volumes: Number(totalRaw) } : {}),
+    total_volumes: totalRaw ? Number(totalRaw) : null,
   };
   try {
     await api(`/api/v1/series/${id}`, {
@@ -804,6 +827,8 @@ document.getElementById("series-list").addEventListener("submit", async (e) => {
     await loadSeries();
   } catch (err) {
     showToast(`Update failed: ${err.message}`, "error");
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 });
 
@@ -955,6 +980,8 @@ newProfileForm.addEventListener("submit", async (e) => {
     showToast(`Invalid custom formats JSON: ${err.message}`, "error");
     return;
   }
+  const submitBtn = newProfileForm.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
   try {
     await api("/api/v1/profiles", {
       method: "POST",
@@ -979,6 +1006,8 @@ newProfileForm.addEventListener("submit", async (e) => {
     await loadProfiles();
   } catch (err) {
     showToast(`Create profile failed: ${err.message}`, "error");
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 });
 document.getElementById("profiles-list").addEventListener("click", async (e) => {
@@ -1021,6 +1050,8 @@ document.getElementById("profiles-list").addEventListener("submit", async (e) =>
     return;
   }
   const pid = form.dataset.profileForm;
+  const submitBtn = form.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
   try {
     await api(`/api/v1/profiles/${encodeURIComponent(pid)}`, {
       method: "PUT",
@@ -1040,6 +1071,8 @@ document.getElementById("profiles-list").addEventListener("submit", async (e) =>
     await loadProfiles();
   } catch (err) {
     showToast(`Update failed: ${err.message}`, "error");
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 });
 
@@ -1113,14 +1146,6 @@ setInterval(() => {
 }, 20000);
 
 (async () => {
-  const results = await Promise.allSettled([
-    loadHealth(),
-    loadSchedulerStatus(),
-    loadProfiles(),
-    loadSeries(),
-  ]);
-  const failed = results.filter((r) => r.status === "rejected");
-  if (failed.length) {
-    showToast(`Startup warning: ${failed[0].reason?.message || "API error"}`, "error");
-  }
+  await Promise.allSettled([loadHealth(), loadSchedulerStatus(), loadProfiles()]);
+  await loadSeries();
 })();

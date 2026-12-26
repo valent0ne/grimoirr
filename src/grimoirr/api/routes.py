@@ -1,5 +1,7 @@
 """REST API endpoints for profiles, series, metadata, scoring, scanning, search, and scheduler."""
 
+import os
+
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
@@ -30,7 +32,8 @@ from grimoirr.models import (
     SeriesStatus,
     SeriesUpdate,
 )
-from grimoirr.scheduler import AutomationScheduler, SchedulerStatus
+from grimoirr.notifications import TelegramNotifier
+from grimoirr.scheduler import AutomationScheduler, SchedulerStatus, _matches_komga_library
 from grimoirr.scoring import QualityScorer
 from grimoirr.sync.anilist_sync import AniListSyncResult, AniListSyncService
 from grimoirr.sync.komga_sync import KomgaSyncService
@@ -603,7 +606,12 @@ async def delete_download(
                 cfg.sabnzbd_api_key.get_secret_value(),
                 verify_ssl=cfg.sabnzbd_verify_ssl,
             )
-            await sab.delete_item(item_id, history=history)
+            deleted = await sab.delete_item(item_id, history=history, delete_files=delete_data)
+            if not deleted:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"SABnzbd item not found or could not be deleted: {item_id}",
+                )
             return
         if client == "transmission":
             if not cfg.transmission_url:
@@ -635,29 +643,42 @@ def discover_library(request: Request) -> list[DiscoveredFolder]:
     cfg = _settings(request)
     repo = _repo(request)
     existing = {(s.media_type, s.folder_name) for s in repo.list_series()}
+    ignored = _IGNORED_LIBRARY_DIRS | {"#recycle", "lost+found"}
     discovered: list[DiscoveredFolder] = []
     for media_type, root in (
         (MediaType.COMICS, cfg.comics_root),
         (MediaType.MANGA, cfg.manga_root),
     ):
-        if not root.is_dir():
+        try:
+            with os.scandir(root) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
             continue
-        for entry in sorted(root.iterdir()):
-            if (
-                entry.is_symlink()
-                or not entry.is_dir()
-                or entry.name.lower() in _IGNORED_LIBRARY_DIRS
-            ):
+        for entry in entries:
+            if entry.name.startswith(".") or entry.name.lower() in ignored:
+                continue
+            try:
+                if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
                 continue
             if (media_type, entry.name) in existing:
                 continue
-            count = sum(
-                1
-                for child in entry.iterdir()
-                if not child.is_symlink()
-                and child.is_file()
-                and child.suffix.lower() in _ARCHIVE_SUFFIXES
-            )
+            count = 0
+            try:
+                with os.scandir(entry.path) as sub_it:
+                    for child in sub_it:
+                        try:
+                            if (
+                                not child.is_symlink()
+                                and child.is_file(follow_symlinks=False)
+                                and os.path.splitext(child.name)[1].lower() in _ARCHIVE_SUFFIXES
+                            ):
+                                count += 1
+                        except OSError:
+                            continue
+            except OSError:
+                continue
             discovered.append(
                 DiscoveredFolder(
                     folder_name=entry.name,
@@ -741,21 +762,48 @@ async def trigger_komga_scan(
     client = KomgaClient(cfg.komga_url, cfg.komga_api_key.get_secret_value())
     try:
         libs = await client.list_libraries()
+        target_types = (
+            [media_type] if media_type is not None else [MediaType.COMICS, MediaType.MANGA]
+        )
         scanned: list[str] = []
         for lib in libs:
-            lname = lib.name.lower()
-            if media_type == MediaType.MANGA and "manga" not in lname:
-                continue
-            if media_type == MediaType.COMICS and "comic" not in lname:
+            if not any(
+                _matches_komga_library(lib.name, lib.root, mtype, cfg)
+                for mtype in target_types
+            ):
                 continue
             await client.scan_library(lib.id)
             scanned.append(lib.name)
         return {"scanned_libraries": scanned}
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Komga scan timed out.",
+        ) from None
     except (httpx.HTTPError, RuntimeError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Komga scan failed: {exc}",
         ) from None
+
+
+@router.post("/notifications/test")
+async def test_telegram_notification(request: Request) -> dict[str, str]:
+    cfg = _settings(request)
+    if not cfg.telegram_bot_token or not cfg.telegram_chat_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telegram is not configured.",
+        )
+    notifier = TelegramNotifier(cfg.telegram_bot_token.get_secret_value(), cfg.telegram_chat_id)
+    try:
+        await notifier.send("[Grimoirr] Test notification — Telegram integration is working!")
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Telegram test failed: {exc}",
+        ) from None
+    return {"status": "sent"}
 
 
 @router.post("/scoring/preview", response_model=list[ScoredRelease])
@@ -793,8 +841,11 @@ def list_history(
 
 
 @router.get("/blocklist", response_model=list[BlocklistEntry])
-def list_blocklist(request: Request) -> list[BlocklistEntry]:
-    return _repo(request).list_blocklist()
+def list_blocklist(
+    request: Request,
+    limit: int = Query(default=200, ge=1, le=1000),
+) -> list[BlocklistEntry]:
+    return _repo(request).list_blocklist(limit=limit)
 
 
 @router.delete("/blocklist/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)

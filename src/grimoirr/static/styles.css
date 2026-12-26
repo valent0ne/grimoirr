@@ -188,8 +188,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 1rem;
+  align-items: start;
 }
 .grid .card { margin-bottom: 0; }
+.grid .card:has(.card-drawer:not(.hidden)) { grid-column: 1 / -1; }
+textarea[name="custom_formats_json"], #np-custom-formats {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82rem;
+}
 .empty-state { grid-column: 1 / -1; text-align: center; }
 
 .form-grid {

@@ -7,6 +7,7 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 from pydantic import BaseModel
 
 from grimoirr.adapters.komga import KomgaClient
@@ -19,31 +20,35 @@ from grimoirr.importer import ArchiveImporter, ArchiveValidator, ImportMode
 from grimoirr.models import MediaType, SeriesResponse, SeriesStatus, UpgradeAction
 from grimoirr.notifications import TelegramNotifier
 from grimoirr.scoring import QualityScorer
+from grimoirr.scoring.engine import protocol_neutral_score, title_matches_expected
+from grimoirr.scoring.parser import ReleaseParser
 from grimoirr.watchdog import QueueWatchdog
 
 logger = logging.getLogger(__name__)
-_NORM_RE = re.compile(r"[^a-z0-9]+")
+_NORM_RE = re.compile(r"[^\W_]+", re.UNICODE)
 
 
 def _norm(text: str) -> str:
-    return _NORM_RE.sub(" ", text.lower()).strip()
+    return " ".join(_NORM_RE.findall(text.casefold()))
 
 
 def _match_series_for_download(
     download_name: str, series_list: list[SeriesResponse]
 ) -> SeriesResponse | None:
-    """Match a completed download folder/file name to the longest matching tracked series."""
-    norm_dl = f" {_norm(download_name)} "
+    """Match a download folder/file name strictly by prefix + boundary token; None on ties."""
     matches: list[tuple[int, SeriesResponse]] = []
     for series in series_list:
+        best_len = 0
         for candidate in (series.folder_name, series.title):
-            token = _norm(candidate)
-            if token and f" {token} " in norm_dl:
-                matches.append((len(token), series))
-                break
+            if candidate and title_matches_expected(download_name, candidate):
+                best_len = max(best_len, len(_norm(candidate)))
+        if best_len > 0:
+            matches.append((best_len, series))
     if not matches:
         return None
     matches.sort(key=lambda item: item[0], reverse=True)
+    if len(matches) > 1 and matches[0][0] == matches[1][0]:
+        return None
     return matches[0][1]
 
 
@@ -72,6 +77,26 @@ def _resolve_under(base_dir: Path, raw_path: str | None, fallback_name: str) -> 
     return None
 
 
+def _matches_komga_library(
+    lib_name: str, lib_root: str, media_type: MediaType, cfg: GrimoirrSettings
+) -> bool:
+    root_path = cfg.comics_root if media_type == MediaType.COMICS else cfg.manga_root
+    target_root = str(root_path).rstrip("/")
+    if lib_root and target_root:
+        lr = lib_root.rstrip("/")
+        leaf = lr.rsplit("/", 1)[-1]
+        if (
+            lr == target_root
+            or lr.endswith(f"/{media_type.value}")
+            or target_root.endswith(f"/{leaf}")
+        ):
+            return True
+    lname = lib_name.lower()
+    if media_type == MediaType.MANGA:
+        return "manga" in lname
+    return "comic" in lname
+
+
 class JobStatus(BaseModel):
     name: str
     interval_seconds: int
@@ -92,7 +117,8 @@ class AutomationScheduler:
     def __init__(self, settings: GrimoirrSettings, repo: GrimoirrRepository) -> None:
         self._settings = settings
         self._repo = repo
-        self._scorer = QualityScorer()
+        self._parser = ReleaseParser()
+        self._scorer = QualityScorer(self._parser)
         self._tasks: list[asyncio.Task[None]] = []
         self._locks = {
             "import": asyncio.Lock(),
@@ -175,6 +201,16 @@ class AutomationScheduler:
                 pass
             await asyncio.sleep(interval)
 
+    def _update_status_after_import(self, series: SeriesResponse) -> None:
+        updated = self._repo.get_series(series.id)
+        if updated is None:
+            return
+        if updated.total_volumes and updated.owned_volumes >= updated.total_volumes:
+            if updated.status != SeriesStatus.COMPLETE:
+                self._repo.update_series_status(series.id, SeriesStatus.COMPLETE)
+        elif updated.status == SeriesStatus.DOWNLOADING:
+            self._repo.update_series_status(series.id, SeriesStatus.WANTED)
+
     async def run_import_sweep(
         self,
         *,
@@ -199,6 +235,7 @@ class AutomationScheduler:
             cfg.comics_root,
             cfg.manga_root,
             validator=ArchiveValidator(),
+            parser=self._parser,
             scorer=self._scorer,
             puid=cfg.puid,
             pgid=cfg.pgid,
@@ -229,6 +266,7 @@ class AutomationScheduler:
                         touched_titles[series.title] = (
                             touched_titles.get(series.title, 0) + len(report.imported_files)
                         )
+                        self._update_status_after_import(series)
                     skipped_count += len(report.skipped_files)
             except Exception as exc:
                 logger.exception("SABnzbd import sweep failed")
@@ -267,6 +305,7 @@ class AutomationScheduler:
                         touched_titles[series.title] = (
                             touched_titles.get(series.title, 0) + len(report.imported_files)
                         )
+                        self._update_status_after_import(series)
                     skipped_count += len(report.skipped_files)
             except Exception as exc:
                 logger.exception("Transmission import sweep failed")
@@ -279,9 +318,9 @@ class AutomationScheduler:
             try:
                 libs = await komga.list_libraries()
                 for lib in libs:
-                    lname = lib.name.lower()
-                    if (MediaType.MANGA in touched_types and "manga" in lname) or (
-                        MediaType.COMICS in touched_types and "comic" in lname
+                    if any(
+                        _matches_komga_library(lib.name, lib.root, mtype, cfg)
+                        for mtype in touched_types
                     ):
                         await komga.scan_library(lib.id)
                         scanned_libraries += 1
@@ -341,6 +380,18 @@ class AutomationScheduler:
             except Exception as exc:
                 logger.exception("Transmission watchdog sweep failed")
                 errors.append(f"transmission: {exc}")
+
+        # Reset matching DOWNLOADING series back to WANTED so next search retries automatically
+        failed_names = [*blocklisted, *removed]
+        if failed_names:
+            downloading = [
+                s for s in self._repo.list_series() if s.status == SeriesStatus.DOWNLOADING
+            ]
+            for release_name in failed_names:
+                matched = _match_series_for_download(release_name, downloading)
+                if matched is not None:
+                    self._repo.update_series_status(matched.id, SeriesStatus.WANTED)
+
         return {
             "blocklisted_nzbs": blocklisted,
             "removed_torrents": removed,
@@ -353,53 +404,86 @@ class AutomationScheduler:
         prowlarr_client: ProwlarrClient | None = None,
         notifier: TelegramNotifier | None = None,
     ) -> dict[str, object]:
-        prowlarr = prowlarr_client or self._build_prowlarr_client()
-        if prowlarr is None:
-            return {"status": "prowlarr_unconfigured", "searched": 0, "grabbed": []}
+        cfg = self._settings
+        if prowlarr_client is None and (not cfg.prowlarr_url or not cfg.prowlarr_api_key):
+            return {"status": "prowlarr_unconfigured", "searched": 0, "grabbed": [], "errors": []}
 
         wanted = [s for s in self._repo.list_series() if s.status == SeriesStatus.WANTED]
         grabbed: list[str] = []
         errors: list[str] = []
         tg = notifier or self._build_telegram_notifier()
 
-        for series in wanted:
-            try:
-                profile = self._repo.get_profile(series.profile_id)
-                if profile is None:
-                    continue
-                owned = self._repo.list_owned_volumes(series.id)
-                best_owned = max((v.score for v in owned), default=0)
-                candidates = await prowlarr.search(series.title)
-                ranked = self._scorer.rank(candidates, profile, expected_title=series.title)
-                pick = next(
-                    (
-                        item
-                        for item in ranked
-                        if item.accepted
-                        and item.candidate.guid
-                        and item.candidate.indexer_id is not None
-                        and not self._repo.is_blocklisted(
-                            item.candidate.title, series_id=series.id
+        async def _process(prowlarr: ProwlarrClient) -> None:
+            for idx, series in enumerate(wanted):
+                if idx > 0 and cfg.search_delay_seconds > 0:
+                    await asyncio.sleep(cfg.search_delay_seconds)
+                try:
+                    profile = self._repo.get_profile(series.profile_id)
+                    if profile is None:
+                        continue
+                    owned = self._repo.list_owned_volumes(series.id)
+                    owned_vol_nums: dict[int, int] = {}
+                    for vol in owned:
+                        p = self._parser.parse(vol.filename)
+                        for num in p.volumes:
+                            owned_vol_nums[num] = max(owned_vol_nums.get(num, 0), vol.score)
+
+                    candidates = await prowlarr.search(series.title)
+                    ranked = self._scorer.rank(candidates, profile, expected_title=series.title)
+                    pick = None
+                    for item in ranked:
+                        if (
+                            not item.accepted
+                            or not item.candidate.guid
+                            or item.candidate.indexer_id is None
+                        ):
+                            continue
+                        if self._repo.is_blocklisted(item.candidate.title, series_id=series.id):
+                            continue
+                        cand_vols = item.parsed.volumes
+                        has_missing = not owned or (
+                            bool(cand_vols) and any(v not in owned_vol_nums for v in cand_vols)
                         )
-                        and (
-                            best_owned == 0
-                            or self._scorer.evaluate_upgrade(best_owned, item.score, profile)
-                            == UpgradeAction.UPGRADE
-                        )
-                    ),
-                    None,
+                        if not has_missing:
+                            # All candidate volumes owned: require protocol-neutral upgrade
+                            existing_scores = (
+                                [owned_vol_nums[v] for v in cand_vols]
+                                if cand_vols
+                                else [v.score for v in owned]
+                            )
+                            current_best = max(existing_scores, default=0)
+                            neutral = protocol_neutral_score(item, profile)
+                            if (
+                                self._scorer.evaluate_upgrade(current_best, neutral, profile)
+                                != UpgradeAction.UPGRADE
+                            ):
+                                continue
+                        pick = item
+                        break
+
+                    if pick is None:
+                        continue
+                    await prowlarr.grab(pick.candidate)
+                    self._repo.update_series_status(series.id, SeriesStatus.DOWNLOADING)
+                    grabbed.append(pick.candidate.title)
+                    if tg is not None:
+                        with suppress(Exception):
+                            await tg.notify_grabbed(series.title, pick.candidate.title, pick.score)
+                except Exception as exc:
+                    logger.exception("Wanted search failed for '%s'", series.title)
+                    errors.append(f"{series.title}: {exc}")
+
+        if prowlarr_client is not None:
+            await _process(prowlarr_client)
+        else:
+            assert cfg.prowlarr_url and cfg.prowlarr_api_key
+            async with httpx.AsyncClient(timeout=30.0) as shared_http:
+                client = ProwlarrClient(
+                    cfg.prowlarr_url,
+                    cfg.prowlarr_api_key.get_secret_value(),
+                    client=shared_http,
                 )
-                if pick is None:
-                    continue
-                await prowlarr.grab(pick.candidate)
-                self._repo.update_series_status(series.id, SeriesStatus.DOWNLOADING)
-                grabbed.append(pick.candidate.title)
-                if tg is not None:
-                    with suppress(Exception):
-                        await tg.notify_grabbed(series.title, pick.candidate.title, pick.score)
-            except Exception as exc:
-                logger.exception("Wanted search failed for '%s'", series.title)
-                errors.append(f"{series.title}: {exc}")
+                await _process(client)
 
         return {"searched": len(wanted), "grabbed": grabbed, "errors": errors}
 
@@ -426,12 +510,6 @@ class AutomationScheduler:
                 else None
             ),
         )
-
-    def _build_prowlarr_client(self) -> ProwlarrClient | None:
-        cfg = self._settings
-        if not cfg.prowlarr_url or not cfg.prowlarr_api_key:
-            return None
-        return ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key.get_secret_value())
 
     def _build_komga_client(self) -> KomgaClient | None:
         cfg = self._settings
