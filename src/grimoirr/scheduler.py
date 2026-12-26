@@ -100,6 +100,7 @@ def _matches_komga_library(
 class JobStatus(BaseModel):
     name: str
     interval_seconds: int
+    enabled: bool = True
     running: bool = False
     last_run: datetime | None = None
     last_result: dict[str, object] | None = None
@@ -108,7 +109,14 @@ class JobStatus(BaseModel):
 
 class SchedulerStatus(BaseModel):
     enabled: bool
+    remove_completed_torrents: bool = False
     jobs: list[JobStatus]
+
+
+def _parse_bool_setting(raw: str | None, default: bool) -> bool:
+    if raw is None:
+        return default
+    return raw.strip().lower() not in {"false", "0", "no", "off"}
 
 
 class AutomationScheduler:
@@ -125,18 +133,31 @@ class AutomationScheduler:
             "watchdog": asyncio.Lock(),
             "search": asyncio.Lock(),
         }
+        self._remove_completed_torrents = _parse_bool_setting(
+            self._repo.get_setting("remove_completed_torrents"),
+            settings.remove_completed_torrents,
+        )
         self._jobs = {
             "import": JobStatus(
                 name="import",
                 interval_seconds=max(10, settings.import_poll_seconds),
+                enabled=_parse_bool_setting(
+                    self._repo.get_setting("scheduler_job_import_enabled"), True
+                ),
             ),
             "watchdog": JobStatus(
                 name="watchdog",
                 interval_seconds=max(60, settings.watchdog_interval_minutes * 60),
+                enabled=_parse_bool_setting(
+                    self._repo.get_setting("scheduler_job_watchdog_enabled"), True
+                ),
             ),
             "search": JobStatus(
                 name="search",
                 interval_seconds=max(60, settings.search_interval_minutes * 60),
+                enabled=_parse_bool_setting(
+                    self._repo.get_setting("scheduler_job_search_enabled"), True
+                ),
             ),
         }
 
@@ -160,8 +181,21 @@ class AutomationScheduler:
     def status(self) -> SchedulerStatus:
         return SchedulerStatus(
             enabled=self._settings.scheduler_enabled,
+            remove_completed_torrents=self._remove_completed_torrents,
             jobs=list(self._jobs.values()),
         )
+
+    def set_job_enabled(self, name: str, enabled: bool) -> JobStatus:
+        if name not in self._jobs:
+            raise ValueError(f"Unknown scheduler job: {name}")
+        self._jobs[name].enabled = enabled
+        self._repo.set_setting(f"scheduler_job_{name}_enabled", "true" if enabled else "false")
+        return self._jobs[name]
+
+    def set_remove_completed_torrents(self, enabled: bool) -> bool:
+        self._remove_completed_torrents = enabled
+        self._repo.set_setting("remove_completed_torrents", "true" if enabled else "false")
+        return self._remove_completed_torrents
 
     async def run_job(self, name: str) -> dict[str, object]:
         if name not in self._jobs:
@@ -195,10 +229,11 @@ class AutomationScheduler:
         await asyncio.sleep(initial_delay)
         interval = self._jobs[name].interval_seconds
         while True:
-            try:
-                await self.run_job(name)
-            except Exception:
-                pass
+            if self._jobs[name].enabled:
+                try:
+                    await self.run_job(name)
+                except Exception:
+                    pass
             await asyncio.sleep(interval)
 
     def _update_status_after_import(self, series: SeriesResponse) -> None:
@@ -223,6 +258,7 @@ class AutomationScheduler:
         series_list = self._repo.list_series()
         imported_count = 0
         skipped_count = 0
+        removed_torrents = 0
         errors: list[str] = []
         touched_types: set[MediaType] = set()
         touched_titles: dict[str, int] = {}
@@ -307,6 +343,13 @@ class AutomationScheduler:
                         )
                         self._update_status_after_import(series)
                     skipped_count += len(report.skipped_files)
+                    if (
+                        self._remove_completed_torrents
+                        and not report.rejected_files
+                        and (report.imported_files or report.skipped_files)
+                    ):
+                        await tx.remove_torrents([torrent.id], delete_local_data=True)
+                        removed_torrents += 1
             except Exception as exc:
                 logger.exception("Transmission import sweep failed")
                 errors.append(f"transmission: {exc}")
@@ -341,6 +384,7 @@ class AutomationScheduler:
         return {
             "imported": imported_count,
             "skipped": skipped_count,
+            "removed_torrents": removed_torrents,
             "scanned_libraries": scanned_libraries,
             "errors": errors,
         }
@@ -460,7 +504,7 @@ class AutomationScheduler:
                         if not has_missing:
                             # All candidate volumes owned: require protocol-neutral upgrade
                             existing_scores = (
-                                [owned_vol_nums[v] for v in cand_vols]
+                                [owned_vol_nums[v] for v in cand_vols if monitors.get(v, True)]
                                 if cand_vols
                                 else [v.score for v in owned]
                             )

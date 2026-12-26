@@ -263,3 +263,62 @@ def test_wanted_search_respects_per_volume_monitoring(tmp_path: Path) -> None:
     sched = AutomationScheduler(settings, repo)
     asyncio.run(sched.run_wanted_search(prowlarr_client=FakeProwlarr()))
     assert [c.guid for c in grabbed] == ["grab-v3"]
+
+
+def test_import_sweep_auto_removes_completed_transmission_torrent(tmp_path: Path) -> None:
+    import zipfile
+
+    from grimoirr.adapters.transmission import TransmissionTorrent
+
+    comics = tmp_path / "comics"
+    manga = tmp_path / "manga"
+    tx_dir = tmp_path / "tx"
+    rel = tx_dir / "AutoDel v01 (2024)"
+    rel.mkdir(parents=True)
+    with zipfile.ZipFile(rel / "AutoDel v01 (2024).cbz", "w") as zf:
+        zf.writestr("001.jpg", b"\xff\xd8\xff\xe0" + b"x" * 1_050_000)
+
+    repo = _make_repo(tmp_path)
+    repo.create_series(
+        SeriesCreate(
+            title="AutoDel",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+            status=SeriesStatus.WANTED,
+        )
+    )
+    removed_calls: list[tuple[list[int], bool]] = []
+
+    class FakeTx:
+        async def list_torrents(self):
+            return [
+                TransmissionTorrent(
+                    id=42,
+                    name="AutoDel v01 (2024)",
+                    percent_done=1.0,
+                    download_dir=str(tx_dir),
+                    total_size=1_050_000,
+                )
+            ]
+
+        async def remove_torrents(self, ids: list[int], delete_local_data: bool = False) -> None:
+            removed_calls.append((ids, delete_local_data))
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "autodel.db",
+        comics_root=comics,
+        manga_root=manga,
+        transmission_download_dir=tx_dir,
+        scheduler_enabled=False,
+        remove_completed_torrents=False,
+    )
+    sched = AutomationScheduler(settings, repo)
+    # Default off -> torrent kept
+    asyncio.run(sched.run_import_sweep(tx_client=FakeTx()))
+    assert removed_calls == []
+
+    # Enabled -> torrent removed with local data after copy
+    sched.set_remove_completed_torrents(True)
+    rep = asyncio.run(sched.run_import_sweep(tx_client=FakeTx()))
+    assert rep["removed_torrents"] == 1
+    assert removed_calls == [([42], True)]

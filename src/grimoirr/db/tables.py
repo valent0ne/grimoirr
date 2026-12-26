@@ -124,3 +124,10 @@ class VolumeMonitorTable(Base):
     )
     volume_number: Mapped[int] = mapped_column(Integer, nullable=False)
     monitored: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class AppSettingTable(Base):
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, nullable=False)

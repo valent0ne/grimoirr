@@ -134,6 +134,52 @@ function summarizeJobResult(job, res) {
   return "Done";
 }
 
+function showConfirmModal({ title = "Confirm action", message = "", confirmText = "Confirm", danger = false } = {}) {
+  const dialog = document.getElementById("confirm-modal");
+  if (!dialog || typeof dialog.showModal !== "function") {
+    return Promise.resolve(window.confirm(message || title));
+  }
+  const titleEl = document.getElementById("confirm-modal-title");
+  const msgEl = document.getElementById("confirm-modal-message");
+  const okBtn = document.getElementById("confirm-modal-ok");
+  const cancelBtn = document.getElementById("confirm-modal-cancel");
+
+  titleEl.textContent = title;
+  msgEl.textContent = message;
+  okBtn.textContent = confirmText;
+  okBtn.classList.toggle("danger", danger);
+  okBtn.classList.toggle("primary", !danger);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      okBtn.removeEventListener("click", onOk);
+      cancelBtn.removeEventListener("click", onCancel);
+      dialog.removeEventListener("cancel", onDialogCancel);
+      dialog.removeEventListener("click", onBackdropClick);
+      if (dialog.open) dialog.close();
+      resolve(value);
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onDialogCancel = (ev) => {
+      ev.preventDefault();
+      finish(false);
+    };
+    const onBackdropClick = (ev) => {
+      if (ev.target === dialog) finish(false);
+    };
+    okBtn.addEventListener("click", onOk);
+    cancelBtn.addEventListener("click", onCancel);
+    dialog.addEventListener("cancel", onDialogCancel);
+    dialog.addEventListener("click", onBackdropClick);
+    dialog.showModal();
+    cancelBtn.focus();
+  });
+}
+
 function showToast(message, type = "info") {
   const container = document.getElementById("toast-container");
   const el = document.createElement("div");
@@ -235,17 +281,25 @@ async function loadSystemTab() {
         : `<p class="muted">No active or failed downloads.</p>`);
 
     // Scheduler jobs
+    const autoRemoveToggle = document.getElementById("auto-remove-torrents-toggle");
+    if (autoRemoveToggle) {
+      autoRemoveToggle.checked = Boolean(statusData.scheduler.remove_completed_torrents);
+    }
     const jobs = statusData.scheduler.jobs || [];
-    jobsEl.innerHTML = `<table><thead><tr><th>Job</th><th>Interval</th><th>State</th><th>Last Run</th><th>Last Result</th><th>Action</th></tr></thead><tbody>${jobs
+    jobsEl.innerHTML = `<table><thead><tr><th>Job</th><th>Schedule</th><th>Interval</th><th>State</th><th>Last Run</th><th>Last Result</th><th>Action</th></tr></thead><tbody>${jobs
       .map(
-        (j) => `<tr>
+        (j) => {
+          const isEnabled = j.enabled !== false;
+          return `<tr>
         <td><strong>${escapeHtml(j.name)}</strong></td>
+        <td><button type="button" class="btn small ${isEnabled ? "job-toggle-on" : "job-toggle-off"}" data-toggle-job="${escapeHtml(j.name)}" data-enabled="${isEnabled ? "true" : "false"}" aria-pressed="${isEnabled ? "true" : "false"}">${isEnabled ? "Enabled" : "Paused"}</button></td>
         <td>${Math.round(j.interval_seconds / 60)}m</td>
         <td>${j.running ? "Running" : "Idle"}</td>
         <td>${escapeHtml(formatDate(j.last_run))}</td>
         <td class="${j.last_error ? "status-bad" : "muted"}">${escapeHtml(j.last_error || summarizeJobResult(j.name, j.last_result))}</td>
         <td><button type="button" class="btn small" data-run-job="${escapeHtml(j.name)}"${j.running ? " disabled" : ""}>Run Now</button></td>
-      </tr>`
+      </tr>`;
+        }
       )
       .join("")}</tbody></table>`;
 
@@ -364,7 +418,7 @@ function renderSeriesList() {
             </div>
             <p class="muted series-sub">${escapeHtml(s.media_type === "comics" ? "Comics" : "Manga")}${s.external_provider ? ` · ${escapeHtml(s.external_provider)}` : ""}</p>
             <div class="series-status-row">
-              <button type="button" class="monitor-toggle${monitored ? " is-monitored" : ""}" data-action="toggle-monitor" data-id="${s.id}" data-status="${escapeHtml(s.status)}" title="${monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}">
+              <button type="button" class="monitor-toggle${monitored ? " is-monitored" : ""}" data-action="toggle-monitor" data-id="${s.id}" data-status="${escapeHtml(s.status)}" aria-pressed="${monitored ? "true" : "false"}" title="${monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}">
                 ${monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
                 <span>${monitored ? "Monitored" : "Unmonitored"}</span>
               </button>
@@ -512,7 +566,7 @@ function renderSeriesDetail(detail) {
             <span class="badge">${escapeHtml(detail.profile_name || s.profile_id)}</span>
             <span class="badge">${escapeHtml(volText)}</span>
             ${s.external_provider ? `<span class="badge">${escapeHtml(s.external_provider)}</span>` : ""}
-            <button type="button" class="monitor-toggle${monitored ? " is-monitored" : ""}" data-detail-action="toggle-monitor" data-status="${escapeHtml(s.status)}" title="${monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}">
+            <button type="button" class="monitor-toggle${monitored ? " is-monitored" : ""}" data-detail-action="toggle-monitor" data-status="${escapeHtml(s.status)}" aria-pressed="${monitored ? "true" : "false"}" title="${monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}">
               ${monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
               <span>${monitored ? "Monitored" : "Unmonitored"}</span>
             </button>
@@ -564,7 +618,7 @@ function renderSeriesDetail(detail) {
               .map(
                 (v) => `<tr>
                 <td>
-                  <button type="button" class="vol-monitor-btn${v.monitored ? " is-monitored" : ""}" data-detail-action="toggle-vol-monitor" data-volume-number="${v.volume_number}" data-monitored="${v.monitored ? "true" : "false"}" title="${v.monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}" aria-label="${v.monitored ? "Unmonitor" : "Monitor"} Volume ${v.volume_number}">
+                  <button type="button" class="vol-monitor-btn${v.monitored ? " is-monitored" : ""}" data-detail-action="toggle-vol-monitor" data-volume-number="${v.volume_number}" data-monitored="${v.monitored ? "true" : "false"}" aria-pressed="${v.monitored ? "true" : "false"}" title="${v.monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}" aria-label="${v.monitored ? "Unmonitor" : "Monitor"} Volume ${v.volume_number}">
                     ${v.monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
                   </button>
                 </td>
@@ -611,7 +665,7 @@ async function openSeriesDetail(seriesId, { updateHash = true } = {}) {
     renderSeriesDetail(detail);
   } catch (err) {
     showToast(`Failed to load series: ${err.message}`, "error");
-    closeSeriesDetail({ updateHash });
+    closeSeriesDetail({ updateHash: true });
   }
 }
 
@@ -701,7 +755,13 @@ async function handleSeriesAction(btn) {
   }
   if (action === "remove") {
     const title = btn.dataset.title || `series #${id}`;
-    if (!window.confirm(`Remove "${title}" from tracking?`)) return;
+    const ok = await showConfirmModal({
+      title: "Remove series",
+      message: `Remove "${title}" from Grimoirr tracking? Files on disk will not be deleted.`,
+      confirmText: "Remove",
+      danger: true,
+    });
+    if (!ok) return;
     btn.disabled = true;
     try {
       await api(`/api/v1/series/${id}`, { method: "DELETE" });
@@ -846,7 +906,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
     document.getElementById(`tab-${activeTab}`).classList.add("active");
     if (activeTab === "history") loadHistory();
     if (activeTab === "system") loadSystemTab();
-    if (activeTab === "library") closeSeriesDetail();
+    closeSeriesDetail({ updateHash: true });
   });
 });
 
@@ -880,6 +940,54 @@ document.addEventListener("click", (e) => {
 
 // System tab actions
 document.getElementById("refresh-system-btn").addEventListener("click", loadSystemTab);
+document.getElementById("auto-remove-torrents-toggle").addEventListener("change", async (e) => {
+  const cb = e.currentTarget;
+  const enabled = cb.checked;
+  cb.disabled = true;
+  try {
+    await api("/api/v1/scheduler/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ remove_completed_torrents: enabled }),
+    });
+    showToast(
+      enabled
+        ? "Auto-remove completed Transmission torrents enabled."
+        : "Auto-remove completed Transmission torrents disabled.",
+      "success"
+    );
+  } catch (err) {
+    cb.checked = !enabled;
+    showToast(`Failed to update setting: ${err.message}`, "error");
+  } finally {
+    cb.disabled = false;
+  }
+});
+document.getElementById("scheduler-jobs-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-toggle-job]");
+  if (!btn) return;
+  const job = btn.dataset.toggleJob;
+  const nextEnabled = btn.dataset.enabled !== "true";
+  btn.disabled = true;
+  try {
+    await api(`/api/v1/scheduler/jobs/${encodeURIComponent(job)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled: nextEnabled }),
+    });
+    btn.dataset.enabled = String(nextEnabled);
+    btn.setAttribute("aria-pressed", String(nextEnabled));
+    btn.textContent = nextEnabled ? "Enabled" : "Paused";
+    btn.classList.toggle("job-toggle-on", nextEnabled);
+    btn.classList.toggle("job-toggle-off", !nextEnabled);
+    showToast(
+      `Scheduler job "${job}" ${nextEnabled ? "enabled" : "paused"}.`,
+      "success"
+    );
+  } catch (err) {
+    showToast(`Failed to toggle job "${job}": ${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
 document.getElementById("test-telegram-btn").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
@@ -914,11 +1022,17 @@ document.getElementById("downloads-list").addEventListener("click", async (e) =>
   const isHistory = btn.dataset.dlHistory === "true";
   const keepFiles = client === "transmission" && progress >= 100;
   const msg = keepFiles
-    ? `Remove completed torrent "${name}" from Transmission? (Local files will be kept.)`
+    ? `Remove completed torrent "${name}" from Transmission? Local files will be kept.`
     : client === "transmission"
       ? `Delete "${name}" from Transmission AND delete its local downloaded files?`
       : `Delete "${name}" from SABnzbd?`;
-  if (!window.confirm(msg)) return;
+  const ok = await showConfirmModal({
+    title: "Delete download",
+    message: msg,
+    confirmText: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
   btn.disabled = true;
   try {
     await api(
@@ -1165,7 +1279,13 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   }
   if (action === "remove") {
     const title = btn.dataset.title || `series #${id}`;
-    if (!window.confirm(`Remove "${title}" from tracking?`)) return;
+    const ok = await showConfirmModal({
+      title: "Remove series",
+      message: `Remove "${title}" from Grimoirr tracking? Files on disk will not be deleted.`,
+      confirmText: "Remove",
+      danger: true,
+    });
+    if (!ok) return;
     btn.disabled = true;
     try {
       await api(`/api/v1/series/${id}`, { method: "DELETE" });
@@ -1188,6 +1308,7 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
         body: JSON.stringify({ monitored: nextMonitored }),
       });
       btn.dataset.monitored = String(nextMonitored);
+      btn.setAttribute("aria-pressed", String(nextMonitored));
       btn.classList.toggle("is-monitored", nextMonitored);
       btn.innerHTML = nextMonitored ? ICONS.bookmarkOn : ICONS.bookmarkOff;
       btn.title = nextMonitored
@@ -1211,11 +1332,13 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   if (action === "delete-volume") {
     const volId = Number(btn.dataset.volumeId);
     const filename = btn.dataset.filename || `volume #${volId}`;
-    if (
-      !window.confirm(
-        `Permanently delete "${filename}" from disk and remove it from Grimoirr? This cannot be undone.`
-      )
-    ) {
+    const ok = await showConfirmModal({
+      title: "Delete volume file",
+      message: `Permanently delete "${filename}" from disk and remove it from Grimoirr? This cannot be undone.`,
+      confirmText: "Delete",
+      danger: true,
+    });
+    if (!ok) {
       return;
     }
     btn.disabled = true;
@@ -1485,7 +1608,13 @@ document.getElementById("profiles-list").addEventListener("click", async (e) => 
     return;
   }
   if (action === "delete") {
-    if (!window.confirm(`Delete profile "${pid}"?`)) return;
+    const ok = await showConfirmModal({
+      title: "Delete quality profile",
+      message: `Delete profile "${pid}"?`,
+      confirmText: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
     btn.disabled = true;
     try {
       await api(`/api/v1/profiles/${encodeURIComponent(pid)}`, { method: "DELETE" });
