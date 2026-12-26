@@ -422,6 +422,7 @@ class AutomationScheduler:
                     if profile is None:
                         continue
                     owned = self._repo.list_owned_volumes(series.id)
+                    monitors = self._repo.get_volume_monitors(series.id)
                     owned_vol_nums: dict[int, int] = {}
                     for vol in owned:
                         p = self._parser.parse(vol.filename)
@@ -441,9 +442,21 @@ class AutomationScheduler:
                         if self._repo.is_blocklisted(item.candidate.title, series_id=series.id):
                             continue
                         cand_vols = item.parsed.volumes
-                        has_missing = not owned or (
-                            bool(cand_vols) and any(v not in owned_vol_nums for v in cand_vols)
-                        )
+                        if cand_vols:
+                            missing_vols = [v for v in cand_vols if v not in owned_vol_nums]
+                            if missing_vols:
+                                monitored_missing = [
+                                    v for v in missing_vols if monitors.get(v, True)
+                                ]
+                                if not monitored_missing:
+                                    continue
+                                has_missing = True
+                            else:
+                                if not any(monitors.get(v, True) for v in cand_vols):
+                                    continue
+                                has_missing = False
+                        else:
+                            has_missing = not owned
                         if not has_missing:
                             # All candidate volumes owned: require protocol-neutral upgrade
                             existing_scores = (
