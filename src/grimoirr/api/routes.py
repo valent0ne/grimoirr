@@ -797,7 +797,7 @@ async def test_telegram_notification(request: Request) -> dict[str, str]:
         )
     notifier = TelegramNotifier(cfg.telegram_bot_token.get_secret_value(), cfg.telegram_chat_id)
     try:
-        await notifier.send("[Grimoirr] Test notification — Telegram integration is working!")
+        await notifier.notify_test()
     except (httpx.HTTPError, RuntimeError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
