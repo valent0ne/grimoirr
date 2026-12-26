@@ -1,0 +1,33 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Frontend
+web/node_modules/
+web/dist/
+
+# Runtime / Local State
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
+data/
+logs/
+
+# Private Design Specs & Plans (never commit)
+docs/specs/
+docs/plans/
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
