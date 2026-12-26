@@ -572,6 +572,7 @@ def test_api_series_cover_extraction_and_404(tmp_path: Path) -> None:
     (comics / "Cover Book").mkdir(parents=True)
     with zipfile.ZipFile(comics / "Cover Book" / "v01.cbz", "w") as zf:
         zf.writestr("__MACOSX/._001.jpg", b"junk")
+        zf.writestr("002.jpg", b"\xff\xd8\xff\xe0page2")
         zf.writestr("001.jpg", b"\xff\xd8\xff\xe0fakejpeg")
     (comics / "Empty Book").mkdir(parents=True)
 
