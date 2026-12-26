@@ -679,7 +679,7 @@ function renderSeriesDetail(detail) {
               </tr>`
               )
               .join("")}</tbody></table></div>`
-          : `<p class="muted">No numbered volumes known yet. Set <strong>Total Volumes</strong> in Edit Series or click <strong>Scan Folder</strong>.</p>`
+          : `<p class="muted">No numbered volumes known yet. Click <strong>Refresh Metadata</strong> or <strong>Scan Folder</strong>.</p>`
       }
     </div>
 
