@@ -68,3 +68,15 @@ def test_api_profiles_series_and_scoring_preview(tmp_path: Path) -> None:
 
         assert client.delete(f"/api/v1/series/{sid}").status_code == 204
         assert client.delete(f"/api/v1/series/{sid}").status_code == 404
+
+
+def test_webui_serves_index_and_history_endpoints(tmp_path: Path) -> None:
+    settings = GrimoirrSettings(db_path=tmp_path / "ui.db")
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/")
+        assert page.status_code == 200
+        assert "text/html" in page.headers.get("content-type", "")
+        assert "Grimoirr" in page.text
+
+        assert client.get("/api/v1/history").json() == []
+        assert client.get("/api/v1/blocklist").json() == []

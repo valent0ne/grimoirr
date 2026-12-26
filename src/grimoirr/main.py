@@ -2,15 +2,20 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import typer
 import uvicorn
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from grimoirr import __version__
 from grimoirr.api import router as api_router
 from grimoirr.config import GrimoirrSettings
 from grimoirr.db import GrimoirrRepository, create_session_factory, create_sqlite_engine, init_db
+
+_STATIC_DIR = Path(__file__).parent / "static"
 
 
 def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
@@ -31,6 +36,12 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
 
     application = FastAPI(title="Grimoirr", version=__version__, lifespan=lifespan)
     application.include_router(api_router)
+    if _STATIC_DIR.is_dir():
+        application.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+
+    @application.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(_STATIC_DIR / "index.html")
 
     @application.get("/api/v1/health")
     def health() -> dict[str, str]:
