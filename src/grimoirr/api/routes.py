@@ -5,8 +5,12 @@ import ipaddress
 import logging
 import os
 import stat
+import tempfile
+import time
+import unicodedata
 import zipfile
 import zlib
+from collections import deque
 from contextlib import suppress
 from pathlib import Path as StdPath
 from urllib.parse import urlparse
@@ -77,6 +81,92 @@ _IMAGE_MEDIA_TYPES = {
 }
 _MAX_COVER_BYTES = 10 * 1024 * 1024
 _IGNORED_LIBRARY_DIRS = frozenset({"covers", "@eadir", "kfx"})
+_PATH_STATUS_TTL_SECONDS = 600.0
+_path_status_cache: dict[tuple[str, ...], tuple[float, list["PathStatus"]]] = {}
+_cover_missing_cache: set[tuple[str, int]] = set()
+
+
+def _cover_cache_dir(cfg: GrimoirrSettings) -> StdPath:
+    return cfg.db_path.parent / "covers"
+
+
+def _invalidate_cover_cache(cfg: GrimoirrSettings, series_id: int) -> None:
+    db_key = str(cfg.db_path)
+    _cover_missing_cache.discard((db_key, series_id))
+    cache_dir = _cover_cache_dir(cfg)
+    if cache_dir.is_dir():
+        for ext in _IMAGE_MEDIA_TYPES:
+            p = cache_dir / f"{series_id}{ext}"
+            with suppress(OSError):
+                p.unlink(missing_ok=True)
+
+
+def _invalidate_path_cache() -> None:
+    _path_status_cache.clear()
+
+
+def _get_cached_paths(cfg: GrimoirrSettings, *, refresh: bool = False) -> list["PathStatus"]:
+    key = (
+        str(cfg.db_path),
+        str(cfg.comics_root),
+        str(cfg.manga_root),
+        str(cfg.sabnzbd_download_dir),
+        str(cfg.transmission_download_dir),
+    )
+    now = time.monotonic()
+    if not refresh and key in _path_status_cache:
+        ts, cached = _path_status_cache[key]
+        if (now - ts) < _PATH_STATUS_TTL_SECONDS:
+            return cached
+    paths = [
+        PathStatus(name="db_path", path=str(cfg.db_path), exists=cfg.db_path.exists()),
+        PathStatus(
+            name="comics_root",
+            path=str(cfg.comics_root),
+            exists=cfg.comics_root.is_dir(),
+        ),
+        PathStatus(
+            name="manga_root",
+            path=str(cfg.manga_root),
+            exists=cfg.manga_root.is_dir(),
+        ),
+        PathStatus(
+            name="sabnzbd_download_dir",
+            path=str(cfg.sabnzbd_download_dir),
+            exists=cfg.sabnzbd_download_dir.is_dir(),
+        ),
+        PathStatus(
+            name="transmission_download_dir",
+            path=str(cfg.transmission_download_dir),
+            exists=cfg.transmission_download_dir.is_dir(),
+        ),
+    ]
+    _path_status_cache[key] = (now, paths)
+    return paths
+
+
+def _title_search_variants(title: str) -> list[str]:
+    variants: list[str] = []
+
+    def _add(val: str) -> None:
+        cleaned = " ".join(val.split()).strip()
+        if cleaned and cleaned not in variants:
+            variants.append(cleaned)
+
+    _add(title)
+    ascii_folded = (
+        unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    )
+    _add(ascii_folded)
+    if " - " in title:
+        _add(title.replace(" - ", ": "))
+        _add(title.replace(" - ", " "))
+        _add(title.split(" - ", 1)[0])
+    if " - " in ascii_folded:
+        _add(ascii_folded.replace(" - ", ": "))
+        _add(ascii_folded.replace(" - ", " "))
+        _add(ascii_folded.split(" - ", 1)[0])
+    return variants
 
 
 class ScoringPreviewRequest(BaseModel):
@@ -427,6 +517,12 @@ async def search_metadata(
         return await ComicVineClient(cfg.comicvine_api_key.get_secret_value()).search_volumes(q)
     except HTTPException:
         raise
+    except MetadataRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": str(int(exc.retry_after))},
+        ) from None
     except httpx.TimeoutException:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
@@ -445,24 +541,49 @@ def list_series(request: Request, media_type: MediaType | None = None) -> list[S
 
 
 async def _fetch_metadata_matches(
-    cfg: GrimoirrSettings, series: SeriesResponse
+    cfg: GrimoirrSettings,
+    series: SeriesResponse,
+    *,
+    client: httpx.AsyncClient | None = None,
 ) -> list[MetadataMatch]:
     if series.media_type == MediaType.MANGA:
         token = cfg.anilist_token.get_secret_value() if cfg.anilist_token else None
-        return await AniListClient(access_token=token).search_manga(series.title)
+        al = AniListClient(access_token=token, client=client)
+        if series.external_id and series.external_id.isdigit():
+            direct = await al.get_manga_by_id(int(series.external_id))
+            if direct is not None:
+                return [direct]
+        for query in _title_search_variants(series.title):
+            matches = await al.search_manga(query)
+            if matches:
+                return matches
+        return []
     if not cfg.comicvine_api_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="ComicVine API key is not configured.",
         )
-    return await ComicVineClient(
-        cfg.comicvine_api_key.get_secret_value()
-    ).search_volumes(series.title)
+    cv = ComicVineClient(cfg.comicvine_api_key.get_secret_value(), client=client)
+    if series.external_id and series.external_id.isdigit():
+        direct = await cv.get_volume_by_id(series.external_id)
+        if direct is not None:
+            return [direct]
+    for query in _title_search_variants(series.title):
+        matches = await cv.search_volumes(query)
+        if matches:
+            return matches
+    return []
 
 
 def _apply_metadata_match(
-    repo: GrimoirrRepository, series: SeriesResponse, matches: list[MetadataMatch]
+    repo: GrimoirrRepository, series_id: int, matches: list[MetadataMatch]
 ) -> SeriesResponse:
+    series = repo.get_series(series_id)
+    if series is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
     if not matches:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -507,16 +628,23 @@ def _apply_metadata_match(
 
 
 async def _refresh_series_metadata_once(
-    repo: GrimoirrRepository, cfg: GrimoirrSettings, series: SeriesResponse
-) -> SeriesResponse | None:
+    repo: GrimoirrRepository,
+    cfg: GrimoirrSettings,
+    series: SeriesResponse,
+    *,
+    client: httpx.AsyncClient | None = None,
+    retry_on_rate_limit: bool = True,
+) -> tuple[SeriesResponse | None, bool]:
+    """Return (updated_series, was_rate_limited)."""
     if series.media_type == MediaType.COMICS and not cfg.comicvine_api_key:
-        return None
-    for attempt in range(2):
+        return None, False
+    attempts = 2 if retry_on_rate_limit else 1
+    for attempt in range(attempts):
         try:
-            matches = await _fetch_metadata_matches(cfg, series)
-            return _apply_metadata_match(repo, series, matches)
+            matches = await _fetch_metadata_matches(cfg, series, client=client)
+            return _apply_metadata_match(repo, series.id, matches), False
         except MetadataRateLimitError as exc:
-            if attempt == 0:
+            if retry_on_rate_limit and attempt == 0:
                 logger.warning(
                     "Metadata rate limit for '%s' (id=%d); sleeping %.1fs before retry",
                     series.title,
@@ -526,12 +654,12 @@ async def _refresh_series_metadata_once(
                 await asyncio.sleep(exc.retry_after)
                 continue
             logger.warning(
-                "Metadata refresh skipped after rate limit for '%s' (id=%d): %s",
+                "Metadata refresh rate-limited for '%s' (id=%d): %s",
                 series.title,
                 series.id,
                 exc,
             )
-            return None
+            return None, True
         except HTTPException as exc:
             logger.warning(
                 "Metadata refresh skipped for '%s' (id=%d): %s",
@@ -539,7 +667,7 @@ async def _refresh_series_metadata_once(
                 series.id,
                 exc.detail,
             )
-            return None
+            return None, False
         except (httpx.HTTPError, RuntimeError, ValueError) as exc:
             logger.warning(
                 "Metadata refresh failed for '%s' (id=%d): %s",
@@ -547,34 +675,69 @@ async def _refresh_series_metadata_once(
                 series.id,
                 exc,
             )
-            return None
-    return None
+            return None, False
+    return None, False
 
 
-async def _run_metadata_refresh_batch(
-    repo: GrimoirrRepository, cfg: GrimoirrSettings, series_ids: list[int]
+def _enqueue_metadata_refresh(
+    app_state, repo: GrimoirrRepository, cfg: GrimoirrSettings, ids: list[int]
+) -> int:
+    queue: deque[int] | None = getattr(app_state, "metadata_refresh_queue", None)
+    queued_set: set[int] | None = getattr(app_state, "metadata_refresh_queued", None)
+    if queue is None or queued_set is None:
+        queue = deque()
+        queued_set = set()
+        app_state.metadata_refresh_queue = queue
+        app_state.metadata_refresh_queued = queued_set
+    added = 0
+    for sid in ids:
+        if sid not in queued_set:
+            queue.append(sid)
+            queued_set.add(sid)
+            added += 1
+    existing_task = getattr(app_state, "metadata_refresh_task", None)
+    if (added > 0 or queue) and (existing_task is None or existing_task.done()):
+        app_state.metadata_refresh_task = asyncio.create_task(
+            _drain_metadata_refresh_queue(app_state, repo, cfg)
+        )
+    return added
+
+
+async def _drain_metadata_refresh_queue(
+    app_state, repo: GrimoirrRepository, cfg: GrimoirrSettings
 ) -> None:
+    queue: deque[int] = app_state.metadata_refresh_queue
+    queued_set: set[int] = app_state.metadata_refresh_queued
     refreshed = 0
     failed = 0
     skipped = 0
     delay = max(0.0, float(cfg.metadata_refresh_delay_seconds))
-    for idx, sid in enumerate(series_ids):
-        series = repo.get_series(sid)
-        if series is None:
-            skipped += 1
-            continue
-        if series.media_type == MediaType.COMICS and not cfg.comicvine_api_key:
-            skipped += 1
-            continue
-        updated = await _refresh_series_metadata_once(repo, cfg, series)
-        if updated is not None:
-            refreshed += 1
-        else:
-            failed += 1
-        if idx < len(series_ids) - 1 and delay > 0:
-            await asyncio.sleep(delay)
+    async with httpx.AsyncClient(timeout=20.0) as shared_http:
+        while queue:
+            sid = queue.popleft()
+            queued_set.discard(sid)
+            try:
+                series = repo.get_series(sid)
+                if series is None:
+                    skipped += 1
+                    continue
+                if series.media_type == MediaType.COMICS and not cfg.comicvine_api_key:
+                    skipped += 1
+                    continue
+                updated, _ = await _refresh_series_metadata_once(
+                    repo, cfg, series, client=shared_http
+                )
+                if updated is not None:
+                    refreshed += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+                logger.exception("Unexpected error refreshing metadata for series id=%d", sid)
+            if queue and delay > 0:
+                await asyncio.sleep(delay)
     logger.info(
-        "Metadata refresh-all finished: refreshed=%d failed=%d skipped=%d",
+        "Metadata refresh queue finished: refreshed=%d failed=%d skipped=%d",
         refreshed,
         failed,
         skipped,
@@ -586,21 +749,18 @@ async def refresh_all_metadata(
     request: Request,
     only_missing: bool = Query(default=False),
 ) -> dict[str, int | bool]:
-    existing_task = getattr(request.app.state, "metadata_refresh_task", None)
-    if existing_task is not None and not existing_task.done():
-        return {"queued": 0, "already_running": True}
     repo = _repo(request)
     cfg = _settings(request)
     target_ids = [
         s.id
         for s in repo.list_series()
-        if not only_missing or (not s.synopsis and not s.external_id)
+        if (s.media_type != MediaType.COMICS or bool(cfg.comicvine_api_key))
+        and (not only_missing or not s.synopsis or not s.external_id)
     ]
-    if target_ids:
-        request.app.state.metadata_refresh_task = asyncio.create_task(
-            _run_metadata_refresh_batch(repo, cfg, target_ids)
-        )
-    return {"queued": len(target_ids), "already_running": False}
+    existing_task = getattr(request.app.state, "metadata_refresh_task", None)
+    was_running = existing_task is not None and not existing_task.done()
+    queued = _enqueue_metadata_refresh(request.app.state, repo, cfg, target_ids)
+    return {"queued": queued, "already_running": was_running}
 
 
 @router.post("/series", response_model=SeriesResponse, status_code=status.HTTP_201_CREATED)
@@ -635,9 +795,13 @@ async def create_series(request: Request, payload: SeriesCreate) -> SeriesRespon
         and not created.authors
         and not created.publisher
     ):
-        updated = await _refresh_series_metadata_once(repo, cfg, created)
+        updated, rate_limited = await _refresh_series_metadata_once(
+            repo, cfg, created, retry_on_rate_limit=False
+        )
         if updated is not None:
             return updated
+        if rate_limited:
+            _enqueue_metadata_refresh(request.app.state, repo, cfg, [created.id])
     return created
 
 
@@ -688,6 +852,7 @@ def delete_series(request: Request, series_id: int) -> None:
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
+    _invalidate_cover_cache(_settings(request), series_id)
 
 
 @router.post("/series/{series_id}/scan", response_model=ScanResponse)
@@ -712,6 +877,7 @@ def scan_series(request: Request, series_id: int) -> ScanResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Media folder inaccessible: {exc}",
         ) from None
+    _invalidate_cover_cache(cfg, series_id)
     owned = repo.list_owned_volumes(series_id)
     return ScanResponse(
         series_id=series_id,
@@ -819,6 +985,7 @@ async def grab_release(request: Request, series_id: int, payload: GrabRequest) -
             detail=f"Prowlarr grab failed: {exc}",
         ) from None
     repo.update_series_status(series_id, SeriesStatus.DOWNLOADING)
+    _scheduler(request).notify_download_started()
     return {"status": "grabbed"}
 
 
@@ -834,6 +1001,12 @@ async def sync_anilist(request: Request, payload: AniListSyncRequest) -> AniList
     service = AniListSyncService(_repo(request), client)
     try:
         return await service.sync_user(user_id=payload.user_id)
+    except MetadataRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": str(int(exc.retry_after))},
+        ) from None
     except httpx.TimeoutException:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
@@ -889,7 +1062,10 @@ async def run_scheduler_job(request: Request, job: str) -> dict[str, object]:
 
 
 @router.get("/system/status", response_model=SystemStatusResponse)
-def system_status(request: Request) -> SystemStatusResponse:
+def system_status(
+    request: Request,
+    refresh_paths: bool = Query(default=False),
+) -> SystemStatusResponse:
     cfg = _settings(request)
     return SystemStatusResponse(
         version=__version__,
@@ -902,29 +1078,7 @@ def system_status(request: Request) -> SystemStatusResponse:
             "comicvine": bool(cfg.comicvine_api_key),
             "telegram": bool(cfg.telegram_bot_token and cfg.telegram_chat_id),
         },
-        paths=[
-            PathStatus(name="db_path", path=str(cfg.db_path), exists=cfg.db_path.exists()),
-            PathStatus(
-                name="comics_root",
-                path=str(cfg.comics_root),
-                exists=cfg.comics_root.is_dir(),
-            ),
-            PathStatus(
-                name="manga_root",
-                path=str(cfg.manga_root),
-                exists=cfg.manga_root.is_dir(),
-            ),
-            PathStatus(
-                name="sabnzbd_download_dir",
-                path=str(cfg.sabnzbd_download_dir),
-                exists=cfg.sabnzbd_download_dir.is_dir(),
-            ),
-            PathStatus(
-                name="transmission_download_dir",
-                path=str(cfg.transmission_download_dir),
-                exists=cfg.transmission_download_dir.is_dir(),
-            ),
-        ],
+        paths=_get_cached_paths(cfg, refresh=refresh_paths),
         scheduler=_scheduler(request).status(),
     )
 
@@ -1008,6 +1162,7 @@ def update_system_config(
     repo.set_settings_bulk(to_persist)
     for field, value in updates:
         setattr(cfg, field, value)
+    _invalidate_path_cache()
 
     return _build_system_config_response(cfg)
 
@@ -1242,16 +1397,13 @@ async def import_library_folders(
         added.append(series.title)
         added_ids.append(series.id)
         try:
-            scan_res = scanner.scan_series(series.id)
+            scan_res = await asyncio.to_thread(scanner.scan_series, series.id)
             volumes_added += scan_res.added
+            _invalidate_cover_cache(cfg, series.id)
         except (ValueError, OSError):
             pass
     if cfg.auto_refresh_metadata and added_ids:
-        existing_task = getattr(request.app.state, "metadata_refresh_task", None)
-        if existing_task is None or existing_task.done():
-            request.app.state.metadata_refresh_task = asyncio.create_task(
-                _run_metadata_refresh_batch(repo, cfg, added_ids)
-            )
+        _enqueue_metadata_refresh(request.app.state, repo, cfg, added_ids)
     return LibraryImportResponse(added=added, skipped=skipped, volumes_added=volumes_added)
 
 
@@ -1268,6 +1420,7 @@ def scan_all_series(request: Request) -> ScanAllResponse:
             res = scanner.scan_series(series.id)
             discovered += res.discovered
             added += res.added
+            _invalidate_cover_cache(cfg, series.id)
         except (ValueError, OSError):
             continue
     return ScanAllResponse(
@@ -1375,6 +1528,12 @@ async def refresh_series_metadata(request: Request, series_id: int) -> SeriesRes
         matches = await _fetch_metadata_matches(cfg, series)
     except HTTPException:
         raise
+    except MetadataRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": str(int(exc.retry_after))},
+        ) from None
     except httpx.TimeoutException:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
@@ -1385,7 +1544,7 @@ async def refresh_series_metadata(request: Request, series_id: int) -> SeriesRes
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Metadata lookup failed: {exc}",
         ) from None
-    return _apply_metadata_match(repo, series, matches)
+    return _apply_metadata_match(repo, series_id, matches)
 
 
 @router.get("/series/{series_id}", response_model=SeriesDetailResponse)
@@ -1539,6 +1698,7 @@ def delete_series_volume(
                 if dir_fd is not None:
                     os.close(dir_fd)
     repo.delete_owned_volume(series_id, volume_id)
+    _invalidate_cover_cache(_settings(request), series_id)
 
 
 def _extract_cover_from_folder(folder: os.PathLike[str] | str) -> tuple[bytes, str] | None:
@@ -1610,22 +1770,57 @@ def get_series_cover(request: Request, series_id: int) -> Response:
             detail=f"Series not found: {series_id}",
         )
     cfg = _settings(request)
+    cache_headers = {
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+    }
+    cache_key = (str(cfg.db_path), series_id)
+    if cache_key in _cover_missing_cache:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
+
+    # Check SSD cover cache first before touching MergerFS
+    cache_dir = _cover_cache_dir(cfg)
+    if cache_dir.is_dir():
+        for ext, mt in _IMAGE_MEDIA_TYPES.items():
+            cached_path = cache_dir / f"{series_id}{ext}"
+            if cached_path.is_file():
+                with suppress(OSError):
+                    return Response(
+                        content=cached_path.read_bytes(),
+                        media_type=mt,
+                        headers=cache_headers,
+                    )
+
     media_root = cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
     root_resolved = media_root.resolve()
     series_dir = (media_root / series.folder_name).resolve()
     if not series_dir.is_relative_to(root_resolved) or series_dir == root_resolved:
+        _cover_missing_cache.add(cache_key)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
     extracted = _extract_cover_from_folder(series_dir)
     if extracted is None:
+        _cover_missing_cache.add(cache_key)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
     img_bytes, media_type = extracted
+
+    ext_for_type = next(
+        (ext for ext, mt in _IMAGE_MEDIA_TYPES.items() if mt == media_type),
+        ".jpg",
+    )
+    with suppress(OSError):
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=cache_dir, prefix=f".{series_id}.", suffix=".tmp", delete=False
+        ) as tmp:
+            tmp_path = StdPath(tmp.name)
+            tmp.write(img_bytes)
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, cache_dir / f"{series_id}{ext_for_type}")
+
     return Response(
         content=img_bytes,
         media_type=media_type,
-        headers={
-            "Cache-Control": "private, max-age=86400",
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers=cache_headers,
     )
 
 

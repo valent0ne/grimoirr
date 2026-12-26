@@ -287,3 +287,10 @@ def test_strict_prefix_title_matching_for_short_titles() -> None:
     assert title_matches_expected("Vinland Saga v01 (2023).cbz", "Saga") is False
     assert title_matches_expected("[DigitalGroup] ORIGIN v01 (2024).cbz", "ORIGIN") is True
     assert title_matches_expected("Wolverine Origin TPB (2014).cbz", "ORIGIN") is False
+
+
+def test_parser_high_volume_leading_zeros_and_year_guard() -> None:
+    parser = ReleaseParser()
+    assert parser.parse("Golgo 13 Vol. 200 (2022).cbz").volumes == [200]
+    assert parser.parse("Series v0001 (2024).cbz").volumes == [1]
+    assert parser.parse("Example Collection 1998 (2024).cbz").volumes == []

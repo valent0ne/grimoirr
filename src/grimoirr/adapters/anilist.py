@@ -15,7 +15,7 @@ _AUTHOR_ROLE_KEYS = ("story", "art", "original creator", "author", "writer")
 _SEARCH_QUERY = """
 query ($search: String!) {
   Page(perPage: 10) {
-    media(search: $search, type: MANGA, sort: SEARCH_MATCH) {
+    media(search: $search, type: MANGA, format_in: [MANGA, ONE_SHOT], sort: SEARCH_MATCH) {
       id
       status
       volumes
@@ -29,6 +29,25 @@ query ($search: String!) {
       }
       coverImage { large }
     }
+  }
+}
+"""
+
+_BY_ID_QUERY = """
+query ($id: Int!) {
+  Media(id: $id, type: MANGA) {
+    id
+    status
+    volumes
+    title { english romaji native }
+    startDate { year }
+    endDate { year }
+    description(asHtml: false)
+    genres
+    staff(perPage: 6, sort: RELEVANCE) {
+      edges { role node { name { full } } }
+    }
+    coverImage { large }
   }
 }
 """
@@ -74,7 +93,14 @@ class AniListClient:
     async def search_manga(self, query: str) -> list[MetadataMatch]:
         data = await self._gql(_SEARCH_QUERY, {"search": query})
         media_items = ((data.get("data") or {}).get("Page") or {}).get("media") or []
-        return [self._to_match(item) for item in media_items]
+        return [m for item in media_items if (m := self._to_match(item)) is not None]
+
+    async def get_manga_by_id(self, media_id: int) -> MetadataMatch | None:
+        data = await self._gql(_BY_ID_QUERY, {"id": media_id})
+        item = (data.get("data") or {}).get("Media")
+        if not isinstance(item, dict):
+            return None
+        return self._to_match(item)
 
     async def get_wanted_manga(
         self,
@@ -94,38 +120,53 @@ class AniListClient:
                 if not mid or mid in seen_ids:
                     continue
                 seen_ids.add(mid)
-                matches.append(self._to_match(media))
+                m = self._to_match(media)
+                if m is not None:
+                    matches.append(m)
         return matches
+
+    @staticmethod
+    def _parse_retry_after(headers: httpx.Headers) -> float:
+        retry_raw = headers.get("Retry-After", "")
+        try:
+            return float(retry_raw)
+        except ValueError:
+            pass
+        reset_raw = headers.get("X-RateLimit-Reset", "")
+        try:
+            import time
+
+            reset_ts = float(reset_raw)
+            return max(5.0, reset_ts - time.time())
+        except ValueError:
+            return 60.0
 
     async def _gql(self, query: str, variables: dict[str, object]) -> dict:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._access_token:
             headers["Authorization"] = f"Bearer {self._access_token}"
         payload = {"query": query, "variables": variables}
-        if self._client is not None:
-            resp = await self._client.post(ANILIST_GRAPHQL_URL, json=payload, headers=headers)
+
+        async def _send(client: httpx.AsyncClient) -> dict:
+            resp = await client.post(ANILIST_GRAPHQL_URL, json=payload, headers=headers)
             if resp.status_code == 429:
-                retry_raw = resp.headers.get("Retry-After", "")
-                try:
-                    retry_after = float(retry_raw)
-                except ValueError:
-                    retry_after = 60.0
-                raise MetadataRateLimitError("AniList", retry_after=retry_after)
+                raise MetadataRateLimitError(
+                    "AniList", retry_after=self._parse_retry_after(resp.headers)
+                )
             resp.raise_for_status()
-            data = resp.json()
+            return resp.json()
+
+        if self._client is not None:
+            data = await _send(self._client)
         else:
             async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(ANILIST_GRAPHQL_URL, json=payload, headers=headers)
-                if resp.status_code == 429:
-                    retry_raw = resp.headers.get("Retry-After", "")
-                    try:
-                        retry_after = float(retry_raw)
-                    except ValueError:
-                        retry_after = 60.0
-                    raise MetadataRateLimitError("AniList", retry_after=retry_after)
-                resp.raise_for_status()
-                data = resp.json()
+                data = await _send(client)
         if data.get("errors"):
+            if any(
+                isinstance(err, dict) and err.get("status") == 429
+                for err in data["errors"]
+            ):
+                raise MetadataRateLimitError("AniList", retry_after=60.0)
             raise RuntimeError(f"AniList GraphQL error: {data['errors']}")
         return data
 
@@ -161,7 +202,10 @@ class AniListClient:
         return ", ".join(picked) if picked else None
 
     @staticmethod
-    def _to_match(item: dict) -> MetadataMatch:
+    def _to_match(item: dict) -> MetadataMatch | None:
+        item_id = item.get("id")
+        if item_id is None or str(item_id).strip() == "":
+            return None
         title_obj = item.get("title") or {}
         title = str(
             title_obj.get("english") or title_obj.get("romaji") or title_obj.get("native") or ""
@@ -176,7 +220,7 @@ class AniListClient:
         pub_status = item.get("status")
         return MetadataMatch(
             provider="anilist",
-            external_id=str(item["id"]),
+            external_id=str(item_id),
             title=title,
             media_type=MediaType.MANGA,
             year=start_year,

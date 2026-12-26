@@ -269,3 +269,26 @@ def test_importer_zip_bomb_cap_move_self_guard_and_pdf_wrapper(tmp_path: Path) -
     r_pdf = importer_big.import_path(series.id, pdf_zip, mode=ImportMode.COPY)
     assert r_pdf.imported_files == ["Book.pdf"]
     assert ((dest_dir / "Book.pdf").stat().st_mode & 0o777) == 0o644
+
+
+def test_importer_skips_dest_mkdir_when_nothing_imported(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="EmptyImport",
+            media_type=MediaType.COMICS,
+            profile_id=DEFAULT_COMICS_PROFILE_ID,
+        )
+    )
+    comics_root = tmp_path / "media" / "comics"
+    empty_src = tmp_path / "empty_src"
+    empty_src.mkdir()
+    importer = ArchiveImporter(
+        repo,
+        comics_root,
+        tmp_path / "media" / "manga",
+        validator=ArchiveValidator(min_size_bytes=50),
+    )
+    report = importer.import_path(series.id, empty_src, mode=ImportMode.COPY)
+    assert report.imported_files == []
+    assert not (comics_root / "EmptyImport").exists()

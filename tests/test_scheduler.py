@@ -322,3 +322,88 @@ def test_import_sweep_auto_removes_completed_transmission_torrent(tmp_path: Path
     rep = asyncio.run(sched.run_import_sweep(tx_client=FakeTx()))
     assert rep["removed_torrents"] == 1
     assert removed_calls == [([42], True)]
+
+
+def test_scheduler_skips_processed_download_and_prefilters_complete_wanted(
+    tmp_path: Path,
+) -> None:
+    import zipfile
+
+    from grimoirr.adapters.transmission import TransmissionTorrent
+    from grimoirr.models import OwnedVolume, QualityProfile, UpgradeMode
+
+    comics = tmp_path / "comics"
+    manga = tmp_path / "manga"
+    tx_dir = tmp_path / "tx"
+    rel = tx_dir / "DoneOnce v01 (2024)"
+    rel.mkdir(parents=True)
+    with zipfile.ZipFile(rel / "DoneOnce v01 (2024).cbz", "w") as zf:
+        zf.writestr("001.jpg", b"\xff\xd8\xff\xe0" + b"x" * 1_050_000)
+
+    repo = _make_repo(tmp_path)
+    repo.upsert_profile(
+        QualityProfile(
+            id="manga-no-upgrade",
+            name="Manga No Upgrade",
+            media_type=MediaType.MANGA,
+            upgrade_mode=UpgradeMode.OFF,
+        )
+    )
+    series = repo.create_series(
+        SeriesCreate(
+            title="DoneOnce",
+            media_type=MediaType.MANGA,
+            profile_id="manga-no-upgrade",
+            status=SeriesStatus.WANTED,
+            total_volumes=1,
+        )
+    )
+    repo.add_owned_volume(
+        OwnedVolume(
+            series_id=series.id,
+            volume_label="v01",
+            filename="DoneOnce v01 (2024).cbz",
+            size_bytes=1_050_000,
+        )
+    )
+
+    class FakeTx:
+        async def list_torrents(self):
+            return [
+                TransmissionTorrent(
+                    id=77,
+                    name="DoneOnce v01 (2024)",
+                    percent_done=1.0,
+                    download_dir=str(tx_dir),
+                    total_size=1_050_000,
+                )
+            ]
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "proc.db",
+        comics_root=comics,
+        manga_root=manga,
+        transmission_download_dir=tx_dir,
+        scheduler_enabled=False,
+        search_delay_seconds=0,
+    )
+    sched = AutomationScheduler(settings, repo)
+    # First sweep processes and marks tx:77 processed
+    rep1 = asyncio.run(sched.run_import_sweep(tx_client=FakeTx()))
+    assert rep1["imported"] == 1
+    # Second sweep skips tx:77 completely (0 imported, 0 skipped)
+    rep2 = asyncio.run(sched.run_import_sweep(tx_client=FakeTx()))
+    assert rep2["imported"] == 0
+    assert rep2["skipped"] == 0
+
+    # Pre-filter skips Prowlarr when all volumes owned and upgrade_mode=OFF
+    search_calls: list[str] = []
+
+    class FakeProwlarr:
+        async def search(self, query: str):
+            search_calls.append(query)
+            return []
+
+    repo.update_series_status(series.id, SeriesStatus.WANTED)
+    asyncio.run(sched.run_wanted_search(prowlarr_client=FakeProwlarr()))
+    assert search_calls == []

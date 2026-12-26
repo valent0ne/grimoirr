@@ -9,12 +9,13 @@ _DELUXE_RE = re.compile(
     r"\b(deluxe|complete\s+(?:series|collection|cycle)|library\s+edition|perfect\s+edition)\b",
     re.IGNORECASE,
 )
+MAX_VOLUME_NUMBER = 500
 _VOLUME_RE = re.compile(
-    r"\b(?:vol(?:ume)?\.?|v|tpb|book|collection|tome)\s*0?(\d{1,3})\b",
+    r"\b(?:vol(?:ume)?\.?|v|tpb|book|collection|tome)\s*0*(\d{1,4})\b",
     re.IGNORECASE,
 )
 _RANGE_RE = re.compile(
-    r"\bv(?:ol(?:ume)?\.?)?\s*0*(\d{1,3})\s*[-–]\s*(?:v(?:ol(?:ume)?\.?)?\s*)?0*(\d{1,3})\b",
+    r"\bv(?:ol(?:ume)?\.?)?\s*0*(\d{1,4})\s*[-–]\s*(?:v(?:ol(?:ume)?\.?)?\s*)?0*(\d{1,4})\b",
     re.IGNORECASE,
 )
 _SINGLE_ISSUE_RE = re.compile(
@@ -106,11 +107,15 @@ class ReleaseParser:
         nums: set[int] = set()
         for start_s, end_s in _RANGE_RE.findall(title):
             start, end = int(start_s), int(end_s)
-            if 0 < start <= end <= 150:
+            if (
+                0 < start <= end <= MAX_VOLUME_NUMBER
+                and (end - start) <= 250
+                and not (1900 <= start <= 2099 or 1900 <= end <= 2099)
+            ):
                 nums.update(range(start, end + 1))
         for m in _VOLUME_RE.findall(title):
             val = int(m)
-            if 0 < val <= 150:
+            if 0 < val <= MAX_VOLUME_NUMBER and not (1900 <= val <= 2099):
                 nums.add(val)
         return sorted(nums)
 
