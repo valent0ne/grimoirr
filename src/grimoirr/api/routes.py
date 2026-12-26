@@ -1622,6 +1622,137 @@ def update_volume_monitor(
     }
 
 
+class BulkDeleteVolumesRequest(BaseModel):
+    volume_ids: list[int] = Field(min_length=1, max_length=500)
+    delete_file: bool = True
+
+
+class BulkMonitorVolumesRequest(BaseModel):
+    volume_numbers: list[int] = Field(min_length=1, max_length=500)
+    monitored: bool
+
+    @field_validator("volume_numbers")
+    @classmethod
+    def _validate_volume_numbers(cls, values: list[int]) -> list[int]:
+        for num in values:
+            if num < 1 or num > 2000:
+                raise ValueError(f"Volume number out of range (1-2000): {num}")
+        return values
+
+
+def _unlink_volume_file(
+    cfg: GrimoirrSettings, series: SeriesResponse, vol: OwnedVolume
+) -> None:
+    if (
+        "/" in vol.filename
+        or "\\" in vol.filename
+        or "\x00" in vol.filename
+        or vol.filename in {"", ".", ".."}
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid volume filename.",
+        )
+    media_root = (
+        cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
+    ).resolve()
+    series_path = media_root / series.folder_name
+    if series_path.is_symlink():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Refusing to delete from symlinked series directory.",
+        )
+    series_dir = series_path.resolve()
+    if not series_dir.is_relative_to(media_root) or series_dir == media_root:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid series directory path.",
+        )
+    if series_dir.is_dir():
+        dir_fd: int | None = None
+        try:
+            dir_fd = os.open(series_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                st = os.lstat(vol.filename, dir_fd=dir_fd)
+            except FileNotFoundError:
+                st = None
+            if st is not None:
+                if stat.S_ISLNK(st.st_mode):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Refusing to delete symlinked volume file.",
+                    )
+                if stat.S_ISREG(st.st_mode):
+                    with suppress(FileNotFoundError):
+                        os.unlink(vol.filename, dir_fd=dir_fd)
+        except HTTPException:
+            raise
+        except OSError as exc:
+            logger.warning("Failed to delete volume file id=%s: %s", vol.id, exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Failed to delete file from disk.",
+            ) from None
+        finally:
+            if dir_fd is not None:
+                os.close(dir_fd)
+
+
+@router.post("/series/{series_id}/volumes/bulk-monitor")
+def bulk_monitor_volumes(
+    request: Request,
+    series_id: int,
+    payload: BulkMonitorVolumesRequest,
+) -> dict[str, int | bool]:
+    repo = _repo(request)
+    if repo.get_series(series_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    updated = 0
+    for vol_num in dict.fromkeys(payload.volume_numbers):
+        try:
+            repo.set_volume_monitored(series_id, vol_num, payload.monitored)
+            updated += 1
+        except IntegrityError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Series not found: {series_id}",
+            ) from None
+    return {"updated": updated, "monitored": payload.monitored}
+
+
+@router.post("/series/{series_id}/volumes/bulk-delete")
+def bulk_delete_volumes(
+    request: Request,
+    series_id: int,
+    payload: BulkDeleteVolumesRequest,
+) -> dict[str, int]:
+    repo = _repo(request)
+    series = repo.get_series(series_id)
+    if series is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    cfg = _settings(request)
+    deleted = 0
+    not_found = 0
+    for vol_id in dict.fromkeys(payload.volume_ids):
+        vol = repo.get_owned_volume(series_id, vol_id)
+        if vol is None:
+            not_found += 1
+            continue
+        if payload.delete_file:
+            _unlink_volume_file(cfg, series, vol)
+        repo.delete_owned_volume(series_id, vol_id)
+        deleted += 1
+    if deleted > 0:
+        _invalidate_cover_cache(cfg, series_id)
+    return {"deleted": deleted, "not_found": not_found}
+
+
 @router.delete("/series/{series_id}/volumes/{volume_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_series_volume(
     request: Request,
@@ -1642,63 +1773,11 @@ def delete_series_volume(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Volume not found: {volume_id}",
         )
+    cfg = _settings(request)
     if delete_file:
-        cfg = _settings(request)
-        if (
-            "/" in vol.filename
-            or "\\" in vol.filename
-            or "\x00" in vol.filename
-            or vol.filename in {"", ".", ".."}
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Invalid volume filename.",
-            )
-        media_root = (
-            cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
-        ).resolve()
-        series_path = media_root / series.folder_name
-        if series_path.is_symlink():
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Refusing to delete from symlinked series directory.",
-            )
-        series_dir = series_path.resolve()
-        if not series_dir.is_relative_to(media_root) or series_dir == media_root:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Invalid series directory path.",
-            )
-        if series_dir.is_dir():
-            dir_fd: int | None = None
-            try:
-                dir_fd = os.open(series_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                try:
-                    st = os.lstat(vol.filename, dir_fd=dir_fd)
-                except FileNotFoundError:
-                    st = None
-                if st is not None:
-                    if stat.S_ISLNK(st.st_mode):
-                        raise HTTPException(
-                            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                            detail="Refusing to delete symlinked volume file.",
-                        )
-                    if stat.S_ISREG(st.st_mode):
-                        with suppress(FileNotFoundError):
-                            os.unlink(vol.filename, dir_fd=dir_fd)
-            except HTTPException:
-                raise
-            except OSError as exc:
-                logger.warning("Failed to delete volume file id=%s: %s", volume_id, exc)
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="Failed to delete file from disk.",
-                ) from None
-            finally:
-                if dir_fd is not None:
-                    os.close(dir_fd)
+        _unlink_volume_file(cfg, series, vol)
     repo.delete_owned_volume(series_id, volume_id)
-    _invalidate_cover_cache(_settings(request), series_id)
+    _invalidate_cover_cache(cfg, series_id)
 
 
 def _extract_cover_from_folder(folder: os.PathLike[str] | str) -> tuple[bytes, str] | None:

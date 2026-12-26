@@ -15,6 +15,10 @@ let blocklistPage = 1;
 let blocklistPageSize = 25;
 let activeSettingsSection = null;
 let settingsPrevFocus = null;
+let activeDetailFilesTab = "volumes";
+let currentDetailData = null;
+const selectedVolumeNumbers = new Set();
+const selectedUnnumberedIds = new Set();
 const DEFAULT_PROFILE_IDS = new Set(["comics-collected-default", "manga-tankobon-default"]);
 const ICONS = {
   scan: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
@@ -28,6 +32,9 @@ const ICONS = {
   back: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>`,
   plus: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
   check: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`,
+  download: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+  play: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>`,
+  external: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
 };
 
 const INTEGRATION_LABELS = {
@@ -402,7 +409,7 @@ async function loadSystemStatusSections() {
         <td>${j.running ? "Running" : "Idle"}</td>
         <td>${escapeHtml(formatDate(j.last_run))}</td>
         <td class="${j.last_error ? "status-bad" : "muted"}">${escapeHtml(j.last_error || summarizeJobResult(j.name, j.last_result))}</td>
-        <td><button type="button" class="btn small" data-run-job="${escapeHtml(j.name)}"${j.running ? " disabled" : ""}>Run Now</button></td>
+        <td><button type="button" class="btn small secondary" data-run-job="${escapeHtml(j.name)}"${j.running ? " disabled" : ""}>${ICONS.play}<span>Run Now</span></button></td>
       </tr>`;
       })
       .join("")}</tbody></table>`;
@@ -480,8 +487,8 @@ function renderProfiles() {
         <p>Singles: <strong>${p.allow_singles ? "Allowed" : "Rejected"}</strong> · Upgrades: <strong>${escapeHtml(labelUpgrade(p.upgrade_mode))}</strong></p>
         <p>Seeders: <strong>${p.min_seeders}</strong> · Usenet: <strong>+${p.usenet_bonus}</strong> · Digital: <strong>+${p.digital_bonus}</strong> · Custom rules: <strong>${cfCount}</strong></p>
         <div class="card-actions">
-          <button type="button" class="btn small" data-profile-action="edit" data-id="${escapeHtml(p.id)}" aria-expanded="false" aria-controls="profile-form-${escapeHtml(p.id)}">Edit</button>
-          ${isDefault ? "" : `<button type="button" class="btn small danger" data-profile-action="delete" data-id="${escapeHtml(p.id)}">Delete</button>`}
+          <button type="button" class="btn small" data-profile-action="edit" data-id="${escapeHtml(p.id)}" aria-expanded="false" aria-controls="profile-form-${escapeHtml(p.id)}">${ICONS.edit}<span>Edit</span></button>
+          ${isDefault ? "" : `<button type="button" class="btn small danger" data-profile-action="delete" data-id="${escapeHtml(p.id)}">${ICONS.remove}<span>Delete</span></button>`}
         </div>
         <form id="profile-form-${escapeHtml(p.id)}" class="card-drawer hidden" data-profile-form="${escapeHtml(p.id)}">
           <div class="form-grid">
@@ -504,8 +511,8 @@ function renderProfiles() {
             <textarea name="custom_formats_json" rows="4">${escapeHtml(cfJson)}</textarea>
           </label>
           <div class="form-actions">
-            <button type="submit" class="btn small primary">Save</button>
             <button type="button" class="btn small" data-profile-action="cancel-edit" data-id="${escapeHtml(p.id)}">Cancel</button>
+            <button type="submit" class="btn small primary">${ICONS.check}<span>Save</span></button>
           </div>
         </form>
       </div>`;
@@ -559,7 +566,7 @@ function renderSeriesList() {
           </div>
           <div class="series-meta">
             <div class="card-title-row">
-              <h3><button type="button" class="series-title-btn" data-action="open-detail" data-id="${s.id}">${escapeHtml(s.title)}</button></h3>
+              <h3><button type="button" class="series-title-btn" data-action="open-detail" data-id="${s.id}" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</button></h3>
               <span class="badge">${escapeHtml(volText)}</span>
             </div>
             <p class="muted series-sub">${escapeHtml(labelMediaType(s.media_type))}${s.external_provider ? ` · ${escapeHtml(labelProvider(s.external_provider))}` : ""}</p>
@@ -595,8 +602,8 @@ function renderSeriesList() {
             </label>
           </div>
           <div class="form-actions">
-            <button type="submit" class="btn small primary">Save</button>
             <button type="button" class="btn small" data-action="cancel-edit" data-id="${s.id}">Cancel</button>
+            <button type="submit" class="btn small primary">${ICONS.check}<span>Save</span></button>
           </div>
         </form>
         <div class="card-drawer hidden" id="drawer-${s.id}"></div>
@@ -696,7 +703,7 @@ function renderSearchModalResults(seriesId, results, headingLabel = "Results", s
             <td>${escapeHtml(r.candidate.title)}${notes}</td>
             <td>${
               canGrab
-                ? `<button type="button" class="btn small secondary" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}">Grab</button>`
+                ? `<button type="button" class="btn small secondary" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}">${ICONS.download}<span>Grab</span></button>`
                 : `<span class="muted">${r.accepted ? "No guid" : "Rejected"}</span>`
             }</td>
           </tr>`;
@@ -743,7 +750,7 @@ if (searchModalEl) {
       closeSearchModal();
       await loadSeries();
       if (currentDetailSeriesId === sid) {
-        await openSeriesDetail(sid, { updateHash: false });
+        await openSeriesDetail(sid, { updateHash: false, preserveScroll: true });
       }
     } catch (err) {
       showToast(`Grab failed: ${err.message}`, "error");
@@ -773,7 +780,7 @@ function renderSearchDrawer(id, drawer, results, showAll = false, headingLabel =
             <td>${escapeHtml(r.candidate.title)}${notes}</td>
             <td>${
               canGrab
-                ? `<button type="button" class="btn small secondary" data-action="grab" data-id="${id}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}">Grab</button>`
+                ? `<button type="button" class="btn small secondary" data-action="grab" data-id="${id}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}">${ICONS.download}<span>Grab</span></button>`
                 : `<span class="muted">${r.accepted ? "No guid" : "Rejected"}</span>`
             }</td>
           </tr>`;
@@ -816,7 +823,50 @@ function renderVolumeFileRow(seriesId, f) {
   </div>`;
 }
 
+function renderDetailBulkBar(detail) {
+  const bar = document.getElementById("detail-bulk-bar");
+  if (!bar || !detail) return;
+  if (activeDetailFilesTab === "volumes") {
+    const count = selectedVolumeNumbers.size;
+    if (count === 0) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+    const ownedIds = [];
+    for (const v of detail.volumes || []) {
+      if (selectedVolumeNumbers.has(v.volume_number) && v.files?.length) {
+        for (const f of v.files) ownedIds.push(f.id);
+      }
+    }
+    bar.classList.remove("hidden");
+    bar.innerHTML = `
+      <span><strong>${count}</strong> volume(s) selected</span>
+      <div class="bulk-bar-actions">
+        <button type="button" class="btn small secondary" data-detail-action="bulk-monitor-on">${ICONS.bookmarkOn}<span>Monitor</span></button>
+        <button type="button" class="btn small" data-detail-action="bulk-monitor-off">${ICONS.bookmarkOff}<span>Unmonitor</span></button>
+        ${ownedIds.length ? `<button type="button" class="btn small danger" data-detail-action="bulk-delete-volumes">${ICONS.remove}<span>Delete Files (${ownedIds.length})</span></button>` : ""}
+        <button type="button" class="btn small" data-detail-action="bulk-clear">Clear</button>
+      </div>`;
+  } else {
+    const count = selectedUnnumberedIds.size;
+    if (count === 0) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+    bar.classList.remove("hidden");
+    bar.innerHTML = `
+      <span><strong>${count}</strong> file(s) selected</span>
+      <div class="bulk-bar-actions">
+        <button type="button" class="btn small danger" data-detail-action="bulk-delete-unnumbered">${ICONS.remove}<span>Delete Selected (${count})</span></button>
+        <button type="button" class="btn small" data-detail-action="bulk-clear">Clear</button>
+      </div>`;
+  }
+}
+
 function renderSeriesDetail(detail) {
+  currentDetailData = detail;
   const container = document.getElementById("series-detail-view");
   const s = detail.series;
   const monitored = isSeriesMonitored(s.status);
@@ -830,6 +880,19 @@ function renderSeriesDetail(detail) {
   const unnumbered = detail.unnumbered_files || [];
   const ownedCount = vols.filter((v) => v.owned).length;
   const missingCount = vols.length - ownedCount;
+  if (activeDetailFilesTab === "unnumbered" && !unnumbered.length) {
+    activeDetailFilesTab = "volumes";
+  }
+  const validVolNums = new Set(vols.map((v) => v.volume_number));
+  for (const n of [...selectedVolumeNumbers]) {
+    if (!validVolNums.has(n)) selectedVolumeNumbers.delete(n);
+  }
+  const validUnnumIds = new Set(unnumbered.map((f) => f.id));
+  for (const fid of [...selectedUnnumberedIds]) {
+    if (!validUnnumIds.has(fid)) selectedUnnumberedIds.delete(fid);
+  }
+  const allVolsChecked = vols.length > 0 && vols.every((v) => selectedVolumeNumbers.has(v.volume_number));
+  const allUnnumChecked = unnumbered.length > 0 && unnumbered.every((f) => selectedUnnumberedIds.has(f.id));
 
   container.innerHTML = `
     <div class="detail-topbar">
@@ -902,58 +965,82 @@ function renderSeriesDetail(detail) {
           </label>
         </div>
         <div class="form-actions">
-          <button type="submit" class="btn small primary">Save</button>
           <button type="button" class="btn small" data-detail-action="cancel-edit">Cancel</button>
+          <button type="submit" class="btn small primary">${ICONS.check}<span>Save</span></button>
         </div>
       </form>
       <div class="card-drawer hidden" id="detail-search-drawer"></div>
     </div>
 
     <div class="card">
-      <div class="drawer-head">
-        <h3>Volumes (${ownedCount} owned · ${missingCount} missing)</h3>
+      ${
+        unnumbered.length
+          ? `<div class="detail-tabs" role="tablist" aria-label="Series files view">
+              <button type="button" class="detail-tab-btn${activeDetailFilesTab === "volumes" ? " active" : ""}" role="tab" aria-selected="${activeDetailFilesTab === "volumes"}" data-detail-tab="volumes">Volumes (${ownedCount} owned · ${missingCount} missing)</button>
+              <button type="button" class="detail-tab-btn${activeDetailFilesTab === "unnumbered" ? " active" : ""}" role="tab" aria-selected="${activeDetailFilesTab === "unnumbered"}" data-detail-tab="unnumbered">Collected / Unnumbered (${unnumbered.length})</button>
+            </div>`
+          : `<div class="drawer-head"><h3>Volumes (${ownedCount} owned · ${missingCount} missing)</h3></div>`
+      }
+      <div id="detail-bulk-bar" class="bulk-bar hidden"></div>
+      <div class="${activeDetailFilesTab === "volumes" ? "" : "hidden"}" data-detail-tabpanel="volumes">
+        ${
+          vols.length
+            ? `<div class="table-wrap"><table><thead><tr><th class="vol-check-cell"><input type="checkbox" id="vol-select-all" aria-label="Select all volumes"${allVolsChecked ? " checked" : ""} /></th><th>Mon.</th><th>Volume</th><th>Status</th><th>Files</th></tr></thead><tbody>${vols
+                .map(
+                  (v) => `<tr>
+                  <td class="vol-check-cell"><input type="checkbox" data-select-vol="${v.volume_number}" aria-label="Select Volume ${v.volume_number}"${selectedVolumeNumbers.has(v.volume_number) ? " checked" : ""} /></td>
+                  <td>
+                    <button type="button" class="vol-monitor-btn${v.monitored ? " is-monitored" : ""}" data-detail-action="toggle-vol-monitor" data-volume-number="${v.volume_number}" data-monitored="${v.monitored ? "true" : "false"}" aria-pressed="${v.monitored ? "true" : "false"}" title="${v.monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}" aria-label="${v.monitored ? "Unmonitor" : "Monitor"} Volume ${v.volume_number}">
+                      ${v.monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
+                    </button>
+                  </td>
+                  <td class="vol-label-cell"><strong>Vol. ${String(v.volume_number).padStart(2, "0")}</strong></td>
+                  <td><span class="badge ${v.owned ? "vol-status-owned" : "vol-status-missing"}">${v.owned ? "Owned" : "Missing"}</span></td>
+                  <td>${
+                    v.files && v.files.length
+                      ? `<div class="vol-file-list">${v.files.map((f) => renderVolumeFileRow(s.id, f)).join("")}</div>`
+                      : `<div class="vol-file-item"><span class="muted">Not downloaded</span><button type="button" class="btn small vol-delete-btn" data-detail-action="search-volume" data-volume-number="${v.volume_number}" title="Search Vol. ${String(v.volume_number).padStart(2, "0")}" aria-label="Search Volume ${v.volume_number}">${ICONS.search}</button></div>`
+                  }</td>
+                </tr>`
+                )
+                .join("")}</tbody></table></div>`
+            : `<p class="muted">No numbered volumes known yet. Click <strong>Refresh Metadata</strong> or <strong>Scan Folder</strong>.</p>`
+        }
       </div>
       ${
-        vols.length
-          ? `<div class="table-wrap"><table><thead><tr><th>Mon.</th><th>Volume</th><th>Status</th><th>Files</th></tr></thead><tbody>${vols
-              .map(
-                (v) => `<tr>
-                <td>
-                  <button type="button" class="vol-monitor-btn${v.monitored ? " is-monitored" : ""}" data-detail-action="toggle-vol-monitor" data-volume-number="${v.volume_number}" data-monitored="${v.monitored ? "true" : "false"}" aria-pressed="${v.monitored ? "true" : "false"}" title="${v.monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}" aria-label="${v.monitored ? "Unmonitor" : "Monitor"} Volume ${v.volume_number}">
-                    ${v.monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
-                  </button>
-                </td>
-                <td class="vol-label-cell"><strong>Vol. ${String(v.volume_number).padStart(2, "0")}</strong></td>
-                <td><span class="badge ${v.owned ? "vol-status-owned" : "vol-status-missing"}">${v.owned ? "Owned" : "Missing"}</span></td>
-                <td>${
-                  v.files && v.files.length
-                    ? `<div class="vol-file-list">${v.files.map((f) => renderVolumeFileRow(s.id, f)).join("")}</div>`
-                    : `<div class="vol-file-item"><span class="muted">Not downloaded</span><button type="button" class="btn small vol-delete-btn" data-detail-action="search-volume" data-volume-number="${v.volume_number}" title="Search Vol. ${String(v.volume_number).padStart(2, "0")}" aria-label="Search Volume ${v.volume_number}">${ICONS.search}</button></div>`
-                }</td>
-              </tr>`
-              )
-              .join("")}</tbody></table></div>`
-          : `<p class="muted">No numbered volumes known yet. Click <strong>Refresh Metadata</strong> or <strong>Scan Folder</strong>.</p>`
+        unnumbered.length
+          ? `<div class="${activeDetailFilesTab === "unnumbered" ? "" : "hidden"}" data-detail-tabpanel="unnumbered">
+              <div class="unnumbered-head">
+                <label class="checkbox-inline"><input type="checkbox" id="unnumbered-select-all" aria-label="Select all collected files"${allUnnumChecked ? " checked" : ""} /><span>Select all</span></label>
+              </div>
+              <div class="vol-file-list">${unnumbered
+                .map(
+                  (f) => `<div class="unnumbered-select-row">
+                    <input type="checkbox" data-select-unnumbered="${f.id}" aria-label="Select ${escapeHtml(f.filename)}"${selectedUnnumberedIds.has(f.id) ? " checked" : ""} />
+                    <div style="flex:1;min-width:0">${renderVolumeFileRow(s.id, f)}</div>
+                  </div>`
+                )
+                .join("")}</div>
+            </div>`
+          : ""
       }
     </div>
-
-    ${
-      unnumbered.length
-        ? `<div class="card">
-            <h3>Collected / Unnumbered Files (${unnumbered.length})</h3>
-            <div class="vol-file-list">${unnumbered.map((f) => renderVolumeFileRow(s.id, f)).join("")}</div>
-          </div>`
-        : ""
-    }
   `;
+  renderDetailBulkBar(detail);
   wireCoverImages(container);
 }
 
-async function openSeriesDetail(seriesId, { updateHash = true } = {}) {
+async function openSeriesDetail(seriesId, { updateHash = true, preserveScroll = false } = {}) {
   const id = Number(seriesId);
   if (!Number.isInteger(id) || id <= 0) return;
+  const savedScrollY = preserveScroll ? window.scrollY : 0;
+  if (currentDetailSeriesId !== id) {
+    activeDetailFilesTab = "volumes";
+    selectedVolumeNumbers.clear();
+    selectedUnnumberedIds.clear();
+  }
   currentDetailSeriesId = id;
-  if (updateHash) {
+  if (updateHash && !preserveScroll) {
     window.location.hash = `#series/${id}`;
     window.scrollTo(0, 0);
   }
@@ -961,11 +1048,16 @@ async function openSeriesDetail(seriesId, { updateHash = true } = {}) {
   document.getElementById("add-series-view").classList.add("hidden");
   const container = document.getElementById("series-detail-view");
   container.classList.remove("hidden");
-  container.innerHTML = `<div class="card"><div class="loading-row">${ICONS.spinner}<span>Loading series details…</span></div></div>`;
+  if (!preserveScroll) {
+    container.innerHTML = `<div class="card"><div class="loading-row">${ICONS.spinner}<span>Loading series details…</span></div></div>`;
+  }
   try {
     const detail = await api(`/api/v1/series/${id}`);
     if (currentDetailSeriesId !== id) return;
     renderSeriesDetail(detail);
+    if (preserveScroll) {
+      requestAnimationFrame(() => window.scrollTo(0, savedScrollY));
+    }
   } catch (err) {
     showToast(`Failed to load series: ${err.message}`, "error");
     closeSeriesDetail({ updateHash: true });
@@ -1051,7 +1143,7 @@ function renderAddSearchResults() {
               <div class="add-result-actions">
                 ${
                   existing
-                    ? `<span class="badge vol-status-owned">${ICONS.check} In Library</span><button type="button" class="btn small" data-add-action="open-existing" data-series-id="${existing.id}">Open Series</button>`
+                    ? `<span class="badge vol-status-owned">${ICONS.check} In Library</span><button type="button" class="btn small" data-add-action="open-existing" data-series-id="${existing.id}">${ICONS.external}<span>Open Series</span></button>`
                     : `<button type="button" class="btn small secondary" data-add-action="toggle-config" data-idx="${idx}">${ICONS.plus}<span>Select</span></button>`
                 }
               </div>
@@ -1211,7 +1303,7 @@ async function toggleSeriesMonitoring(id, currentStatus, btn) {
     );
     await loadSeries();
     if (currentDetailSeriesId === id) {
-      await openSeriesDetail(id, { updateHash: false });
+      await openSeriesDetail(id, { updateHash: false, preserveScroll: true });
     }
   } catch (err) {
     showToast(`Status update failed: ${err.message}`, "error");
@@ -1973,7 +2065,64 @@ document.getElementById("series-list").addEventListener("keydown", (e) => {
 });
 
 // Series detail view actions
+document.getElementById("series-detail-view").addEventListener("change", (e) => {
+  if (!currentDetailData) return;
+  if (e.target.id === "vol-select-all") {
+    const checked = e.target.checked;
+    selectedVolumeNumbers.clear();
+    if (checked) {
+      for (const v of currentDetailData.volumes || []) selectedVolumeNumbers.add(v.volume_number);
+    }
+    e.currentTarget.querySelectorAll("input[data-select-vol]").forEach((cb) => {
+      cb.checked = checked;
+    });
+    renderDetailBulkBar(currentDetailData);
+    return;
+  }
+  if (e.target.matches("input[data-select-vol]")) {
+    const num = Number(e.target.dataset.selectVol);
+    if (e.target.checked) selectedVolumeNumbers.add(num);
+    else selectedVolumeNumbers.delete(num);
+    const allCb = document.getElementById("vol-select-all");
+    if (allCb) {
+      const vols = currentDetailData.volumes || [];
+      allCb.checked = vols.length > 0 && vols.every((v) => selectedVolumeNumbers.has(v.volume_number));
+    }
+    renderDetailBulkBar(currentDetailData);
+    return;
+  }
+  if (e.target.id === "unnumbered-select-all") {
+    const checked = e.target.checked;
+    selectedUnnumberedIds.clear();
+    if (checked) {
+      for (const f of currentDetailData.unnumbered_files || []) selectedUnnumberedIds.add(f.id);
+    }
+    e.currentTarget.querySelectorAll("input[data-select-unnumbered]").forEach((cb) => {
+      cb.checked = checked;
+    });
+    renderDetailBulkBar(currentDetailData);
+    return;
+  }
+  if (e.target.matches("input[data-select-unnumbered]")) {
+    const fid = Number(e.target.dataset.selectUnnumbered);
+    if (e.target.checked) selectedUnnumberedIds.add(fid);
+    else selectedUnnumberedIds.delete(fid);
+    const allCb = document.getElementById("unnumbered-select-all");
+    if (allCb) {
+      const unnum = currentDetailData.unnumbered_files || [];
+      allCb.checked = unnum.length > 0 && unnum.every((f) => selectedUnnumberedIds.has(f.id));
+    }
+    renderDetailBulkBar(currentDetailData);
+  }
+});
+
 document.getElementById("series-detail-view").addEventListener("click", async (e) => {
+  const tabBtn = e.target.closest("button[data-detail-tab]");
+  if (tabBtn && currentDetailData) {
+    activeDetailFilesTab = tabBtn.dataset.detailTab;
+    renderSeriesDetail(currentDetailData);
+    return;
+  }
   const btn = e.target.closest("button[data-detail-action], button[data-action]");
   if (!btn) return;
   if (btn.dataset.action === "grab" && currentDetailSeriesId) {
@@ -1989,7 +2138,7 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
         }),
       });
       showToast(`Grabbed "${btn.dataset.title}" — marked downloading.`, "success");
-      await Promise.all([loadSeries(), openSeriesDetail(currentDetailSeriesId, { updateHash: false })]);
+      await Promise.all([loadSeries(), openSeriesDetail(currentDetailSeriesId, { updateHash: false, preserveScroll: true })]);
     } catch (err) {
       showToast(`Grab failed: ${err.message}`, "error");
       btn.disabled = false;
@@ -2051,7 +2200,7 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
       try {
         await api(`/api/v1/series/${id}/metadata/refresh`, { method: "POST" });
         showToast("Metadata refreshed.", "success");
-        await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
+        await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false, preserveScroll: true })]);
       } catch (err) {
         showToast(`Metadata refresh failed: ${err.message}`, "error");
       }
@@ -2066,7 +2215,7 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
           `Scan complete: ${res.scanned_files} found, ${res.added_files} added (${res.total_volumes_owned} total).`,
           "success"
         );
-        await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
+        await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false, preserveScroll: true })]);
       } catch (err) {
         showToast(`Scan failed: ${err.message}`, "error");
       }
@@ -2177,11 +2326,77 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
         method: "DELETE",
       });
       showToast(`Deleted "${filename}".`, "success");
-      await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false })]);
+      await Promise.all([loadSeries(), openSeriesDetail(id, { updateHash: false, preserveScroll: true })]);
     } catch (err) {
       showToast(`Delete failed: ${err.message}`, "error");
       btn.disabled = false;
     }
+    return;
+  }
+  if (action === "bulk-clear") {
+    if (activeDetailFilesTab === "volumes") selectedVolumeNumbers.clear();
+    else selectedUnnumberedIds.clear();
+    if (currentDetailData) renderSeriesDetail(currentDetailData);
+    return;
+  }
+  if (action === "bulk-monitor-on" || action === "bulk-monitor-off") {
+    const nums = [...selectedVolumeNumbers];
+    if (!nums.length) return;
+    const monitored = action === "bulk-monitor-on";
+    await withButtonSpinner(btn, async () => {
+      try {
+        await api(`/api/v1/series/${id}/volumes/bulk-monitor`, {
+          method: "POST",
+          body: JSON.stringify({ volume_numbers: nums, monitored }),
+        });
+        selectedVolumeNumbers.clear();
+        showToast(
+          `${monitored ? "Monitored" : "Unmonitored"} ${nums.length} volume(s).`,
+          "success"
+        );
+        await openSeriesDetail(id, { updateHash: false, preserveScroll: true });
+      } catch (err) {
+        showToast(`Bulk monitor failed: ${err.message}`, "error");
+      }
+    });
+    return;
+  }
+  if (action === "bulk-delete-volumes" || action === "bulk-delete-unnumbered") {
+    let ids = [];
+    if (action === "bulk-delete-volumes" && currentDetailData) {
+      for (const v of currentDetailData.volumes || []) {
+        if (selectedVolumeNumbers.has(v.volume_number) && v.files?.length) {
+          for (const f of v.files) ids.push(f.id);
+        }
+      }
+    } else {
+      ids = [...selectedUnnumberedIds];
+    }
+    if (!ids.length) return;
+    const ok = await showConfirmModal({
+      title: "Delete selected files",
+      message: `Permanently delete ${ids.length} selected file(s) from disk and remove them from Grimoirr? This cannot be undone.`,
+      confirmText: `Delete (${ids.length})`,
+      danger: true,
+    });
+    if (!ok) return;
+    await withButtonSpinner(btn, async () => {
+      try {
+        const res = await api(`/api/v1/series/${id}/volumes/bulk-delete`, {
+          method: "POST",
+          body: JSON.stringify({ volume_ids: ids, delete_file: true }),
+        });
+        selectedVolumeNumbers.clear();
+        selectedUnnumberedIds.clear();
+        showToast(`Deleted ${res.deleted} file(s).`, "success");
+        await Promise.all([
+          loadSeries(),
+          openSeriesDetail(id, { updateHash: false, preserveScroll: true }),
+        ]);
+      } catch (err) {
+        showToast(`Bulk delete failed: ${err.message}`, "error");
+      }
+    });
   }
 });
 

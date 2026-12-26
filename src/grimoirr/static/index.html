@@ -23,7 +23,7 @@
       </div>
       <div class="topbar-right">
         <span id="health-badge" class="badge">Connecting…</span>
-        <button type="button" id="logout-btn" class="btn small hidden">Sign Out</button>
+        <button type="button" id="logout-btn" class="btn small hidden"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg><span>Sign Out</span></button>
       </div>
     </header>
 
@@ -81,9 +81,9 @@
             <span id="scheduler-badge" class="badge">Checking…</span>
           </div>
           <div class="toolbar-actions">
-            <button type="button" class="btn small" data-run-job="import">Import Sweep</button>
-            <button type="button" class="btn small" data-run-job="watchdog">Watchdog</button>
-            <button type="button" class="btn small primary" data-run-job="search">Search Wanted</button>
+            <button type="button" class="btn small" data-run-job="import"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Import Sweep</span></button>
+            <button type="button" class="btn small" data-run-job="watchdog"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>Watchdog</span></button>
+            <button type="button" class="btn small secondary" data-run-job="search"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><span>Search Wanted</span></button>
           </div>
         </div>
 
@@ -121,8 +121,8 @@
           </div>
           <p class="muted">Imports PLANNING and CURRENT manga idempotently without duplicating existing folders.</p>
           <div class="form-actions">
-            <button type="submit" id="anilist-submit-btn" class="btn primary">Sync Now</button>
             <button type="button" id="cancel-anilist-btn" class="btn">Cancel</button>
+            <button type="submit" id="anilist-submit-btn" class="btn primary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/></svg><span>Sync Now</span></button>
           </div>
         </form>
 
@@ -144,7 +144,7 @@
           <div class="form-actions">
             <button type="button" id="discover-select-all-btn" class="btn small">Select All</button>
             <button type="button" id="discover-clear-btn" class="btn small">Clear</button>
-            <button type="button" id="discover-import-btn" class="btn small primary">Import Selected</button>
+            <button type="button" id="discover-import-btn" class="btn small primary"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>Import Selected</span></button>
           </div>
           <div id="discover-list" class="discover-list"></div>
         </div>
@@ -158,7 +158,7 @@
       <section id="tab-downloads" class="panel" role="tabpanel" aria-labelledby="tab-btn-downloads">
         <div class="panel-head">
           <h2 class="section-title">Downloads</h2>
-          <button type="button" id="refresh-downloads-btn" class="btn primary">Refresh</button>
+          <button type="button" id="refresh-downloads-btn" class="btn secondary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Refresh</span></button>
         </div>
         <div class="card">
           <h3>Live Downloads (SABnzbd &amp; Transmission)</h3>
@@ -169,7 +169,7 @@
       <section id="tab-automation" class="panel" role="tabpanel" aria-labelledby="tab-btn-automation">
         <div class="panel-head">
           <h2 class="section-title">Automation</h2>
-          <button type="button" id="refresh-automation-btn" class="btn primary">Refresh</button>
+          <button type="button" id="refresh-automation-btn" class="btn secondary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Refresh</span></button>
         </div>
         <div class="card">
           <div class="drawer-head">
@@ -187,9 +187,9 @@
         <div class="panel-head">
           <h2 class="section-title">Settings</h2>
           <div class="toolbar-actions">
-            <button type="button" id="test-telegram-btn" class="btn">Test Telegram</button>
-            <button type="button" id="komga-scan-btn" class="btn">Scan Komga</button>
-            <button type="button" id="refresh-settings-btn" class="btn primary">Refresh</button>
+            <button type="button" id="test-telegram-btn" class="btn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg><span>Test Telegram</span></button>
+            <button type="button" id="komga-scan-btn" class="btn"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Scan Komga</span></button>
+            <button type="button" id="refresh-settings-btn" class="btn secondary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Refresh</span></button>
           </div>
         </div>
         <div class="card">
@@ -240,7 +240,7 @@
             <textarea id="score-input" rows="5" placeholder="Example Omnibus (2024) (Digital).cbz&#10;Example #001 (2024).cbz&#10;Example Vol. 1 (2024).pdf"></textarea>
           </label>
           <div class="form-actions">
-            <button type="button" id="score-btn" class="btn primary">Score Candidates</button>
+            <button type="button" id="score-btn" class="btn primary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span>Score Candidates</span></button>
           </div>
         </div>
         <div id="score-results"></div>
@@ -249,7 +249,7 @@
       <section id="tab-history-imports" class="panel" role="tabpanel" aria-labelledby="tab-btn-history-imports">
         <div class="panel-head">
           <h2 class="section-title">Recent Imports</h2>
-          <button type="button" id="refresh-history-imports-btn" class="btn primary">Refresh</button>
+          <button type="button" id="refresh-history-imports-btn" class="btn secondary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Refresh</span></button>
         </div>
         <div class="card">
           <div id="history-list" class="table-wrap"></div>
@@ -260,7 +260,7 @@
       <section id="tab-history-blocklist" class="panel" role="tabpanel" aria-labelledby="tab-btn-history-blocklist">
         <div class="panel-head">
           <h2 class="section-title">Blocklist</h2>
-          <button type="button" id="refresh-history-blocklist-btn" class="btn primary">Refresh</button>
+          <button type="button" id="refresh-history-blocklist-btn" class="btn secondary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Refresh</span></button>
         </div>
         <div class="card">
           <div id="blocklist-list" class="table-wrap"></div>
@@ -271,7 +271,7 @@
       <section id="tab-profiles" class="panel" role="tabpanel" aria-labelledby="tab-btn-profiles">
         <div class="panel-head">
           <h2 class="section-title">Quality Profiles</h2>
-          <button type="button" id="toggle-profile-btn" class="btn primary" aria-expanded="false" aria-controls="new-profile-form">+ New Profile</button>
+          <button type="button" id="toggle-profile-btn" class="btn primary" aria-expanded="false" aria-controls="new-profile-form"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>New Profile</span></button>
         </div>
         <form id="new-profile-form" class="card hidden">
           <h3>Create Quality Profile</h3>
@@ -302,8 +302,8 @@
             <textarea id="np-custom-formats" rows="2" placeholder="[]">[]</textarea>
           </label>
           <div class="form-actions">
-            <button type="submit" class="btn primary">Create Profile</button>
             <button type="button" id="cancel-profile-btn" class="btn">Cancel</button>
+            <button type="submit" class="btn primary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>Create Profile</span></button>
           </div>
         </form>
         <div id="profiles-list" class="grid"></div>
@@ -345,7 +345,7 @@
         </div>
         <div class="settings-modal-actions">
           <button type="button" id="settings-modal-cancel" class="btn">Cancel</button>
-          <button type="submit" id="settings-modal-save" class="btn primary">Save Settings</button>
+          <button type="submit" id="settings-modal-save" class="btn primary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>Save Settings</span></button>
         </div>
       </form>
     </dialog>

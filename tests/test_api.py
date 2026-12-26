@@ -1246,3 +1246,83 @@ def test_history_blocklist_pagination_utc_and_v018_ui(tmp_path: Path) -> None:
         assert len(b_rows) == 1
         assert b_rows[0]["created_at"].endswith(("Z", "+00:00"))
 
+
+def test_bulk_monitor_and_bulk_delete_volumes(tmp_path: Path) -> None:
+    from grimoirr.models import ArchiveFormat, EditionTier, OwnedVolume
+
+    manga_root = tmp_path / "manga"
+    series_dir = manga_root / "BulkSeries"
+    series_dir.mkdir(parents=True)
+    f1 = series_dir / "BulkSeries v01.cbz"
+    f2 = series_dir / "BulkSeries v02.cbz"
+    f1.write_bytes(b"PK\x03\x04" + b"a" * 100)
+    f2.write_bytes(b"PK\x03\x04" + b"b" * 100)
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "bulk.db",
+        comics_root=tmp_path / "comics",
+        manga_root=manga_root,
+    )
+    with TestClient(create_app(settings)) as client:
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "BulkSeries",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "total_volumes": 3,
+            },
+        ).json()
+        sid = s["id"]
+        repo = client.app.state.repo
+        v1 = repo.add_owned_volume(
+            OwnedVolume(
+                series_id=sid,
+                volume_label="v01",
+                filename=f1.name,
+                archive_format=ArchiveFormat.CBZ,
+                edition_tier=EditionTier.VOLUME,
+                size_bytes=f1.stat().st_size,
+            )
+        )
+        v2 = repo.add_owned_volume(
+            OwnedVolume(
+                series_id=sid,
+                volume_label="v02",
+                filename=f2.name,
+                archive_format=ArchiveFormat.CBZ,
+                edition_tier=EditionTier.VOLUME,
+                size_bytes=f2.stat().st_size,
+            )
+        )
+
+        # Bulk monitor validation & success
+        bad_mon = client.post(
+            f"/api/v1/series/{sid}/volumes/bulk-monitor",
+            json={"volume_numbers": [0], "monitored": False},
+        )
+        assert bad_mon.status_code == 422
+
+        mon = client.post(
+            f"/api/v1/series/{sid}/volumes/bulk-monitor",
+            json={"volume_numbers": [1, 3], "monitored": False},
+        )
+        assert mon.status_code == 200
+        assert mon.json() == {"updated": 2, "monitored": False}
+        detail = client.get(f"/api/v1/series/{sid}").json()
+        by_num = {v["volume_number"]: v["monitored"] for v in detail["volumes"]}
+        assert by_num[1] is False
+        assert by_num[2] is True
+        assert by_num[3] is False
+
+        # Bulk delete removes both DB records and files from disk
+        bdel = client.post(
+            f"/api/v1/series/{sid}/volumes/bulk-delete",
+            json={"volume_ids": [v1.id, v2.id, 99999], "delete_file": True},
+        )
+        assert bdel.status_code == 200
+        assert bdel.json() == {"deleted": 2, "not_found": 1}
+        assert not f1.exists()
+        assert not f2.exists()
+        assert client.get(f"/api/v1/series/{sid}/volumes").json() == []
+
