@@ -1,0 +1,191 @@
+"""Typed repository layer for Grimoirr persistence."""
+
+import json
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from grimoirr.db.tables import BlocklistTable, OwnedVolumeTable, QualityProfileTable, SeriesTable
+from grimoirr.models import (
+    CustomFormatRule,
+    MediaType,
+    OwnedVolume,
+    QualityProfile,
+    ReleaseProtocol,
+    SeriesCreate,
+    SeriesResponse,
+    UpgradeMode,
+)
+
+DEFAULT_COMICS_PROFILE_ID = "comics-collected-default"
+DEFAULT_MANGA_PROFILE_ID = "manga-tankobon-default"
+
+DEFAULT_PROFILES: tuple[QualityProfile, ...] = (
+    QualityProfile(
+        id=DEFAULT_COMICS_PROFILE_ID,
+        name="Comics (Collected Editions)",
+        media_type=MediaType.COMICS,
+        allow_singles=False,
+        upgrade_mode=UpgradeMode.AUTO,
+        preferred_language="en",
+        min_seeders=1,
+        usenet_bonus=200,
+        digital_bonus=150,
+    ),
+    QualityProfile(
+        id=DEFAULT_MANGA_PROFILE_ID,
+        name="Manga (Tankobon Volumes)",
+        media_type=MediaType.MANGA,
+        allow_singles=False,
+        upgrade_mode=UpgradeMode.AUTO,
+        preferred_language="en",
+        min_seeders=1,
+        usenet_bonus=200,
+        digital_bonus=150,
+    ),
+)
+
+
+def _row_to_profile(row: QualityProfileTable) -> QualityProfile:
+    raw_formats = json.loads(row.custom_formats_json)
+    return QualityProfile(
+        id=row.id,
+        name=row.name,
+        media_type=MediaType(row.media_type),
+        allow_singles=row.allow_singles,
+        upgrade_mode=UpgradeMode(row.upgrade_mode),
+        preferred_language=row.preferred_language,
+        min_seeders=row.min_seeders,
+        usenet_bonus=row.usenet_bonus,
+        digital_bonus=row.digital_bonus,
+        min_size_bytes=row.min_size_bytes,
+        custom_formats=[CustomFormatRule.model_validate(item) for item in raw_formats],
+    )
+
+
+class GrimoirrRepository:
+    """Cohesive CRUD repository wrapping a SQLAlchemy sessionmaker."""
+
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        self._session_factory = session_factory
+
+    def seed_default_profiles(self) -> None:
+        """Ensure default comics and manga quality profiles exist."""
+        with self._session_factory() as session:
+            for profile in DEFAULT_PROFILES:
+                existing = session.get(QualityProfileTable, profile.id)
+                if existing is not None:
+                    continue
+                session.add(
+                    QualityProfileTable(
+                        id=profile.id,
+                        name=profile.name,
+                        media_type=profile.media_type.value,
+                        allow_singles=profile.allow_singles,
+                        upgrade_mode=profile.upgrade_mode.value,
+                        preferred_language=profile.preferred_language,
+                        min_seeders=profile.min_seeders,
+                        usenet_bonus=profile.usenet_bonus,
+                        digital_bonus=profile.digital_bonus,
+                        min_size_bytes=profile.min_size_bytes,
+                        custom_formats_json=json.dumps(
+                            [rule.model_dump() for rule in profile.custom_formats]
+                        ),
+                    )
+                )
+            session.commit()
+
+    def list_profiles(self) -> list[QualityProfile]:
+        with self._session_factory() as session:
+            rows = session.scalars(
+                select(QualityProfileTable).order_by(QualityProfileTable.id)
+            ).all()
+            return [_row_to_profile(row) for row in rows]
+
+    def get_profile(self, profile_id: str) -> QualityProfile | None:
+        with self._session_factory() as session:
+            row = session.get(QualityProfileTable, profile_id)
+            return _row_to_profile(row) if row is not None else None
+
+    def create_series(self, payload: SeriesCreate) -> SeriesResponse:
+        folder = payload.folder_name or payload.title.strip()
+        with self._session_factory() as session:
+            row = SeriesTable(
+                title=payload.title.strip(),
+                media_type=payload.media_type.value,
+                profile_id=payload.profile_id,
+                external_provider=payload.external_provider,
+                external_id=payload.external_id,
+                total_volumes=payload.total_volumes,
+                status=payload.status.value,
+                folder_name=folder,
+            )
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return SeriesResponse.model_validate(row)
+
+    def list_series(self, media_type: MediaType | None = None) -> list[SeriesResponse]:
+        with self._session_factory() as session:
+            stmt = select(SeriesTable).order_by(SeriesTable.title)
+            if media_type is not None:
+                stmt = stmt.where(SeriesTable.media_type == media_type.value)
+            rows = session.scalars(stmt).all()
+            return [SeriesResponse.model_validate(row) for row in rows]
+
+    def get_series(self, series_id: int) -> SeriesResponse | None:
+        with self._session_factory() as session:
+            row = session.get(SeriesTable, series_id)
+            return SeriesResponse.model_validate(row) if row is not None else None
+
+    def delete_series(self, series_id: int) -> bool:
+        with self._session_factory() as session:
+            row = session.get(SeriesTable, series_id)
+            if row is None:
+                return False
+            session.delete(row)
+            session.commit()
+            return True
+
+    def add_owned_volume(self, volume: OwnedVolume) -> OwnedVolume:
+        with self._session_factory() as session:
+            row = OwnedVolumeTable(
+                series_id=volume.series_id,
+                volume_label=volume.volume_label,
+                filename=volume.filename,
+                archive_format=volume.archive_format.value,
+                edition_tier=volume.edition_tier.value,
+                score=volume.score,
+                size_bytes=volume.size_bytes,
+            )
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return OwnedVolume.model_validate(row)
+
+    def is_blocklisted(self, release_title: str, series_id: int | None = None) -> bool:
+        with self._session_factory() as session:
+            stmt = select(BlocklistTable).where(BlocklistTable.release_title == release_title)
+            if series_id is not None:
+                stmt = stmt.where(
+                    (BlocklistTable.series_id == series_id) | (BlocklistTable.series_id.is_(None))
+                )
+            return session.scalars(stmt).first() is not None
+
+    def add_blocklist_entry(
+        self,
+        release_title: str,
+        protocol: ReleaseProtocol,
+        reason: str,
+        series_id: int | None = None,
+    ) -> None:
+        with self._session_factory() as session:
+            session.add(
+                BlocklistTable(
+                    series_id=series_id,
+                    release_title=release_title,
+                    protocol=protocol.value,
+                    reason=reason,
+                )
+            )
+            session.commit()

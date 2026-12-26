@@ -1,0 +1,82 @@
+"""SABnzbd async API client with optional self-signed TLS support."""
+
+import httpx
+from pydantic import BaseModel
+
+
+class SabnzbdItem(BaseModel):
+    nzo_id: str
+    name: str
+    status: str
+    size: str = ""
+    percentage: int = 0
+    storage: str | None = None
+    fail_message: str | None = None
+
+
+class SabnzbdClient:
+    """Async client for SABnzbd queue and history management."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        verify_ssl: bool = True,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        self._verify_ssl = verify_ssl
+        self._client = client
+
+    async def get_queue(self) -> list[SabnzbdItem]:
+        data = await self._call({"mode": "queue"})
+        slots = data.get("queue", {}).get("slots", [])
+        return [
+            SabnzbdItem(
+                nzo_id=str(slot.get("nzo_id", "")),
+                name=str(slot.get("filename", "")),
+                status=str(slot.get("status", "")),
+                size=str(slot.get("size", "")),
+                percentage=int(float(slot.get("percentage", 0) or 0)),
+            )
+            for slot in slots
+        ]
+
+    async def get_history(self, limit: int = 30) -> list[SabnzbdItem]:
+        data = await self._call({"mode": "history", "limit": str(limit)})
+        slots = data.get("history", {}).get("slots", [])
+        return [
+            SabnzbdItem(
+                nzo_id=str(slot.get("nzo_id", "")),
+                name=str(slot.get("name", "")),
+                status=str(slot.get("status", "")),
+                size=str(slot.get("size", "")),
+                percentage=100 if slot.get("status") == "Completed" else 0,
+                storage=slot.get("storage") or None,
+                fail_message=slot.get("fail_message") or None,
+            )
+            for slot in slots
+        ]
+
+    async def delete_item(self, nzo_id: str, *, history: bool = False) -> bool:
+        params = {
+            "mode": "history" if history else "queue",
+            "name": "delete",
+            "value": nzo_id,
+            "del_files": "1",
+        }
+        data = await self._call(params)
+        return bool(data.get("status", False))
+
+    async def _call(self, params: dict[str, str]) -> dict:
+        query = {**params, "output": "json", "apikey": self._api_key}
+        url = f"{self._base_url}/api"
+        if self._client is not None:
+            resp = await self._client.get(url, params=query)
+            resp.raise_for_status()
+            return resp.json()
+        async with httpx.AsyncClient(timeout=20.0, verify=self._verify_ssl) as client:
+            resp = await client.get(url, params=query)
+            resp.raise_for_status()
+            return resp.json()

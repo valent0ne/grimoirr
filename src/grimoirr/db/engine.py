@@ -1,0 +1,44 @@
+"""SQLAlchemy 2.0 engine and session helpers for SQLite WAL mode."""
+
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+
+class Base(DeclarativeBase):
+    """Base declarative class for all ORM tables."""
+
+
+def create_sqlite_engine(db_path: Path) -> Engine:
+    """Create a SQLite engine configured with WAL mode and foreign keys."""
+    if str(db_path) != ":memory:":
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        url = f"sqlite:///{db_path.as_posix()}"
+    else:
+        url = "sqlite:///:memory:"
+
+    engine = create_engine(url, connect_args={"check_same_thread": False})
+
+    @event.listens_for(engine, "connect")
+    def _configure_sqlite(dbapi_connection: Any, _connection_record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        if str(db_path) != ":memory:":
+            cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
+
+    return engine
+
+
+def create_session_factory(engine: Engine) -> sessionmaker[Session]:
+    """Return a configured SQLAlchemy sessionmaker."""
+    return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def init_db(engine: Engine) -> None:
+    """Create database tables if they do not already exist."""
+    from grimoirr.db import tables as _tables  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)

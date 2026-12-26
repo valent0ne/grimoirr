@@ -1,0 +1,103 @@
+"""Deterministic parser extracting edition, format, and volume signals from release titles."""
+
+import re
+
+from grimoirr.models import ArchiveFormat, EditionTier, ParsedRelease
+
+_OMNIBUS_RE = re.compile(r"\b(compendium|omnibus|absolute)\b", re.IGNORECASE)
+_DELUXE_RE = re.compile(
+    r"\b(deluxe|complete\s+(?:series|collection|cycle)|library\s+edition|perfect\s+edition)\b",
+    re.IGNORECASE,
+)
+_VOLUME_RE = re.compile(
+    r"\b(?:vol(?:ume)?\.?|v|tpb|book|collection|tome)\s*0?(\d{1,3})\b",
+    re.IGNORECASE,
+)
+_RANGE_RE = re.compile(r"\bv(?:ol\.?)?\s*0?(\d{1,2})\s*[-–]\s*v?0?(\d{1,2})\b", re.IGNORECASE)
+_SINGLE_ISSUE_RE = re.compile(
+    r"(?:(?<!\w)#\s*\d{1,4}\b|\b(?:issue|ch(?:apter)?\.?)\s*\d{1,4}\b)",
+    re.IGNORECASE,
+)
+_FORMAT_CBZ_RE = re.compile(r"(?:\.cbz\b|\bcbz\b)", re.IGNORECASE)
+_FORMAT_CBR_RE = re.compile(r"(?:\.cbr\b|\bcbr\b)", re.IGNORECASE)
+_FORMAT_PDF_RE = re.compile(r"(?:\.pdf\b|\bpdf\b)", re.IGNORECASE)
+_DIGITAL_RE = re.compile(r"\b(digital|digital-hd|retail|official)\b", re.IGNORECASE)
+_YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
+_NON_ENGLISH_RE = re.compile(
+    r"\b(french|fr|spanish|esp|german|deu|italian|ita|portuguese|por|russian|rus|polish|pol|"
+    r"integrale|raw|jpn)\b",
+    re.IGNORECASE,
+)
+_NON_COMIC_MEDIA_RE = re.compile(
+    r"\b(1080p|2160p|720p|480p|bluray|bdrip|web-dl|webrip|hdtv|remux|x264|x265|hevc|flac|mp3|"
+    r"aac|dts-hd|s\d{2}e\d{2})\b",
+    re.IGNORECASE,
+)
+_GROUP_TAG_RE = re.compile(r"(?:\(([^()]*-[^()]*)\)|-([A-Za-z0-9]{2,20}))$")
+
+
+class ReleaseParser:
+    """Parses raw indexer release names into typed ParsedRelease records."""
+
+    def parse(self, raw_title: str) -> ParsedRelease:
+        archive_format = self._detect_format(raw_title)
+        volumes = self._detect_volumes(raw_title)
+        is_single_issue = bool(_SINGLE_ISSUE_RE.search(raw_title)) and not (
+            _OMNIBUS_RE.search(raw_title) or _DELUXE_RE.search(raw_title) or volumes
+        )
+        edition_tier = self._detect_edition_tier(raw_title, volumes, is_single_issue)
+        year_match = _YEAR_RE.search(raw_title)
+        group_match = _GROUP_TAG_RE.search(raw_title.strip())
+        release_group = None
+        if group_match:
+            release_group = (group_match.group(1) or group_match.group(2) or "").strip() or None
+
+        return ParsedRelease(
+            raw_title=raw_title,
+            edition_tier=edition_tier,
+            archive_format=archive_format,
+            volumes=volumes,
+            is_single_issue=is_single_issue,
+            is_digital=bool(_DIGITAL_RE.search(raw_title)),
+            is_non_english=bool(_NON_ENGLISH_RE.search(raw_title)),
+            is_non_comic_media=bool(_NON_COMIC_MEDIA_RE.search(raw_title)),
+            year=int(year_match.group(1)) if year_match else None,
+            release_group=release_group,
+        )
+
+    @staticmethod
+    def _detect_format(title: str) -> ArchiveFormat:
+        if _FORMAT_CBZ_RE.search(title):
+            return ArchiveFormat.CBZ
+        if _FORMAT_CBR_RE.search(title):
+            return ArchiveFormat.CBR
+        if _FORMAT_PDF_RE.search(title):
+            return ArchiveFormat.PDF
+        return ArchiveFormat.UNKNOWN
+
+    @staticmethod
+    def _detect_volumes(title: str) -> list[int]:
+        nums: set[int] = set()
+        for start_s, end_s in _RANGE_RE.findall(title):
+            start, end = int(start_s), int(end_s)
+            if 0 < start <= end <= 150:
+                nums.update(range(start, end + 1))
+        for m in _VOLUME_RE.findall(title):
+            val = int(m)
+            if 0 < val <= 150:
+                nums.add(val)
+        return sorted(nums)
+
+    @staticmethod
+    def _detect_edition_tier(
+        title: str, volumes: list[int], is_single_issue: bool
+    ) -> EditionTier:
+        if _OMNIBUS_RE.search(title):
+            return EditionTier.OMNIBUS
+        if _DELUXE_RE.search(title):
+            return EditionTier.DELUXE
+        if volumes:
+            return EditionTier.VOLUME
+        if is_single_issue:
+            return EditionTier.SINGLE_ISSUE
+        return EditionTier.UNKNOWN

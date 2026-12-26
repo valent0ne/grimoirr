@@ -1,0 +1,103 @@
+"""SQLAlchemy ORM tables for Grimoirr."""
+
+from datetime import UTC, datetime
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from grimoirr.db.engine import Base
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class QualityProfileTable(Base):
+    __tablename__ = "quality_profiles"
+
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    media_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    allow_singles: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    upgrade_mode: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
+    preferred_language: Mapped[str] = mapped_column(String(8), default="en", nullable=False)
+    min_seeders: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    usenet_bonus: Mapped[int] = mapped_column(Integer, default=200, nullable=False)
+    digital_bonus: Mapped[int] = mapped_column(Integer, default=150, nullable=False)
+    min_size_bytes: Mapped[int] = mapped_column(Integer, default=1_000_000, nullable=False)
+    custom_formats_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+
+
+class SeriesTable(Base):
+    __tablename__ = "series"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    media_type: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    profile_id: Mapped[str] = mapped_column(
+        String(80), ForeignKey("quality_profiles.id"), nullable=False
+    )
+    external_provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    external_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    total_volumes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="wanted", nullable=False)
+    folder_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class OwnedVolumeTable(Base):
+    __tablename__ = "owned_volumes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    series_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("series.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    volume_label: Mapped[str] = mapped_column(String(80), nullable=False)
+    filename: Mapped[str] = mapped_column(String(500), nullable=False)
+    archive_format: Mapped[str] = mapped_column(String(16), default="unknown", nullable=False)
+    edition_tier: Mapped[str] = mapped_column(String(24), default="unknown", nullable=False)
+    score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class BlocklistTable(Base):
+    __tablename__ = "blocklist"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    series_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("series.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    release_title: Mapped[str] = mapped_column(String(500), nullable=False)
+    protocol: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class QueueItemTable(Base):
+    __tablename__ = "queue_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    series_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("series.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    client: Mapped[str] = mapped_column(String(24), nullable=False)
+    external_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    release_title: Mapped[str] = mapped_column(String(500), nullable=False)
+    state: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ImportHistoryTable(Base):
+    __tablename__ = "import_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    series_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("series.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    filename: Mapped[str] = mapped_column(String(500), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

@@ -1,0 +1,58 @@
+"""ComicVine async API client for Western comic metadata."""
+
+import httpx
+
+from grimoirr.models import MediaType, MetadataMatch
+
+COMICVINE_BASE_URL = "https://comicvine.gamespot.com/api"
+
+
+class ComicVineClient:
+    """Async client for ComicVine volume search."""
+
+    def __init__(
+        self,
+        api_key: str,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._client = client
+
+    async def search_volumes(self, query: str, limit: int = 10) -> list[MetadataMatch]:
+        params = {
+            "api_key": self._api_key,
+            "format": "json",
+            "query": query,
+            "resources": "volume",
+            "limit": str(limit),
+            "field_list": "id,name,start_year,count_of_issues,image",
+        }
+        headers = {"User-Agent": "grimoirr/0.1"}
+        url = f"{COMICVINE_BASE_URL}/search/"
+        if self._client is not None:
+            resp = await self._client.get(url, params=params, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+        else:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.get(url, params=params, headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
+
+        results = data.get("results", [])
+        matches: list[MetadataMatch] = []
+        for item in results:
+            year_raw = item.get("start_year")
+            image = item.get("image") or {}
+            matches.append(
+                MetadataMatch(
+                    provider="comicvine",
+                    external_id=str(item["id"]),
+                    title=str(item.get("name", "")),
+                    media_type=MediaType.COMICS,
+                    year=int(year_raw) if year_raw and str(year_raw).isdigit() else None,
+                    volume_count=item.get("count_of_issues"),
+                    cover_url=image.get("medium_url"),
+                )
+            )
+        return matches

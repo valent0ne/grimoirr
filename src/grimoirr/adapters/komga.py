@@ -1,0 +1,79 @@
+"""Komga async REST API client."""
+
+import httpx
+from pydantic import BaseModel
+
+
+class KomgaLibrary(BaseModel):
+    id: str
+    name: str
+    root: str = ""
+
+
+class KomgaSeries(BaseModel):
+    id: str
+    name: str
+    library_id: str
+    books_count: int = 0
+
+
+class KomgaClient:
+    """Async client for Komga library listing and scan triggers."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._headers = {"X-API-Key": api_key}
+        self._client = client
+
+    async def list_libraries(self) -> list[KomgaLibrary]:
+        data = await self._get("/api/v1/libraries")
+        return [
+            KomgaLibrary(
+                id=str(item["id"]),
+                name=str(item.get("name", "")),
+                root=str(item.get("root", "")),
+            )
+            for item in data
+        ]
+
+    async def list_series(self, library_id: str | None = None) -> list[KomgaSeries]:
+        params = {"unpaged": "true"}
+        if library_id:
+            params["library_id"] = library_id
+        data = await self._get("/api/v1/series", params=params)
+        content = data.get("content", []) if isinstance(data, dict) else data
+        return [
+            KomgaSeries(
+                id=str(item["id"]),
+                name=str(item.get("name", "")),
+                library_id=str(item.get("libraryId", "")),
+                books_count=int(item.get("booksCount", 0)),
+            )
+            for item in content
+        ]
+
+    async def scan_library(self, library_id: str) -> None:
+        url = f"{self._base_url}/api/v1/libraries/{library_id}/scan"
+        if self._client is not None:
+            resp = await self._client.post(url, headers=self._headers)
+            resp.raise_for_status()
+            return
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(url, headers=self._headers)
+            resp.raise_for_status()
+
+    async def _get(self, path: str, params: dict[str, str] | None = None):
+        url = f"{self._base_url}{path}"
+        if self._client is not None:
+            resp = await self._client.get(url, params=params, headers=self._headers)
+            resp.raise_for_status()
+            return resp.json()
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.get(url, params=params, headers=self._headers)
+            resp.raise_for_status()
+            return resp.json()

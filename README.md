@@ -1,27 +1,97 @@
-# Grimoirr
+# grimoirr
 
-Volume-first `*arr` automation service for **comics** and **manga**, built to feed readers like Komga with verified collected editions instead of scattered single issues or chapters.
+[![Version](https://img.shields.io/github/v/tag/valent0ne/grimoirr?label=version&sort=semver&style=flat)](https://github.com/valent0ne/grimoirr/tags) ![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?style=flat&logo=python&logoColor=white) [![License](https://img.shields.io/github/license/valent0ne/grimoirr?style=flat)](LICENSE) [![Sponsor](https://img.shields.io/badge/Sponsor-valent0ne-EA4AAA?style=flat&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/valent0ne)
 
-## Goals
+Volume-first `*arr` automation service for **comics** and **manga**, built to keep readers like **Komga** stocked with verified collected editions instead of scattered single issues or chapters.
 
-- **Volume-first quality scoring:** Prioritizes Omnibuses, Compendiums, Deluxe Hardcovers, TPBs, and official tankōbon `.cbz` volumes over single issues/chapters, with configurable upgrade rules.
+## Why *Grimoirr*?
+
+Existing comic and manga managers are split between weekly single-issue tools and chapter-only web scrapers. *Grimoirr* treats **collected volumes**—Omnibuses, Compendiums, Deluxe Hardcovers, TPBs, and official tankōbon `.cbz` archives—as first-class citizens, with automated Usenet-first fallback, archive integrity validation, and configurable quality upgrades.
+
+## Features
+
+- **Volume-First Quality Engine:** Parses edition tiers, archive formats, volume numbers, digital tags, language markers, and non-comic media noise. Scores candidates against configurable `QualityProfile` rules and rejects single issues/chapters by default.
+- **Configurable Auto-Upgrades:** Per-profile upgrade policy (`auto`, `notify`, `off`) to upgrade `.pdf` → `.cbr` → `.cbz` or TPBs → Deluxe/Omnibus/Compendium editions.
 - **Metadata & Wanted Sync:**
   - **Manga:** AniList GraphQL (`PLANNING` + `CURRENT`).
-  - **Comics:** ComicVine (primary) with custom/manual series fallback.
-  - **Library Sync:** Komga API scanner to detect already-owned volumes and skip duplicates.
-- **Pluggable Indexers & Clients:** Prowlarr (Usenet + torrents), SABnzbd, Transmission, plus a pluggable DDL provider interface.
-- **Self-Healing Queue Watchdog:** Automatically detects failed/incomplete NZBs and stalled zero-seed torrents, blocklists them, and falls back to the next ranked release.
-- **Zero-Garbage Importer:** Validates archive magic bytes (`PK\x03\x04`, `Rar!`, `%PDF`), minimum file size, strips junk files, flattens into `<media_root>/{comics,manga}/<Series>/`, fixes ownership, triggers Komga scan, and sends Telegram alerts.
-- **Web UI + REST API + CLI:** Single-container FastAPI backend with React/Vite/Tailwind UI and Typer CLI.
+  - **Comics:** ComicVine API (primary) with custom/manual series fallback.
+  - **Library Sync:** Komga API scanner to detect already-owned volumes and avoid duplicates.
+- **Pluggable Indexers & Download Clients:**
+  - **Prowlarr** unified Usenet + torrent search and grab.
+  - **SABnzbd** (HTTPS/TLS including self-signed certs) and **Transmission** (automatic `409` session handshake).
+  - **DDL Provider Protocol:** Clean pluggable interface for user-supplied direct-download adapters (no hardcoded sites).
+- **Single-Container Stack (FastAPI + SQLite WAL + Typer CLI):** Typed Pydantic models, SQLAlchemy 2.0 ORM, async `httpx` adapters, and REST API ready for a Web UI frontend.
 
-## Development
+## Default Edition & Format Priority
+
+| Axis | Default Priority (Highest → Lowest) | Notes |
+| --- | --- | --- |
+| **Edition Tier** | `Compendium / Omnibus / Absolute` → `Deluxe / Complete` → `Volume / TPB / Tankōbon` → `Single Issue / Chapter` | Single issues/chapters rejected by default |
+| **Archive Format** | `.cbz` → `.cbr` → `.pdf` | Non-archive media rejected |
+| **Protocol** | `Usenet` → `Torrent` | Torrents below `min_seeders` rejected |
+| **Upgrade Mode** | `auto` *(default)* | Configurable per profile: `auto`, `notify`, `off` |
+
+## Prerequisites & Setup
+
+Requires **Python 3.12+** and **[uv](https://docs.astral.sh/uv/)**:
 
 ```bash
+git clone https://github.com/valent0ne/grimoirr.git
+cd grimoirr
 uv sync --group dev
-uv run pytest
-uv run ruff check .
 ```
+
+Run tests and linter:
+
+```bash
+uv run ruff check src tests
+uv run pytest -v
+```
+
+## Usage
+
+### CLI
+
+```bash
+uv run grimoirr version
+uv run grimoirr serve --host 0.0.0.0 --port 8787
+```
+
+### REST API (M1 Endpoints)
+
+- `GET /api/v1/health` — service health and version
+- `GET /api/v1/profiles` — list quality profiles (`comics-collected-default`, `manga-tankobon-default`)
+- `GET /api/v1/series` — list tracked series
+- `POST /api/v1/series` — add a comic or manga series
+- `DELETE /api/v1/series/{series_id}` — remove a tracked series
+- `POST /api/v1/scoring/preview` — parse, reject/accept, and score candidate release titles against a profile
+
+## Configuration
+
+All settings use the `GRIMOIRR_` environment prefix (`pydantic-settings`). Secrets are stored as `SecretStr` and never logged.
+
+| Env Variable | Purpose |
+| --- | --- |
+| `GRIMOIRR_DB_PATH` | SQLite database path (`Path`) |
+| `GRIMOIRR_COMICS_ROOT` / `GRIMOIRR_MANGA_ROOT` | Library root directories (`Path`) |
+| `GRIMOIRR_PROWLARR_URL` / `GRIMOIRR_PROWLARR_API_KEY` | Prowlarr connection |
+| `GRIMOIRR_SABNZBD_URL` / `GRIMOIRR_SABNZBD_API_KEY` | SABnzbd connection (`GRIMOIRR_SABNZBD_VERIFY_SSL`) |
+| `GRIMOIRR_TRANSMISSION_URL` / `GRIMOIRR_TRANSMISSION_USERNAME` / `GRIMOIRR_TRANSMISSION_PASSWORD` | Transmission RPC connection |
+| `GRIMOIRR_KOMGA_URL` / `GRIMOIRR_KOMGA_API_KEY` | Komga API connection |
+| `GRIMOIRR_ANILIST_TOKEN` | AniList OAuth bearer token |
+| `GRIMOIRR_COMICVINE_API_KEY` | ComicVine API key |
+| `GRIMOIRR_TELEGRAM_BOT_TOKEN` / `GRIMOIRR_TELEGRAM_CHAT_ID` | Optional Telegram notifications |
+
+## Support
+
+`grimoirr` is free, open source, and built in my spare time. If it helps organize your collection:
+
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub%20Sponsors-Support-EA4AAA?logo=githubsponsors&logoColor=white&style=for-the-badge)](https://github.com/sponsors/valent0ne) [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=ko-fi&logoColor=white&style=for-the-badge)](https://ko-fi.com/valent0ne) [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?logo=buy-me-a-coffee&logoColor=black&style=for-the-badge)](https://www.buymeacoffee.com/valent0ne)
 
 ## License
 
-Licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
+This project is licensed under the [GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)](LICENSE).
+
+## Legal Notice
+
+`grimoirr` is an independent, open-source library automation utility. It does not distribute, host, or provide access to copyrighted comics or manga, and ships with no preconfigured content sources. Users are solely responsible for ensuring they have the necessary rights and permissions for all sources and files they configure.

@@ -1,0 +1,172 @@
+"""Typed domain enums and Pydantic models for Grimoirr."""
+
+from datetime import datetime
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class MediaType(StrEnum):
+    COMICS = "comics"
+    MANGA = "manga"
+
+
+class EditionTier(StrEnum):
+    UNKNOWN = "unknown"
+    SINGLE_ISSUE = "single_issue"
+    VOLUME = "volume"
+    DELUXE = "deluxe"
+    OMNIBUS = "omnibus"
+
+
+class ArchiveFormat(StrEnum):
+    UNKNOWN = "unknown"
+    PDF = "pdf"
+    CBR = "cbr"
+    CBZ = "cbz"
+
+
+class ReleaseProtocol(StrEnum):
+    USENET = "usenet"
+    TORRENT = "torrent"
+    DDL = "ddl"
+
+
+class UpgradeMode(StrEnum):
+    OFF = "off"
+    NOTIFY = "notify"
+    AUTO = "auto"
+
+
+class UpgradeAction(StrEnum):
+    SKIP = "skip"
+    NOTIFY = "notify"
+    UPGRADE = "upgrade"
+
+
+class SeriesStatus(StrEnum):
+    WANTED = "wanted"
+    DOWNLOADING = "downloading"
+    COMPLETE = "complete"
+    MANUAL_REQUIRED = "manual_required"
+
+
+class CustomFormatRule(BaseModel):
+    """Regex-based score adjustment rule applied to candidate release titles."""
+
+    name: str
+    pattern: str
+    score: int
+
+
+class QualityProfile(BaseModel):
+    """Volume-first quality scoring and upgrade policy."""
+
+    id: str
+    name: str
+    media_type: MediaType
+    allow_singles: bool = False
+    upgrade_mode: UpgradeMode = UpgradeMode.AUTO
+    preferred_language: str = "en"
+    min_seeders: int = 1
+    usenet_bonus: int = 200
+    digital_bonus: int = 150
+    min_size_bytes: int = 1_000_000
+    custom_formats: list[CustomFormatRule] = Field(default_factory=list)
+
+
+class ParsedRelease(BaseModel):
+    """Structured metadata extracted from a release title."""
+
+    raw_title: str
+    edition_tier: EditionTier = EditionTier.UNKNOWN
+    archive_format: ArchiveFormat = ArchiveFormat.UNKNOWN
+    volumes: list[int] = Field(default_factory=list)
+    is_single_issue: bool = False
+    is_digital: bool = False
+    is_non_english: bool = False
+    is_non_comic_media: bool = False
+    year: int | None = None
+    release_group: str | None = None
+
+
+class ReleaseCandidate(BaseModel):
+    """Candidate release returned by an indexer or DDL provider."""
+
+    title: str
+    protocol: ReleaseProtocol
+    indexer_id: int | None = None
+    guid: str | None = None
+    size_bytes: int = 0
+    seeders: int | None = None
+    download_url: str | None = None
+
+
+class ScoredRelease(BaseModel):
+    """Candidate release paired with its parsed attributes and score verdict."""
+
+    candidate: ReleaseCandidate
+    parsed: ParsedRelease
+    accepted: bool
+    score: int
+    rejection_reasons: list[str] = Field(default_factory=list)
+    matched_formats: list[str] = Field(default_factory=list)
+
+
+class MetadataMatch(BaseModel):
+    """Normalized search result from AniList or ComicVine."""
+
+    provider: str
+    external_id: str
+    title: str
+    media_type: MediaType
+    year: int | None = None
+    volume_count: int | None = None
+    status: str | None = None
+    cover_url: str | None = None
+
+
+class OwnedVolume(BaseModel):
+    """File already present in the user's library (e.g. synced from Komga)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int | None = None
+    series_id: int
+    volume_label: str
+    filename: str
+    archive_format: ArchiveFormat = ArchiveFormat.UNKNOWN
+    edition_tier: EditionTier = EditionTier.UNKNOWN
+    score: int = 0
+    size_bytes: int = 0
+
+
+class SeriesCreate(BaseModel):
+    """Payload to register a new comic or manga series for tracking."""
+
+    title: str = Field(min_length=1, max_length=300)
+    media_type: MediaType
+    profile_id: str
+    external_provider: str | None = None
+    external_id: str | None = None
+    total_volumes: int | None = None
+    status: SeriesStatus = SeriesStatus.WANTED
+    folder_name: str | None = None
+
+
+class SeriesResponse(BaseModel):
+    """Tracked series returned by the repository and REST API."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    media_type: MediaType
+    profile_id: str
+    external_provider: str | None = None
+    external_id: str | None = None
+    total_volumes: int | None = None
+    status: SeriesStatus
+    folder_name: str
+    created_at: datetime
+    updated_at: datetime
