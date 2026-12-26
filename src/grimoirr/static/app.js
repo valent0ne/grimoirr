@@ -625,7 +625,7 @@ function renderSeriesDetail(detail) {
         return `<p class="detail-synopsis" data-full="${escapeHtml(full)}" data-short="${escapeHtml(short)}" data-expanded="false"><span class="synopsis-text">${escapeHtml(short)}</span><button type="button" class="synopsis-toggle" data-detail-action="toggle-synopsis">Show more</button></p>`;
       })()}
       <div class="detail-actions">
-        <button type="button" class="btn small primary" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search Releases</span></button>
+        <button type="button" class="btn small" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search Releases</span></button>
         <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Refresh Metadata</span></button>
         <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan Folder</span></button>
         <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit Series</span></button>
