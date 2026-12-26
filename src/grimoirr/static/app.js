@@ -1347,9 +1347,17 @@ anilistForm.addEventListener("submit", async (e) => {
 
 // Series actions & inline edit
 document.getElementById("series-list").addEventListener("click", (e) => {
-  const trigger = e.target.closest("[data-action]");
-  if (trigger && (trigger.tagName === "BUTTON" || trigger.dataset.action === "open-detail")) {
-    handleSeriesAction(trigger);
+  const actionBtn = e.target.closest("button[data-action]");
+  if (actionBtn) {
+    handleSeriesAction(actionBtn);
+    return;
+  }
+  if (e.target.closest(".icon-actions, .card-drawer, button, a, input, select, textarea, label, form")) {
+    return;
+  }
+  const card = e.target.closest(".series-card[data-series-id]");
+  if (card) {
+    openSeriesDetail(Number(card.dataset.seriesId));
   }
 });
 document.getElementById("series-list").addEventListener("keydown", (e) => {
