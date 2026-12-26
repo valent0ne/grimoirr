@@ -187,6 +187,7 @@ class GrimoirrRepository:
                 total_volumes=payload.total_volumes,
                 status=payload.status.value,
                 folder_name=folder,
+                cover_url=payload.cover_url,
             )
             session.add(row)
             session.commit()
@@ -261,6 +262,8 @@ class GrimoirrRepository:
             values["total_volumes"] = patch.total_volumes
         if patch.folder_name is not None:
             values["folder_name"] = sanitize_folder_name(patch.folder_name)
+        if "cover_url" in patch.model_fields_set:
+            values["cover_url"] = patch.cover_url
         with self._session_factory() as session:
             if values:
                 res = session.execute(

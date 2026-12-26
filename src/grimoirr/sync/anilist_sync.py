@@ -57,6 +57,7 @@ class AniListSyncService:
                         external_provider="anilist",
                         external_id=match.external_id,
                         total_volumes=vol_count,
+                        cover_url=match.cover_url,
                     )
                 )
             except IntegrityError:

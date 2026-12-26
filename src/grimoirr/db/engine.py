@@ -61,3 +61,6 @@ def init_db(engine: Engine) -> None:
             "CREATE INDEX IF NOT EXISTS ix_import_history_imported_at "
             "ON import_history (imported_at)"
         )
+        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(series)").fetchall()}
+        if "cover_url" not in cols:
+            conn.exec_driver_sql("ALTER TABLE series ADD COLUMN cover_url VARCHAR(1000)")

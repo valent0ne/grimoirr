@@ -45,6 +45,7 @@ class SeriesTable(Base):
     total_volumes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(24), default="wanted", nullable=False)
     folder_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    cover_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow

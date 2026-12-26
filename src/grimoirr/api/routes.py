@@ -1,9 +1,10 @@
 """REST API endpoints for profiles, series, metadata, scoring, scanning, search, and scheduler."""
 
 import os
+import zipfile
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 
@@ -41,6 +42,13 @@ from grimoirr.sync.komga_sync import KomgaSyncService
 router = APIRouter(prefix="/api/v1")
 _scorer = QualityScorer()
 _ARCHIVE_SUFFIXES = frozenset({".cbz", ".cbr", ".pdf"})
+_IMAGE_MEDIA_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+_MAX_COVER_BYTES = 10 * 1024 * 1024
 _IGNORED_LIBRARY_DIRS = frozenset({"covers", "@eadir", "kfx"})
 
 
@@ -830,6 +838,71 @@ def list_series_volumes(request: Request, series_id: int) -> list[OwnedVolume]:
             detail=f"Series not found: {series_id}",
         )
     return repo.list_owned_volumes(series_id)
+
+
+def _extract_cover_from_folder(folder: os.PathLike[str] | str) -> tuple[bytes, str] | None:
+    try:
+        with os.scandir(folder) as it:
+            cbz_files = sorted(
+                
+                    e.path
+                    for e in it
+                    if not e.is_symlink()
+                    and e.is_file(follow_symlinks=False)
+                    and e.name.lower().endswith(".cbz")
+                
+            )
+    except OSError:
+        return None
+    for cbz_path in cbz_files[:3]:
+        try:
+            with zipfile.ZipFile(cbz_path) as zf:
+                images = sorted(
+                    info
+                    for info in zf.infolist()
+                    if not info.is_dir()
+                    and not info.filename.startswith("__MACOSX/")
+                    and "/." not in f"/{info.filename}"
+                    and os.path.splitext(info.filename)[1].lower() in _IMAGE_MEDIA_TYPES
+                )
+                if not images:
+                    continue
+                first = images[0]
+                ext = os.path.splitext(first.filename)[1].lower()
+                with zf.open(first) as src:
+                    data = src.read(_MAX_COVER_BYTES + 1)
+                if not data or len(data) > _MAX_COVER_BYTES:
+                    continue
+                return data, _IMAGE_MEDIA_TYPES[ext]
+        except (zipfile.BadZipFile, OSError, RuntimeError):
+            continue
+    return None
+
+
+@router.get("/series/{series_id}/cover")
+def get_series_cover(request: Request, series_id: int) -> Response:
+    repo = _repo(request)
+    series = repo.get_series(series_id)
+    if series is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    cfg = _settings(request)
+    media_root = cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
+    root_resolved = media_root.resolve()
+    series_dir = (media_root / series.folder_name).resolve()
+    if not series_dir.is_relative_to(root_resolved) or series_dir == root_resolved:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
+    extracted = _extract_cover_from_folder(series_dir)
+    if extracted is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
+    img_bytes, media_type = extracted
+    return Response(
+        content=img_bytes,
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
 
 
 @router.get("/history", response_model=list[ImportHistoryEntry])
