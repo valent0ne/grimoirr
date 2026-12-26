@@ -315,7 +315,7 @@ input, select, textarea {
   font: inherit;
 }
 .form-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap; }
-.hidden { display: none; }
+.hidden { display: none !important; }
 .muted { color: var(--muted); font-size: 0.88rem; }
 
 .status-ok { color: var(--ok); font-weight: 600; }

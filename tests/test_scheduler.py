@@ -408,8 +408,10 @@ def test_scheduler_skips_processed_download_and_prefilters_complete_wanted(
     asyncio.run(sched.run_wanted_search(prowlarr_client=FakeProwlarr()))
     assert search_calls == []
 
-    # notify_download_started immediately wakes idle import event
-    assert not sched._import_wake.is_set()
+    # notify_download_started immediately wakes both idle events independently
+    assert not sched._wake_events["import"].is_set()
+    assert not sched._wake_events["watchdog"].is_set()
     sched.notify_download_started()
-    assert sched._import_wake.is_set()
+    assert sched._wake_events["import"].is_set()
+    assert sched._wake_events["watchdog"].is_set()
     assert sched._idle_import_mode is False

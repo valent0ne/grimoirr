@@ -1778,7 +1778,6 @@ document.getElementById("edit-paths-btn")?.addEventListener("click", (e) => {
 });
 const settingsModalEl = document.getElementById("settings-modal");
 if (settingsModalEl) {
-  document.getElementById("settings-modal-close")?.addEventListener("click", closeSettingsModal);
   document.getElementById("settings-modal-cancel")?.addEventListener("click", closeSettingsModal);
   settingsModalEl.addEventListener("cancel", (ev) => {
     ev.preventDefault();
