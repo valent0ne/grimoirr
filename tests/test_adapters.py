@@ -189,6 +189,17 @@ def test_komga_anilist_comicvine_adapters() -> None:
                                                 "volumes": 12,
                                                 "title": {"english": "Example Manga", "romaji": ""},
                                                 "startDate": {"year": 2020},
+                                                "endDate": {"year": 2023},
+                                                "description": "<b>Great</b> manga &amp; art.",
+                                                "genres": ["Action", "Drama"],
+                                                "staff": {
+                                                    "edges": [
+                                                        {
+                                                            "role": "Story & Art",
+                                                            "node": {"name": {"full": "Jane Doe"}},
+                                                        }
+                                                    ]
+                                                },
                                                 "coverImage": {"large": "https://img.example/1.jpg"},
                                             },
                                         }
@@ -209,6 +220,8 @@ def test_komga_anilist_comicvine_adapters() -> None:
                         "name": "Example Comic",
                         "start_year": "2019",
                         "count_of_issues": 18,
+                        "deck": "A <i>bold</i> comic run.",
+                        "publisher": {"name": "Image Comics"},
                         "image": {"medium_url": "https://img.example/c.jpg"},
                     }
                 ],
@@ -227,11 +240,17 @@ def test_komga_anilist_comicvine_adapters() -> None:
             al = AniListClient("tok", client=http)
             wanted = await al.get_wanted_manga(user_id=1)
             assert len(wanted) == 1 and wanted[0].external_id == "101"
+            assert wanted[0].authors == "Jane Doe"
+            assert wanted[0].genres == "Action, Drama"
+            assert wanted[0].start_year == 2020 and wanted[0].end_year == 2023
+            assert wanted[0].synopsis == "Great manga & art."
 
             cv = ComicVineClient("cvkey", client=http)
             vols = await cv.search_volumes("Example")
             assert len(vols) == 1 and vols[0].year == 2019
             assert vols[0].volume_count is None
+            assert vols[0].publisher == "Image Comics"
+            assert vols[0].synopsis == "A bold comic run."
 
     asyncio.run(run())
 
