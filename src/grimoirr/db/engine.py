@@ -39,7 +39,16 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
 
 
 def init_db(engine: Engine) -> None:
-    """Create database tables if they do not already exist."""
+    """Create database tables and ensure unique indexes exist on upgraded databases."""
     from grimoirr.db import tables as _tables  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_owned_volumes_series_filename "
+            "ON owned_volumes (series_id, filename)"
+        )
+        conn.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_series_media_folder "
+            "ON series (media_type, folder_name)"
+        )
