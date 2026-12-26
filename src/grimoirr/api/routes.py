@@ -858,12 +858,15 @@ def _extract_cover_from_folder(folder: os.PathLike[str] | str) -> tuple[bytes, s
         try:
             with zipfile.ZipFile(cbz_path) as zf:
                 images = sorted(
-                    info
-                    for info in zf.infolist()
-                    if not info.is_dir()
-                    and not info.filename.startswith("__MACOSX/")
-                    and "/." not in f"/{info.filename}"
-                    and os.path.splitext(info.filename)[1].lower() in _IMAGE_MEDIA_TYPES
+                    (
+                        info
+                        for info in zf.infolist()
+                        if not info.is_dir()
+                        and not info.filename.startswith("__MACOSX/")
+                        and "/." not in f"/{info.filename}"
+                        and os.path.splitext(info.filename)[1].lower() in _IMAGE_MEDIA_TYPES
+                    ),
+                    key=lambda info: info.filename,
                 )
                 if not images:
                     continue
