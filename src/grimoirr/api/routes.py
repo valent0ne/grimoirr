@@ -557,52 +557,45 @@ async def list_downloads(request: Request) -> DownloadsResponse:
     errors: list[str] = []
 
     if cfg.sabnzbd_url and cfg.sabnzbd_api_key:
-        sab = SabnzbdClient(
-            cfg.sabnzbd_url,
-            cfg.sabnzbd_api_key.get_secret_value(),
-            verify_ssl=cfg.sabnzbd_verify_ssl,
-        )
         try:
-            for q in await sab.get_queue():
-                items.append(
-                    DownloadQueueItem(
-                        client="sabnzbd",
-                        id=q.nzo_id,
-                        name=q.name,
-                        status=q.status,
-                        progress_pct=float(q.percentage),
-                        size=q.size,
-                        category_or_labels=q.category or "",
-                    )
+            async with httpx.AsyncClient(timeout=8.0, verify=cfg.sabnzbd_verify_ssl) as sab_http:
+                sab = SabnzbdClient(
+                    cfg.sabnzbd_url,
+                    cfg.sabnzbd_api_key.get_secret_value(),
+                    verify_ssl=cfg.sabnzbd_verify_ssl,
+                    client=sab_http,
                 )
-            for h in await sab.get_history(limit=15):
-                if h.status.lower() in {"failed", "aborted"}:
+                for q in await sab.get_queue():
                     items.append(
                         DownloadQueueItem(
                             client="sabnzbd",
-                            id=h.nzo_id,
-                            name=h.name,
-                            status=h.status,
-                            progress_pct=0.0,
-                            size=h.size,
-                            fail_message=h.fail_message,
-                            category_or_labels=h.category or "",
-                            is_history=True,
+                            id=q.nzo_id,
+                            name=q.name,
+                            status=q.status,
+                            progress_pct=float(q.percentage),
+                            size=q.size,
+                            category_or_labels=q.category or "",
                         )
                     )
+                for h in await sab.get_history(limit=15):
+                    if h.status.lower() in {"failed", "aborted"}:
+                        items.append(
+                            DownloadQueueItem(
+                                client="sabnzbd",
+                                id=h.nzo_id,
+                                name=h.name,
+                                status=h.status,
+                                progress_pct=0.0,
+                                size=h.size,
+                                fail_message=h.fail_message,
+                                category_or_labels=h.category or "",
+                                is_history=True,
+                            )
+                        )
         except (httpx.HTTPError, RuntimeError, ValueError) as exc:
             errors.append(f"sabnzbd: {exc}")
 
     if cfg.transmission_url:
-        tx = TransmissionClient(
-            cfg.transmission_url,
-            username=cfg.transmission_username,
-            password=(
-                cfg.transmission_password.get_secret_value()
-                if cfg.transmission_password
-                else None
-            ),
-        )
         tx_status_map = {
             0: "Paused",
             1: "Check Wait",
@@ -613,24 +606,41 @@ async def list_downloads(request: Request) -> DownloadsResponse:
             6: "Seeding",
         }
         try:
-            for t in await tx.list_torrents():
-                label = tx_status_map.get(t.status, "Unknown") if t.status is not None else "Active"
-                size_str = f"{t.total_size / 1e9:.2f} GB" if t.total_size >= 1e9 else (
-                    f"{t.total_size / 1e6:.1f} MB"
+            async with httpx.AsyncClient(timeout=8.0) as tx_http:
+                tx = TransmissionClient(
+                    cfg.transmission_url,
+                    username=cfg.transmission_username,
+                    password=(
+                        cfg.transmission_password.get_secret_value()
+                        if cfg.transmission_password
+                        else None
+                    ),
+                    client=tx_http,
                 )
-                items.append(
-                    DownloadQueueItem(
-                        client="transmission",
-                        id=str(t.id),
-                        name=t.name,
-                        status=label,
-                        progress_pct=round(t.percent_done * 100.0, 1),
-                        size=size_str,
-                        rate_bps=t.rate_download,
-                        peers=t.peers_sending,
-                        category_or_labels=",".join(t.labels),
+                for t in await tx.list_torrents():
+                    label = (
+                        tx_status_map.get(t.status, "Unknown")
+                        if t.status is not None
+                        else "Active"
                     )
-                )
+                    size_str = (
+                        f"{t.total_size / 1e9:.2f} GB"
+                        if t.total_size >= 1e9
+                        else f"{t.total_size / 1e6:.1f} MB"
+                    )
+                    items.append(
+                        DownloadQueueItem(
+                            client="transmission",
+                            id=str(t.id),
+                            name=t.name,
+                            status=label,
+                            progress_pct=round(t.percent_done * 100.0, 1),
+                            size=size_str,
+                            rate_bps=t.rate_download,
+                            peers=t.peers_sending,
+                            category_or_labels=",".join(t.labels),
+                        )
+                    )
         except (httpx.HTTPError, RuntimeError, ValueError) as exc:
             errors.append(f"transmission: {exc}")
 
