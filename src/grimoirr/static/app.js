@@ -9,6 +9,12 @@ let activeTab = "library";
 let currentDetailSeriesId = null;
 let addSearchType = "manga";
 let addSearchResults = [];
+let historyPage = 1;
+let historyPageSize = 25;
+let blocklistPage = 1;
+let blocklistPageSize = 25;
+let activeSettingsSection = null;
+let settingsPrevFocus = null;
 const DEFAULT_PROFILE_IDS = new Set(["comics-collected-default", "manga-tankobon-default"]);
 const ICONS = {
   scan: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
@@ -20,6 +26,8 @@ const ICONS = {
   metadata: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`,
   spinner: `<svg class="spin" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`,
   back: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>`,
+  plus: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`,
 };
 
 const INTEGRATION_LABELS = {
@@ -198,9 +206,42 @@ function formatBytes(bytes) {
   return `${value} B`;
 }
 
+async function apiWithHeaders(path, opts = {}) {
+  const { signal, headers, ...rest } = opts;
+  const resp = await fetch(path, {
+    headers: { "Content-Type": "application/json", "X-Requested-With": "fetch", ...headers },
+    signal,
+    ...rest,
+  });
+  if (resp.status === 401) {
+    window.location.href = "/login";
+    throw new Error("Authentication required.");
+  }
+  if (!resp.ok) {
+    let message = `HTTP ${resp.status}`;
+    try {
+      const body = await resp.json();
+      if (body && typeof body.detail === "string") {
+        message = body.detail;
+      } else if (body && Array.isArray(body.detail) && body.detail[0]?.msg) {
+        message = body.detail[0].msg;
+      }
+    } catch {
+      // keep fallback HTTP status message
+    }
+    throw new Error(message);
+  }
+  const data = resp.status === 204 ? null : await resp.json();
+  return { data, headers: resp.headers };
+}
+
 function formatDate(iso) {
   if (!iso) return "—";
-  const d = new Date(iso);
+  let raw = String(iso).trim();
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw)) {
+    raw = raw.replace(" ", "T") + "Z";
+  }
+  const d = new Date(raw);
   return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
 }
 
@@ -366,11 +407,11 @@ async function loadSystemStatusSections() {
       })
       .join("")}</tbody></table>`;
 
-    // Integrations
+    // Integrations (clickable per-item modal buttons)
     intEl.innerHTML = Object.entries(statusData.integrations)
       .map(
         ([name, ok]) =>
-          `<div class="status-pill ${ok ? "health-online" : "health-offline"}"><span>${escapeHtml(INTEGRATION_LABELS[name] || name)}</span><strong>${ok ? "Configured" : "Not configured"}</strong></div>`
+          `<button type="button" class="status-pill status-pill-btn ${ok ? "health-online" : "health-offline"}" data-edit-setting="${escapeHtml(name)}" aria-label="Edit ${escapeHtml(INTEGRATION_LABELS[name] || name)} settings"><span>${escapeHtml(INTEGRATION_LABELS[name] || name)}</span><span class="status-pill-right"><strong>${ok ? "Configured" : "Not configured"}</strong>${ICONS.edit}</span></button>`
       )
       .join("");
 
@@ -655,7 +696,7 @@ function renderSearchModalResults(seriesId, results, headingLabel = "Results", s
             <td>${escapeHtml(r.candidate.title)}${notes}</td>
             <td>${
               canGrab
-                ? `<button type="button" class="btn small primary" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}">Grab</button>`
+                ? `<button type="button" class="btn small secondary" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}">Grab</button>`
                 : `<span class="muted">${r.accepted ? "No guid" : "Rejected"}</span>`
             }</td>
           </tr>`;
@@ -732,7 +773,7 @@ function renderSearchDrawer(id, drawer, results, showAll = false, headingLabel =
             <td>${escapeHtml(r.candidate.title)}${notes}</td>
             <td>${
               canGrab
-                ? `<button type="button" class="btn small primary" data-action="grab" data-id="${id}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}">Grab</button>`
+                ? `<button type="button" class="btn small secondary" data-action="grab" data-id="${id}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}">Grab</button>`
                 : `<span class="muted">${r.accepted ? "No guid" : "Rejected"}</span>`
             }</td>
           </tr>`;
@@ -944,15 +985,25 @@ function closeSeriesDetail({ updateHash = true } = {}) {
   }
 }
 
+function normalizeSeriesTitle(text) {
+  return String(text || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
 function findTrackedMatch(match) {
-  const normTitle = String(match.title || "").trim().toLowerCase();
+  const normTitle = normalizeSeriesTitle(match.title);
   return seriesCache.find(
     (s) =>
       s.media_type === match.media_type &&
       ((match.external_id &&
         s.external_provider === match.provider &&
         s.external_id === match.external_id) ||
-        s.title.trim().toLowerCase() === normTitle)
+        (normTitle && normalizeSeriesTitle(s.title) === normTitle) ||
+        (normTitle && normalizeSeriesTitle(s.folder_name) === normTitle))
   );
 }
 
@@ -988,7 +1039,7 @@ function renderAddSearchResults() {
           : m.synopsis
         : "";
       return `
-      <div class="card add-result-card" data-result-idx="${idx}">
+      <div class="card add-result-card${existing ? " is-existing" : ""}" data-result-idx="${idx}">
         <div class="add-result-top">
           <div class="cover-box add-result-cover">
             ${safeCover ? `<img class="cover-img" src="${escapeHtml(safeCover)}" alt="${escapeHtml(m.title)} cover" loading="lazy" />` : ""}
@@ -1000,8 +1051,8 @@ function renderAddSearchResults() {
               <div class="add-result-actions">
                 ${
                   existing
-                    ? `<span class="badge vol-status-owned">In Library</span><button type="button" class="btn small" data-add-action="open-existing" data-series-id="${existing.id}">Open Series</button>`
-                    : `<button type="button" class="btn small primary" data-add-action="toggle-config" data-idx="${idx}">Select</button>`
+                    ? `<span class="badge vol-status-owned">${ICONS.check} In Library</span><button type="button" class="btn small" data-add-action="open-existing" data-series-id="${existing.id}">Open Series</button>`
+                    : `<button type="button" class="btn small secondary" data-add-action="toggle-config" data-idx="${idx}">${ICONS.plus}<span>Select</span></button>`
                 }
               </div>
             </div>
@@ -1034,7 +1085,7 @@ function renderAddSearchResults() {
                 </div>
                 <div class="form-actions">
                   <button type="button" class="btn small" data-add-action="cancel-config" data-idx="${idx}">Cancel</button>
-                  <button type="submit" class="btn small primary">Add Series</button>
+                  <button type="submit" class="btn small secondary">${ICONS.plus}<span>Add Series</span></button>
                 </div>
               </form>`
         }
@@ -1054,7 +1105,7 @@ function renderAddSeriesPage() {
     <div class="card">
       <div class="drawer-head">
         <h2 class="section-title">Add Series</h2>
-        <button type="button" class="btn small" id="toggle-manual-add-btn" aria-expanded="false" aria-controls="manual-add-form">Add Manually</button>
+        <button type="button" class="btn small" id="toggle-manual-add-btn" aria-expanded="false" aria-controls="manual-add-form">${ICONS.plus}<span>Add Manually</span></button>
       </div>
       <div class="filters" role="group" aria-label="Search media type">
         <button type="button" class="chip${addSearchType === "manga" ? " active" : ""}" aria-pressed="${addSearchType === "manga"}" data-add-type="manga">Manga (AniList)</button>
@@ -1090,7 +1141,7 @@ function renderAddSeriesPage() {
         </div>
         <div class="form-actions">
           <button type="button" class="btn small" data-add-action="cancel-manual">Cancel</button>
-          <button type="submit" id="manual-save-btn" class="btn small primary">Add Series</button>
+          <button type="submit" id="manual-save-btn" class="btn small primary">${ICONS.plus}<span>Add Series</span></button>
         </div>
       </form>
     </div>
@@ -1271,14 +1322,49 @@ async function handleSeriesAction(btn) {
   }
 }
 
-async function loadHistory() {
+function renderPagination(container, { page, pageSize, total, onPageChange, onPageSizeChange }) {
+  if (!container) return;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const start = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const end = Math.min(total, safePage * pageSize);
+  container.innerHTML = `
+    <span class="muted">${total === 0 ? "0 items" : `Showing ${start}–${end} of ${total}`}</span>
+    <div class="pagination-controls">
+      <label class="pagination-size">Per page
+        <select data-pg-size>
+          ${[10, 25, 50, 100].map((n) => `<option value="${n}"${n === pageSize ? " selected" : ""}>${n}</option>`).join("")}
+        </select>
+      </label>
+      <button type="button" class="btn small" data-pg-nav="prev"${safePage <= 1 ? " disabled" : ""}>Prev</button>
+      <span class="muted">Page ${safePage} / ${totalPages}</span>
+      <button type="button" class="btn small" data-pg-nav="next"${safePage >= totalPages ? " disabled" : ""}>Next</button>
+    </div>`;
+  container.querySelector("[data-pg-size]")?.addEventListener("change", (ev) => {
+    onPageSizeChange(Number(ev.currentTarget.value));
+  });
+  container.querySelector('[data-pg-nav="prev"]')?.addEventListener("click", () => {
+    if (safePage > 1) onPageChange(safePage - 1);
+  });
+  container.querySelector('[data-pg-nav="next"]')?.addEventListener("click", () => {
+    if (safePage < totalPages) onPageChange(safePage + 1);
+  });
+}
+
+async function loadImportHistory() {
   const hEl = document.getElementById("history-list");
-  const bEl = document.getElementById("blocklist-list");
+  const pgEl = document.getElementById("history-pagination");
   try {
-    const [history, blocklist] = await Promise.all([
-      api("/api/v1/history"),
-      api("/api/v1/blocklist"),
-    ]);
+    const offset = (historyPage - 1) * historyPageSize;
+    const { data: history, headers } = await apiWithHeaders(
+      `/api/v1/history?limit=${historyPageSize}&offset=${offset}`
+    );
+    const total = Number(headers.get("X-Total-Count") || history.length) || 0;
+    const totalPages = Math.max(1, Math.ceil(total / historyPageSize));
+    if (historyPage > totalPages) {
+      historyPage = totalPages;
+      return loadImportHistory();
+    }
     hEl.innerHTML = history.length
       ? `<table><thead><tr><th>Series</th><th>File</th><th>Score</th><th>Size</th><th>Imported</th></tr></thead><tbody>${history
           .map(
@@ -1287,7 +1373,39 @@ async function loadHistory() {
           )
           .join("")}</tbody></table>`
       : `<p class="muted">No imports recorded yet.</p>`;
+    renderPagination(pgEl, {
+      page: historyPage,
+      pageSize: historyPageSize,
+      total,
+      onPageChange: (p) => {
+        historyPage = p;
+        loadImportHistory();
+      },
+      onPageSizeChange: (sz) => {
+        historyPageSize = sz;
+        historyPage = 1;
+        loadImportHistory();
+      },
+    });
+  } catch (err) {
+    showToast(`Failed to load import history: ${err.message}`, "error");
+  }
+}
 
+async function loadBlocklist() {
+  const bEl = document.getElementById("blocklist-list");
+  const pgEl = document.getElementById("blocklist-pagination");
+  try {
+    const offset = (blocklistPage - 1) * blocklistPageSize;
+    const { data: blocklist, headers } = await apiWithHeaders(
+      `/api/v1/blocklist?limit=${blocklistPageSize}&offset=${offset}`
+    );
+    const total = Number(headers.get("X-Total-Count") || blocklist.length) || 0;
+    const totalPages = Math.max(1, Math.ceil(total / blocklistPageSize));
+    if (blocklistPage > totalPages) {
+      blocklistPage = totalPages;
+      return loadBlocklist();
+    }
     bEl.innerHTML = blocklist.length
       ? `<table><thead><tr><th>Release</th><th>Protocol</th><th>Reason</th><th>Created</th><th>Action</th></tr></thead><tbody>${blocklist
           .map(
@@ -1296,8 +1414,22 @@ async function loadHistory() {
           )
           .join("")}</tbody></table>`
       : `<p class="muted">Blocklist is empty.</p>`;
+    renderPagination(pgEl, {
+      page: blocklistPage,
+      pageSize: blocklistPageSize,
+      total,
+      onPageChange: (p) => {
+        blocklistPage = p;
+        loadBlocklist();
+      },
+      onPageSizeChange: (sz) => {
+        blocklistPageSize = sz;
+        blocklistPage = 1;
+        loadBlocklist();
+      },
+    });
   } catch (err) {
-    showToast(`Failed to load history: ${err.message}`, "error");
+    showToast(`Failed to load blocklist: ${err.message}`, "error");
   }
 }
 
@@ -1354,16 +1486,29 @@ if (brandHomeLink) {
 
 document.querySelectorAll(".nav-item").forEach((btn) => {
   btn.addEventListener("click", () => {
+    const targetTab = btn.dataset.tab;
     document.querySelectorAll(".nav-item").forEach((b) => {
-      b.classList.remove("active");
+      b.classList.remove("active", "parent-active");
       b.setAttribute("aria-selected", "false");
     });
     document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
-    btn.classList.add("active");
-    btn.setAttribute("aria-selected", "true");
-    activeTab = btn.dataset.tab;
-    document.getElementById(`tab-${activeTab}`).classList.add("active");
-    if (activeTab === "history") loadHistory();
+    activeTab = targetTab;
+    const activePanel = document.getElementById(`tab-${activeTab}`);
+    if (activePanel) activePanel.classList.add("active");
+    if (activeTab === "history-imports" || activeTab === "history-blocklist") {
+      document.getElementById("tab-btn-history")?.classList.add("parent-active");
+      const subId = activeTab === "history-imports" ? "tab-btn-history-imports" : "tab-btn-history-blocklist";
+      const subBtn = document.getElementById(subId);
+      if (subBtn) {
+        subBtn.classList.add("active");
+        subBtn.setAttribute("aria-selected", "true");
+      }
+    } else {
+      btn.classList.add("active");
+      btn.setAttribute("aria-selected", "true");
+    }
+    if (activeTab === "history-imports") loadImportHistory();
+    if (activeTab === "history-blocklist") loadBlocklist();
     if (activeTab === "downloads") loadDownloadsSection();
     if (activeTab === "automation" || activeTab === "settings") loadSystemStatusSections();
     closeSeriesDetail({ updateHash: true });
@@ -1410,112 +1555,169 @@ document.getElementById("refresh-settings-btn").addEventListener("click", (e) =>
   withButtonSpinner(e.currentTarget, loadSystemStatusSections);
 });
 
-const toggleConfigBtn = document.getElementById("toggle-config-btn");
-const systemConfigForm = document.getElementById("system-config-form");
-const CONFIG_SECRET_FIELDS = [
-  "prowlarr_api_key",
-  "sabnzbd_api_key",
-  "transmission_password",
-  "komga_api_key",
-  "anilist_token",
-  "comicvine_api_key",
-  "telegram_bot_token",
-];
+const SETTINGS_SECTIONS = {
+  prowlarr: {
+    title: "Prowlarr Settings",
+    fields: [
+      { name: "prowlarr_url", label: "Prowlarr URL", placeholder: "http://prowlarr:9696" },
+      { name: "prowlarr_api_key", label: "Prowlarr API Key", type: "password", secret: true },
+    ],
+  },
+  sabnzbd: {
+    title: "SABnzbd Settings",
+    fields: [
+      { name: "sabnzbd_url", label: "SABnzbd URL", placeholder: "https://sabnzbd:8080" },
+      { name: "sabnzbd_api_key", label: "SABnzbd API Key", type: "password", secret: true },
+      { name: "sabnzbd_category", label: "SABnzbd Category", placeholder: "comics" },
+      { name: "sabnzbd_verify_ssl", label: "Verify SABnzbd SSL", type: "checkbox" },
+    ],
+  },
+  transmission: {
+    title: "Transmission Settings",
+    fields: [
+      { name: "transmission_url", label: "Transmission URL", placeholder: "http://transmission:9091/transmission/rpc" },
+      { name: "transmission_username", label: "Transmission User" },
+      { name: "transmission_password", label: "Transmission Password", type: "password", secret: true },
+      { name: "transmission_labels", label: "Transmission Labels", placeholder: "comics,manga" },
+    ],
+  },
+  komga: {
+    title: "Komga Settings",
+    fields: [
+      { name: "komga_url", label: "Komga URL", placeholder: "http://komga:25600" },
+      { name: "komga_api_key", label: "Komga API Key", type: "password", secret: true },
+    ],
+  },
+  anilist: {
+    title: "AniList Settings",
+    fields: [
+      { name: "anilist_token", label: "AniList Token", type: "password", secret: true },
+    ],
+  },
+  comicvine: {
+    title: "ComicVine Settings",
+    fields: [
+      { name: "comicvine_api_key", label: "ComicVine API Key", type: "password", secret: true },
+    ],
+  },
+  telegram: {
+    title: "Telegram Settings",
+    fields: [
+      { name: "telegram_bot_token", label: "Telegram Bot Token", type: "password", secret: true },
+      { name: "telegram_chat_id", label: "Telegram Chat ID", placeholder: "123456789" },
+    ],
+  },
+  paths: {
+    title: "Storage Paths",
+    fields: [
+      { name: "comics_root", label: "Comics Root", required: true },
+      { name: "manga_root", label: "Manga Root", required: true },
+      { name: "sabnzbd_download_dir", label: "SABnzbd Download Dir", required: true },
+      { name: "transmission_download_dir", label: "Transmission Download Dir", required: true },
+    ],
+  },
+};
 
-async function loadSystemConfigForm() {
+function closeSettingsModal() {
+  const dialog = document.getElementById("settings-modal");
+  if (dialog && dialog.open) dialog.close();
+  activeSettingsSection = null;
+  if (settingsPrevFocus && typeof settingsPrevFocus.focus === "function" && settingsPrevFocus.isConnected) {
+    settingsPrevFocus.focus();
+  }
+  settingsPrevFocus = null;
+}
+
+async function openSettingsModal(sectionKey, triggerBtn = null) {
+  const section = SETTINGS_SECTIONS[sectionKey];
+  const dialog = document.getElementById("settings-modal");
+  const titleEl = document.getElementById("settings-modal-title");
+  const fieldsEl = document.getElementById("settings-modal-fields");
+  const hintEl = document.getElementById("settings-modal-hint");
+  if (!section || !dialog || !titleEl || !fieldsEl) return;
+
+  settingsPrevFocus = triggerBtn || document.activeElement;
+  activeSettingsSection = sectionKey;
+  titleEl.textContent = section.title;
+  const hasSecret = section.fields.some((f) => f.secret);
+  if (hintEl) hintEl.classList.toggle("hidden", !hasSecret);
+
+  fieldsEl.innerHTML = `<div class="loading-row">${ICONS.spinner}<span>Loading settings…</span></div>`;
+  if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
+
   try {
     const cfg = await api("/api/v1/system/config");
-    for (const key of [
-      "prowlarr_url",
-      "sabnzbd_url",
-      "sabnzbd_category",
-      "transmission_url",
-      "transmission_username",
-      "transmission_labels",
-      "komga_url",
-      "telegram_chat_id",
-      "comics_root",
-      "manga_root",
-      "sabnzbd_download_dir",
-      "transmission_download_dir",
-    ]) {
-      const el = systemConfigForm.elements[key];
-      if (el) el.value = cfg[key] ?? "";
-    }
-    const sslEl = systemConfigForm.elements.sabnzbd_verify_ssl;
-    if (sslEl) sslEl.checked = Boolean(cfg.sabnzbd_verify_ssl);
-    for (const secretKey of CONFIG_SECRET_FIELDS) {
-      const el = systemConfigForm.elements[secretKey];
-      if (!el) continue;
-      el.value = "";
-      el.placeholder = cfg[`has_${secretKey}`]
-        ? "•••••••• (configured — leave blank to keep)"
-        : "Not set";
-    }
-    return true;
+    fieldsEl.innerHTML = section.fields
+      .map((f) => {
+        if (f.type === "checkbox") {
+          return `<label class="checkbox-row"><input name="${escapeHtml(f.name)}" type="checkbox"${cfg[f.name] ? " checked" : ""} /> ${escapeHtml(f.label)}</label>`;
+        }
+        if (f.secret) {
+          const ph = cfg[`has_${f.name}`]
+            ? "•••••••• (configured — leave blank to keep)"
+            : "Not set";
+          return `<label>${escapeHtml(f.label)} <input name="${escapeHtml(f.name)}" type="password" autocomplete="off" placeholder="${escapeHtml(ph)}" /></label>`;
+        }
+        return `<label>${escapeHtml(f.label)} <input name="${escapeHtml(f.name)}" value="${escapeHtml(cfg[f.name] ?? "")}" placeholder="${escapeHtml(f.placeholder || "")}"${f.required ? " required" : ""} /></label>`;
+      })
+      .join("");
   } catch (err) {
+    closeSettingsModal();
     showToast(`Failed to load settings: ${err.message}`, "error");
-    return false;
   }
 }
 
-toggleConfigBtn.addEventListener("click", async () => {
-  if (!systemConfigForm.classList.contains("hidden")) {
-    systemConfigForm.classList.add("hidden");
-    toggleConfigBtn.setAttribute("aria-expanded", "false");
-    return;
-  }
-  const ok = await withButtonSpinner(toggleConfigBtn, loadSystemConfigForm);
-  if (ok) {
-    systemConfigForm.classList.remove("hidden");
-    toggleConfigBtn.setAttribute("aria-expanded", "true");
-  }
+document.getElementById("integrations-list")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-edit-setting]");
+  if (btn) openSettingsModal(btn.dataset.editSetting, btn);
 });
-document.getElementById("cancel-config-btn").addEventListener("click", () => {
-  systemConfigForm.classList.add("hidden");
-  toggleConfigBtn.setAttribute("aria-expanded", "false");
+document.getElementById("edit-paths-btn")?.addEventListener("click", (e) => {
+  openSettingsModal("paths", e.currentTarget);
 });
-systemConfigForm.addEventListener("submit", async (e) => {
+const settingsModalEl = document.getElementById("settings-modal");
+if (settingsModalEl) {
+  document.getElementById("settings-modal-close")?.addEventListener("click", closeSettingsModal);
+  document.getElementById("settings-modal-cancel")?.addEventListener("click", closeSettingsModal);
+  settingsModalEl.addEventListener("cancel", (ev) => {
+    ev.preventDefault();
+    closeSettingsModal();
+  });
+  settingsModalEl.addEventListener("click", (ev) => {
+    if (ev.target === settingsModalEl) closeSettingsModal();
+  });
+}
+document.getElementById("settings-modal-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const payload = {
-    sabnzbd_verify_ssl: systemConfigForm.elements.sabnzbd_verify_ssl.checked,
-  };
-  for (const key of [
-    "prowlarr_url",
-    "sabnzbd_url",
-    "sabnzbd_category",
-    "transmission_url",
-    "transmission_username",
-    "transmission_labels",
-    "komga_url",
-    "telegram_chat_id",
-    "comics_root",
-    "manga_root",
-    "sabnzbd_download_dir",
-    "transmission_download_dir",
-  ]) {
-    payload[key] = systemConfigForm.elements[key].value.trim();
+  const section = SETTINGS_SECTIONS[activeSettingsSection];
+  if (!section) return;
+  const form = e.currentTarget;
+  const payload = {};
+  for (const f of section.fields) {
+    const el = form.elements[f.name];
+    if (!el) continue;
+    if (f.type === "checkbox") {
+      payload[f.name] = el.checked;
+    } else if (f.secret) {
+      const val = el.value.trim();
+      if (val) payload[f.name] = val;
+    } else {
+      payload[f.name] = el.value.trim();
+    }
   }
-  for (const secretKey of CONFIG_SECRET_FIELDS) {
-    const val = systemConfigForm.elements[secretKey].value.trim();
-    if (val) payload[secretKey] = val;
-  }
-  const btn = document.getElementById("save-config-btn");
-  btn.disabled = true;
-  try {
-    await api("/api/v1/system/config", {
-      method: "PATCH",
-      body: JSON.stringify(payload),
-    });
-    systemConfigForm.classList.add("hidden");
-    toggleConfigBtn.setAttribute("aria-expanded", "false");
-    showToast("Settings saved and applied live.", "success");
-    await loadSystemStatusSections();
-  } catch (err) {
-    showToast(`Save failed: ${err.message}`, "error");
-  } finally {
-    btn.disabled = false;
-  }
+  const btn = document.getElementById("settings-modal-save");
+  await withButtonSpinner(btn, async () => {
+    try {
+      await api("/api/v1/system/config", {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      closeSettingsModal();
+      showToast(`${section.title} saved and applied live.`, "success");
+      await loadSystemStatusSections();
+    } catch (err) {
+      showToast(`Save failed: ${err.message}`, "error");
+    }
+  });
 });
 document.getElementById("auto-remove-torrents-toggle").addEventListener("change", async (e) => {
   const cb = e.currentTarget;
@@ -2042,14 +2244,17 @@ document.getElementById("blocklist-list").addEventListener("click", async (e) =>
   try {
     await api(`/api/v1/blocklist/${id}`, { method: "DELETE" });
     showToast("Removed blocklist entry.", "success");
-    await loadHistory();
+    await loadBlocklist();
   } catch (err) {
     showToast(`Failed to delete entry: ${err.message}`, "error");
     btn.disabled = false;
   }
 });
-document.getElementById("refresh-history-btn").addEventListener("click", (e) => {
-  withButtonSpinner(e.currentTarget, loadHistory);
+document.getElementById("refresh-history-imports-btn")?.addEventListener("click", (e) => {
+  withButtonSpinner(e.currentTarget, loadImportHistory);
+});
+document.getElementById("refresh-history-blocklist-btn")?.addEventListener("click", (e) => {
+  withButtonSpinner(e.currentTarget, loadBlocklist);
 });
 
 // Add Series search-first page

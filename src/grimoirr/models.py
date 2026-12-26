@@ -2,7 +2,7 @@
 
 import math
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
@@ -206,6 +206,12 @@ class OwnedVolume(BaseModel):
     size_bytes: int = 0
 
 
+def _ensure_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 class BlocklistEntry(BaseModel):
     """Recorded bad or stalled release that should be skipped on retry."""
 
@@ -217,6 +223,11 @@ class BlocklistEntry(BaseModel):
     protocol: ReleaseProtocol
     reason: str
     created_at: datetime
+
+    @field_validator("created_at", mode="after")
+    @classmethod
+    def _normalize_created_at(cls, value: datetime) -> datetime:
+        return _ensure_utc(value)
 
 
 class ImportHistoryEntry(BaseModel):
@@ -231,6 +242,11 @@ class ImportHistoryEntry(BaseModel):
     size_bytes: int
     score: int
     imported_at: datetime
+
+    @field_validator("imported_at", mode="after")
+    @classmethod
+    def _normalize_imported_at(cls, value: datetime) -> datetime:
+        return _ensure_utc(value)
 
 
 class SeriesCreate(BaseModel):
@@ -344,6 +360,11 @@ class SeriesResponse(BaseModel):
     genres: str | None = None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("created_at", "updated_at", mode="after")
+    @classmethod
+    def _normalize_timestamps(cls, value: datetime) -> datetime:
+        return _ensure_utc(value)
 
 
 class VolumeDetailItem(BaseModel):

@@ -1202,3 +1202,47 @@ def test_diacritic_fallback_429_propagation_and_cover_ssd_cache(
         assert st1.status_code == 200
         assert any(p["name"] == "manga_root" and p["exists"] for p in st1.json()["paths"])
 
+
+def test_history_blocklist_pagination_utc_and_v018_ui(tmp_path: Path) -> None:
+    from grimoirr.models import ReleaseProtocol
+
+    settings = GrimoirrSettings(db_path=tmp_path / "pg.db")
+    with TestClient(create_app(settings)) as client:
+        page = client.get("/")
+        assert page.status_code == 200
+        for marker in (
+            'id="settings-modal"',
+            'id="tab-btn-history-imports"',
+            'id="tab-btn-history-blocklist"',
+        ):
+            assert marker in page.text
+
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Paginated",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        repo = client.app.state.repo
+        for i in range(3):
+            repo.add_import_history(s["id"], f"v0{i+1}.cbz", 1_000_000, 500 + i)
+            repo.add_blocklist_entry(
+                f"bad-{i}", ReleaseProtocol.USENET, "corrupt", series_id=s["id"]
+            )
+
+        h = client.get("/api/v1/history?limit=1&offset=1")
+        assert h.status_code == 200
+        assert h.headers.get("x-total-count") == "3"
+        h_rows = h.json()
+        assert len(h_rows) == 1
+        assert h_rows[0]["imported_at"].endswith(("Z", "+00:00"))
+
+        b = client.get("/api/v1/blocklist?limit=1&offset=1")
+        assert b.status_code == 200
+        assert b.headers.get("x-total-count") == "3"
+        b_rows = b.json()
+        assert len(b_rows) == 1
+        assert b_rows[0]["created_at"].endswith(("Z", "+00:00"))
+
