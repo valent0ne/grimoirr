@@ -11,7 +11,6 @@ let addSearchType = "manga";
 let addSearchResults = [];
 const DEFAULT_PROFILE_IDS = new Set(["comics-collected-default", "manga-tankobon-default"]);
 const ICONS = {
-  volumes: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
   scan: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
   search: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
   edit: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`,
@@ -23,6 +22,71 @@ const ICONS = {
   back: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>`,
 };
 
+const INTEGRATION_LABELS = {
+  prowlarr: "Prowlarr",
+  sabnzbd: "SABnzbd",
+  transmission: "Transmission",
+  komga: "Komga",
+  anilist: "AniList",
+  comicvine: "ComicVine",
+  telegram: "Telegram",
+};
+const PATH_LABELS = {
+  db_path: "Database",
+  comics_root: "Comics Root",
+  manga_root: "Manga Root",
+  sabnzbd_download_dir: "SABnzbd Downloads",
+  transmission_download_dir: "Transmission Downloads",
+};
+const JOB_LABELS = {
+  import: "Import Sweep",
+  watchdog: "Watchdog",
+  search: "Search Wanted",
+};
+const PROTOCOL_LABELS = {
+  usenet: "Usenet",
+  torrent: "Torrent",
+  ddl: "DDL",
+};
+const UPGRADE_LABELS = {
+  auto: "Auto",
+  notify: "Notify",
+  off: "Off",
+};
+const TIER_LABELS = {
+  single_issue: "Single Issue",
+  volume: "Volume",
+  deluxe: "Deluxe",
+  omnibus: "Omnibus",
+  unknown: "Unknown",
+};
+const PROVIDER_LABELS = {
+  anilist: "AniList",
+  comicvine: "ComicVine",
+};
+
+function labelMediaType(v) {
+  return v === "comics" ? "Comics" : v === "manga" ? "Manga" : String(v || "");
+}
+function labelProvider(v) {
+  return PROVIDER_LABELS[v] || String(v || "");
+}
+function labelTier(v) {
+  return TIER_LABELS[v] || String(v || "");
+}
+function labelFormat(v) {
+  return v && v !== "unknown" ? String(v).toUpperCase() : "Unknown";
+}
+function labelProtocol(v) {
+  return PROTOCOL_LABELS[v] || String(v || "");
+}
+function labelUpgrade(v) {
+  return UPGRADE_LABELS[v] || String(v || "");
+}
+function labelJob(v) {
+  return JOB_LABELS[v] || String(v || "");
+}
+
 async function withButtonSpinner(btn, fn) {
   if (!btn) return fn();
   const original = btn.innerHTML;
@@ -30,7 +94,7 @@ async function withButtonSpinner(btn, fn) {
   if (svg) {
     svg.outerHTML = ICONS.spinner;
   } else {
-    btn.innerHTML = ICONS.spinner;
+    btn.innerHTML = `${ICONS.spinner}<span>${escapeHtml(btn.textContent.trim())}</span>`;
   }
   btn.disabled = true;
   try {
@@ -92,7 +156,7 @@ function getInitials(title) {
 async function api(path, opts = {}) {
   const { signal, headers, ...rest } = opts;
   const resp = await fetch(path, {
-    headers: { "Content-Type": "application/json", ...headers },
+    headers: { "Content-Type": "application/json", "X-Requested-With": "fetch", ...headers },
     signal,
     ...rest,
   });
@@ -175,6 +239,7 @@ function showConfirmModal({ title = "Confirm action", message = "", confirmText 
   okBtn.classList.toggle("primary", !danger);
 
   return new Promise((resolve) => {
+    const prevFocus = document.activeElement;
     let settled = false;
     const finish = (value) => {
       if (settled) return;
@@ -184,6 +249,9 @@ function showConfirmModal({ title = "Confirm action", message = "", confirmText 
       dialog.removeEventListener("cancel", onDialogCancel);
       dialog.removeEventListener("click", onBackdropClick);
       if (dialog.open) dialog.close();
+      if (prevFocus && typeof prevFocus.focus === "function" && prevFocus.isConnected) {
+        prevFocus.focus();
+      }
       resolve(value);
     };
     const onOk = () => finish(true);
@@ -287,7 +355,7 @@ async function loadSystemStatusSections() {
       .map((j) => {
         const isEnabled = j.enabled !== false;
         return `<tr>
-        <td><strong>${escapeHtml(j.name)}</strong></td>
+        <td><strong>${escapeHtml(labelJob(j.name))}</strong></td>
         <td><button type="button" class="btn small ${isEnabled ? "job-toggle-on" : "job-toggle-off"}" data-toggle-job="${escapeHtml(j.name)}" data-enabled="${isEnabled ? "true" : "false"}" aria-pressed="${isEnabled ? "true" : "false"}">${isEnabled ? "Enabled" : "Paused"}</button></td>
         <td>${Math.round(j.interval_seconds / 60)}m</td>
         <td>${j.running ? "Running" : "Idle"}</td>
@@ -302,7 +370,7 @@ async function loadSystemStatusSections() {
     intEl.innerHTML = Object.entries(statusData.integrations)
       .map(
         ([name, ok]) =>
-          `<div class="status-pill ${ok ? "health-online" : "health-offline"}"><span>${escapeHtml(name)}</span><strong>${ok ? "configured" : "unset"}</strong></div>`
+          `<div class="status-pill ${ok ? "health-online" : "health-offline"}"><span>${escapeHtml(INTEGRATION_LABELS[name] || name)}</span><strong>${ok ? "Configured" : "Not configured"}</strong></div>`
       )
       .join("");
 
@@ -310,7 +378,7 @@ async function loadSystemStatusSections() {
     pathsEl.innerHTML = `<table><thead><tr><th>Setting</th><th>Path</th><th>Exists</th></tr></thead><tbody>${statusData.paths
       .map(
         (p) =>
-          `<tr><td>${escapeHtml(p.name)}</td><td><code>${escapeHtml(p.path)}</code></td><td class="${p.exists ? "status-ok" : "status-bad"}">${p.exists ? "yes" : "no"}</td></tr>`
+          `<tr><td>${escapeHtml(PATH_LABELS[p.name] || p.name)}</td><td><code>${escapeHtml(p.path)}</code></td><td class="${p.exists ? "status-ok" : "status-bad"}">${p.exists ? "Yes" : "No"}</td></tr>`
       )
       .join("")}</tbody></table>`;
   } catch (err) {
@@ -332,19 +400,21 @@ async function loadDownloadsSection() {
     dlEl.innerHTML =
       dlErr +
       (dlRows.length
-        ? `<table><thead><tr><th>Client</th><th>Status</th><th>Progress</th><th>Size</th><th>Speed / Peers</th><th>Name</th><th>Action</th></tr></thead><tbody>${dlRows
+        ? `<table><thead><tr><th>Name</th><th>Client</th><th>Status</th><th>Progress</th><th>Size</th><th>Speed / Peers</th><th>Action</th></tr></thead><tbody>${dlRows
             .map((d) => {
+              const pct = Math.min(100, Math.max(0, Number(d.progress_pct) || 0));
               const rateStr = d.rate_bps ? `${(d.rate_bps / 1024).toFixed(0)} KB/s` : "—";
               const peerStr = d.peers != null ? `${d.peers}p` : "";
               const bad = ["failed", "aborted"].includes(d.status.toLowerCase());
+              const clientLabel = d.client === "sabnzbd" ? "SABnzbd" : d.client === "transmission" ? "Transmission" : d.client;
               return `<tr>
-                <td>${escapeHtml(d.client)}</td>
+                <td>${escapeHtml(d.name)}</td>
+                <td>${escapeHtml(clientLabel)}</td>
                 <td class="${bad ? "status-bad" : ""}">${escapeHtml(d.status)}${d.fail_message ? `<div class="muted">${escapeHtml(d.fail_message)}</div>` : ""}</td>
-                <td><div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, Math.max(0, d.progress_pct))}%"></div></div> ${d.progress_pct}%</td>
+                <td><span class="progress-cell"><span class="progress-track"><span class="progress-fill" style="width:${pct}%"></span></span>${Math.round(pct)}%</span></td>
                 <td>${escapeHtml(d.size)}</td>
                 <td>${escapeHtml([rateStr, peerStr].filter(Boolean).join(" · "))}</td>
-                <td>${escapeHtml(d.name)}</td>
-                <td><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${d.progress_pct}">Delete</button></td>
+                <td><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${pct}" aria-label="Delete ${escapeHtml(d.name)}">Delete</button></td>
               </tr>`;
             })
             .join("")}</tbody></table>`
@@ -369,21 +439,21 @@ function renderProfiles() {
       return `
       <div class="card" data-profile-id="${escapeHtml(p.id)}">
         <h3>${escapeHtml(p.name)}</h3>
-        <p class="muted">${escapeHtml(p.id)} · ${escapeHtml(p.media_type)} · lang: ${escapeHtml(p.preferred_language)} · min: ${minMb} MB</p>
-        <p>Singles: <strong>${p.allow_singles ? "Allowed" : "Rejected"}</strong> · Upgrades: <strong>${escapeHtml(p.upgrade_mode)}</strong></p>
+        <p class="muted">${escapeHtml(p.id)} · ${escapeHtml(labelMediaType(p.media_type))} · lang: ${escapeHtml(p.preferred_language)} · min: ${minMb} MB</p>
+        <p>Singles: <strong>${p.allow_singles ? "Allowed" : "Rejected"}</strong> · Upgrades: <strong>${escapeHtml(labelUpgrade(p.upgrade_mode))}</strong></p>
         <p>Seeders: <strong>${p.min_seeders}</strong> · Usenet: <strong>+${p.usenet_bonus}</strong> · Digital: <strong>+${p.digital_bonus}</strong> · Custom rules: <strong>${cfCount}</strong></p>
         <div class="card-actions">
-          <button type="button" class="btn small" data-profile-action="edit" data-id="${escapeHtml(p.id)}">Edit</button>
+          <button type="button" class="btn small" data-profile-action="edit" data-id="${escapeHtml(p.id)}" aria-expanded="false" aria-controls="profile-form-${escapeHtml(p.id)}">Edit</button>
           ${isDefault ? "" : `<button type="button" class="btn small danger" data-profile-action="delete" data-id="${escapeHtml(p.id)}">Delete</button>`}
         </div>
-        <form class="card-drawer hidden" data-profile-form="${escapeHtml(p.id)}">
+        <form id="profile-form-${escapeHtml(p.id)}" class="card-drawer hidden" data-profile-form="${escapeHtml(p.id)}">
           <div class="form-grid">
             <label>Name <input name="name" required value="${escapeHtml(p.name)}" /></label>
             <label>Upgrade Mode
               <select name="upgrade_mode">
-                <option value="auto"${p.upgrade_mode === "auto" ? " selected" : ""}>auto</option>
-                <option value="notify"${p.upgrade_mode === "notify" ? " selected" : ""}>notify</option>
-                <option value="off"${p.upgrade_mode === "off" ? " selected" : ""}>off</option>
+                <option value="auto"${p.upgrade_mode === "auto" ? " selected" : ""}>Auto</option>
+                <option value="notify"${p.upgrade_mode === "notify" ? " selected" : ""}>Notify</option>
+                <option value="off"${p.upgrade_mode === "off" ? " selected" : ""}>Off</option>
               </select>
             </label>
             <label>Language <input name="preferred_language" value="${escapeHtml(p.preferred_language)}" maxlength="8" /></label>
@@ -393,7 +463,7 @@ function renderProfiles() {
             <label>Digital Bonus <input name="digital_bonus" type="number" value="${p.digital_bonus}" /></label>
             <label class="checkbox-row"><input name="allow_singles" type="checkbox"${p.allow_singles ? " checked" : ""} /> Allow Singles</label>
           </div>
-          <label>Custom Formats JSON (<code>[{"name":"hq","pattern":"remastered","score":100}]</code>)
+          <label><span>Custom Formats JSON (<code>[{"name":"hq","pattern":"remastered","score":100}]</code>)</span>
             <textarea name="custom_formats_json" rows="4">${escapeHtml(cfJson)}</textarea>
           </label>
           <div class="form-actions">
@@ -431,7 +501,7 @@ function renderSeriesList() {
     return true;
   });
   if (!filtered.length) {
-    el.innerHTML = `<div class="card empty-state"><p class="muted">${seriesCache.length ? "No series match current filters." : "No series tracked yet. Click \"Import Library\" or \"+ Add Series\" to start."}</p></div>`;
+    el.innerHTML = `<div class="card empty-state"><p class="muted">${seriesCache.length ? "No series match current filters." : "No series tracked yet. Click \"Import Library\" or \"Add Series\" to start."}</p></div>`;
     return;
   }
   el.innerHTML = filtered
@@ -455,7 +525,7 @@ function renderSeriesList() {
               <h3><button type="button" class="series-title-btn" data-action="open-detail" data-id="${s.id}">${escapeHtml(s.title)}</button></h3>
               <span class="badge">${escapeHtml(volText)}</span>
             </div>
-            <p class="muted series-sub">${escapeHtml(s.media_type === "comics" ? "Comics" : "Manga")}${s.external_provider ? ` · ${escapeHtml(s.external_provider)}` : ""}</p>
+            <p class="muted series-sub">${escapeHtml(labelMediaType(s.media_type))}${s.external_provider ? ` · ${escapeHtml(labelProvider(s.external_provider))}` : ""}</p>
             <div class="series-status-row">
               <button type="button" class="monitor-toggle${monitored ? " is-monitored" : ""}" data-action="toggle-monitor" data-id="${s.id}" data-status="${escapeHtml(s.status)}" aria-pressed="${monitored ? "true" : "false"}" title="${monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}">
                 ${monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
@@ -523,10 +593,10 @@ async function loadVolumesDrawer(id, drawer) {
     ? `${closeBtn}<div class="table-wrap"><table><thead><tr><th>Volume</th><th>Tier</th><th>Format</th><th>Score</th><th>Size</th></tr></thead><tbody>${vols
         .map(
           (v) =>
-            `<tr><td title="${escapeHtml(v.filename)}">${escapeHtml(v.volume_label)}</td><td>${escapeHtml(v.edition_tier)}</td><td>${escapeHtml(v.archive_format)}</td><td>${v.score}</td><td>${formatBytes(v.size_bytes)}</td></tr>`
+            `<tr><td title="${escapeHtml(v.filename)}">${escapeHtml(v.volume_label)}</td><td>${escapeHtml(labelTier(v.edition_tier))}</td><td>${escapeHtml(labelFormat(v.archive_format))}</td><td>${v.score}</td><td>${formatBytes(v.size_bytes)}</td></tr>`
         )
         .join("")}</tbody></table></div>`
-    : `${closeBtn}<p class="muted">No owned volumes recorded yet. Try "Scan".</p>`;
+    : `${closeBtn}<p class="muted">No owned volumes recorded yet. Click Scan to index files.</p>`;
 }
 
 function renderSearchDrawer(id, drawer, results, showAll = false, headingLabel = "Results") {
@@ -543,8 +613,8 @@ function renderSearchDrawer(id, drawer, results, showAll = false, headingLabel =
           const notes = r.rejection_reasons?.length ? `<div class="status-bad">${escapeHtml(r.rejection_reasons.join("; "))}</div>` : "";
           return `<tr>
             <td class="${r.accepted ? "status-ok" : "status-bad"}">${r.score}</td>
-            <td>${escapeHtml(r.parsed.edition_tier)}/${escapeHtml(r.parsed.archive_format)}</td>
-            <td>${escapeHtml(r.candidate.protocol)}</td>
+            <td>${escapeHtml(labelTier(r.parsed.edition_tier))} / ${escapeHtml(labelFormat(r.parsed.archive_format))}</td>
+            <td>${escapeHtml(labelProtocol(r.candidate.protocol))}</td>
             <td>${formatBytes(r.candidate.size_bytes)}</td>
             <td>${r.candidate.seeders ?? "—"}</td>
             <td>${escapeHtml(r.candidate.title)}${notes}</td>
@@ -587,7 +657,7 @@ function renderVolumeFileRow(seriesId, f) {
   return `<div class="vol-file-item">
     <div class="vol-file-meta">
       <div>${escapeHtml(f.filename)}</div>
-      <div class="vol-file-sub">${escapeHtml(f.edition_tier)} · ${escapeHtml(f.archive_format)} · score ${f.score} · ${formatBytes(f.size_bytes)}</div>
+      <div class="vol-file-sub">${escapeHtml(labelTier(f.edition_tier))} · ${escapeHtml(labelFormat(f.archive_format))} · score ${f.score} · ${formatBytes(f.size_bytes)}</div>
     </div>
     <button type="button" class="btn small danger vol-delete-btn" data-detail-action="delete-volume" data-series-id="${seriesId}" data-volume-id="${f.id}" data-filename="${escapeHtml(f.filename)}" title="Delete file from disk and database" aria-label="Delete ${escapeHtml(f.filename)}">${ICONS.remove}</button>
   </div>`;
@@ -624,7 +694,7 @@ function renderSeriesDetail(detail) {
             <span class="badge">${escapeHtml(s.media_type === "comics" ? "Comics" : "Manga")}</span>
             <span class="badge">${escapeHtml(detail.profile_name || s.profile_id)}</span>
             <span class="badge">${escapeHtml(volText)}</span>
-            ${s.external_provider ? `<span class="badge">${escapeHtml(s.external_provider)}</span>` : ""}
+            ${s.external_provider ? `<span class="badge">${escapeHtml(labelProvider(s.external_provider))}</span>` : ""}
             <button type="button" class="monitor-toggle${monitored ? " is-monitored" : ""}" data-detail-action="toggle-monitor" data-status="${escapeHtml(s.status)}" aria-pressed="${monitored ? "true" : "false"}" title="${monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}">
               ${monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
               <span>${monitored ? "Monitored" : "Unmonitored"}</span>
@@ -734,7 +804,7 @@ async function openSeriesDetail(seriesId, { updateHash = true } = {}) {
   document.getElementById("add-series-view").classList.add("hidden");
   const container = document.getElementById("series-detail-view");
   container.classList.remove("hidden");
-  container.innerHTML = `<div class="card"><p class="muted">Loading series details…</p></div>`;
+  container.innerHTML = `<div class="card"><div class="loading-row">${ICONS.spinner}<span>Loading series details…</span></div></div>`;
   try {
     const detail = await api(`/api/v1/series/${id}`);
     if (currentDetailSeriesId !== id) return;
@@ -945,9 +1015,12 @@ function syncRouteFromHash() {
       activeTab = "library";
     }
     if (hash === "#add") {
+      if (!document.getElementById("add-series-view").classList.contains("hidden")) return;
       openAddSeriesView({ updateHash: false });
     } else {
-      openSeriesDetail(Number(m[1]), { updateHash: false });
+      const nextId = Number(m[1]);
+      if (currentDetailSeriesId === nextId) return;
+      openSeriesDetail(nextId, { updateHash: false });
     }
   } else if (
     currentDetailSeriesId !== null ||
@@ -1152,27 +1225,26 @@ async function loadHistory() {
 }
 
 async function runSchedulerJob(job, btn) {
-  if (btn) btn.disabled = true;
-  try {
-    const res = await api(`/api/v1/scheduler/run/${encodeURIComponent(job)}`, {
-      method: "POST",
-    });
-    const hasErrors = Array.isArray(res.errors) && res.errors.length > 0;
-    showToast(
-      `${job}: ${summarizeJobResult(job, res)}`,
-      hasErrors ? "error" : "success"
-    );
-    await Promise.allSettled([
-      loadSchedulerStatus(),
-      loadSeries(),
-      ...(activeTab === "automation" || activeTab === "settings" ? [loadSystemStatusSections()] : []),
-      ...(activeTab === "downloads" ? [loadDownloadsSection()] : []),
-    ]);
-  } catch (err) {
-    showToast(`${job} sweep failed: ${err.message}`, "error");
-  } finally {
-    if (btn) btn.disabled = false;
-  }
+  await withButtonSpinner(btn, async () => {
+    try {
+      const res = await api(`/api/v1/scheduler/run/${encodeURIComponent(job)}`, {
+        method: "POST",
+      });
+      const hasErrors = Array.isArray(res.errors) && res.errors.length > 0;
+      showToast(
+        `${labelJob(job)}: ${summarizeJobResult(job, res)}`,
+        hasErrors ? "error" : "success"
+      );
+      await Promise.allSettled([
+        loadSchedulerStatus(),
+        loadSeries(),
+        ...(activeTab === "automation" || activeTab === "settings" ? [loadSystemStatusSections()] : []),
+        ...(activeTab === "downloads" ? [loadDownloadsSection()] : []),
+      ]);
+    } catch (err) {
+      showToast(`${labelJob(job)} failed: ${err.message}`, "error");
+    }
+  });
 }
 
 // Sidebar navigation & mobile drawer
@@ -1241,9 +1313,15 @@ document.addEventListener("click", (e) => {
 });
 
 // Section refresh buttons
-document.getElementById("refresh-downloads-btn").addEventListener("click", loadDownloadsSection);
-document.getElementById("refresh-automation-btn").addEventListener("click", loadSystemStatusSections);
-document.getElementById("refresh-settings-btn").addEventListener("click", loadSystemStatusSections);
+document.getElementById("refresh-downloads-btn").addEventListener("click", (e) => {
+  withButtonSpinner(e.currentTarget, loadDownloadsSection);
+});
+document.getElementById("refresh-automation-btn").addEventListener("click", (e) => {
+  withButtonSpinner(e.currentTarget, loadSystemStatusSections);
+});
+document.getElementById("refresh-settings-btn").addEventListener("click", (e) => {
+  withButtonSpinner(e.currentTarget, loadSystemStatusSections);
+});
 
 const toggleConfigBtn = document.getElementById("toggle-config-btn");
 const systemConfigForm = document.getElementById("system-config-form");
@@ -1295,14 +1373,15 @@ async function loadSystemConfigForm() {
 }
 
 toggleConfigBtn.addEventListener("click", async () => {
-  const nowHidden = systemConfigForm.classList.toggle("hidden");
-  toggleConfigBtn.setAttribute("aria-expanded", String(!nowHidden));
-  if (!nowHidden) {
-    const ok = await loadSystemConfigForm();
-    if (!ok) {
-      systemConfigForm.classList.add("hidden");
-      toggleConfigBtn.setAttribute("aria-expanded", "false");
-    }
+  if (!systemConfigForm.classList.contains("hidden")) {
+    systemConfigForm.classList.add("hidden");
+    toggleConfigBtn.setAttribute("aria-expanded", "false");
+    return;
+  }
+  const ok = await withButtonSpinner(toggleConfigBtn, loadSystemConfigForm);
+  if (ok) {
+    systemConfigForm.classList.remove("hidden");
+    toggleConfigBtn.setAttribute("aria-expanded", "true");
   }
 });
 document.getElementById("cancel-config-btn").addEventListener("click", () => {
@@ -1344,7 +1423,7 @@ systemConfigForm.addEventListener("submit", async (e) => {
     systemConfigForm.classList.add("hidden");
     toggleConfigBtn.setAttribute("aria-expanded", "false");
     showToast("Settings saved and applied live.", "success");
-    await loadSystemTab();
+    await loadSystemStatusSections();
   } catch (err) {
     showToast(`Save failed: ${err.message}`, "error");
   } finally {
@@ -1400,28 +1479,24 @@ document.getElementById("scheduler-jobs-list").addEventListener("click", async (
   }
 });
 document.getElementById("test-telegram-btn").addEventListener("click", async (e) => {
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  try {
-    await api("/api/v1/notifications/test", { method: "POST" });
-    showToast("Telegram test notification sent!", "success");
-  } catch (err) {
-    showToast(`Telegram test failed: ${err.message}`, "error");
-  } finally {
-    btn.disabled = false;
-  }
+  await withButtonSpinner(e.currentTarget, async () => {
+    try {
+      await api("/api/v1/notifications/test", { method: "POST" });
+      showToast("Telegram test notification sent!", "success");
+    } catch (err) {
+      showToast(`Telegram test failed: ${err.message}`, "error");
+    }
+  });
 });
 document.getElementById("komga-scan-btn").addEventListener("click", async (e) => {
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  try {
-    const res = await api("/api/v1/komga/scan", { method: "POST" });
-    showToast(`Komga scan triggered: ${(res.scanned_libraries || []).join(", ") || "none"}`, "success");
-  } catch (err) {
-    showToast(`Komga scan failed: ${err.message}`, "error");
-  } finally {
-    btn.disabled = false;
-  }
+  await withButtonSpinner(e.currentTarget, async () => {
+    try {
+      const res = await api("/api/v1/komga/scan", { method: "POST" });
+      showToast(`Komga scan triggered: ${(res.scanned_libraries || []).join(", ") || "none"}`, "success");
+    } catch (err) {
+      showToast(`Komga scan failed: ${err.message}`, "error");
+    }
+  });
 });
 document.getElementById("downloads-list").addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-dl-client]");
@@ -1451,7 +1526,7 @@ document.getElementById("downloads-list").addEventListener("click", async (e) =>
       { method: "DELETE" }
     );
     showToast("Download deleted.", "success");
-    await loadSystemTab();
+    await loadDownloadsSection();
   } catch (err) {
     showToast(`Delete failed: ${err.message}`, "error");
     btn.disabled = false;
@@ -1466,13 +1541,13 @@ discoverBtn.addEventListener("click", async () => {
   const nowHidden = discoverPanel.classList.toggle("hidden");
   discoverBtn.setAttribute("aria-expanded", String(!nowHidden));
   if (nowHidden) return;
-  discoverList.innerHTML = `<p class="muted">Scanning library folders…</p>`;
+  discoverList.innerHTML = `<div class="loading-row">${ICONS.spinner}<span>Scanning library folders…</span></div>`;
   try {
     discoveredCache = await api("/api/v1/library/discover");
     discoverList.innerHTML = discoveredCache.length
       ? discoveredCache
           .map(
-            (f, i) => `<label class="discover-row"><input type="checkbox" data-idx="${i}" checked /> <strong>${escapeHtml(f.folder_name)}</strong> <span class="muted">${escapeHtml(f.media_type)} · ${f.archive_count} file(s)</span></label>`
+            (f, i) => `<label class="discover-row"><input type="checkbox" data-idx="${i}" checked /> <strong>${escapeHtml(f.folder_name)}</strong> <span class="muted">${escapeHtml(labelMediaType(f.media_type))} · ${f.archive_count} file(s)</span></label>`
           )
           .join("")
       : `<p class="muted">All library folders are already tracked!</p>`;
@@ -1533,20 +1608,18 @@ document.getElementById("discover-import-btn").addEventListener("click", async (
 
 // Scan All
 document.getElementById("scan-all-btn").addEventListener("click", async (e) => {
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  try {
-    const res = await api("/api/v1/library/scan-all", { method: "POST" });
-    showToast(
-      `Scanned ${res.series_scanned} series: ${res.files_discovered} found, ${res.files_added} added.`,
-      "success"
-    );
-    await loadSeries();
-  } catch (err) {
-    showToast(`Scan all failed: ${err.message}`, "error");
-  } finally {
-    btn.disabled = false;
-  }
+  await withButtonSpinner(e.currentTarget, async () => {
+    try {
+      const res = await api("/api/v1/library/scan-all", { method: "POST" });
+      showToast(
+        `Scanned ${res.series_scanned} series: ${res.files_discovered} found, ${res.files_added} added.`,
+        "success"
+      );
+      await loadSeries();
+    } catch (err) {
+      showToast(`Scan all failed: ${err.message}`, "error");
+    }
+  });
 });
 
 // AniList inline form (replaces window.prompt)
@@ -1571,21 +1644,20 @@ anilistForm.addEventListener("submit", async (e) => {
   }
   localStorage.setItem("grimoirr_anilist_user_id", String(userId));
   const btn = document.getElementById("anilist-submit-btn");
-  btn.disabled = true;
-  try {
-    const res = await api("/api/v1/sync/anilist", {
-      method: "POST",
-      body: JSON.stringify({ user_id: userId }),
-    });
-    showToast(`AniList sync: ${res.added.length} added, ${res.existing.length} existing.`, "success");
-    anilistForm.classList.add("hidden");
-    toggleAniBtn.setAttribute("aria-expanded", "false");
-    await loadSeries();
-  } catch (err) {
-    showToast(`AniList sync failed: ${err.message}`, "error");
-  } finally {
-    btn.disabled = false;
-  }
+  await withButtonSpinner(btn, async () => {
+    try {
+      const res = await api("/api/v1/sync/anilist", {
+        method: "POST",
+        body: JSON.stringify({ user_id: userId }),
+      });
+      showToast(`AniList sync: ${res.added.length} added, ${res.existing.length} existing.`, "success");
+      anilistForm.classList.add("hidden");
+      toggleAniBtn.setAttribute("aria-expanded", "false");
+      await loadSeries();
+    } catch (err) {
+      showToast(`AniList sync failed: ${err.message}`, "error");
+    }
+  });
 });
 
 // Series actions & inline edit
@@ -1894,7 +1966,9 @@ document.getElementById("blocklist-list").addEventListener("click", async (e) =>
     btn.disabled = false;
   }
 });
-document.getElementById("refresh-history-btn").addEventListener("click", loadHistory);
+document.getElementById("refresh-history-btn").addEventListener("click", (e) => {
+  withButtonSpinner(e.currentTarget, loadHistory);
+});
 
 // Add Series search-first page
 document.getElementById("toggle-add-btn").addEventListener("click", () => {
@@ -1919,6 +1993,11 @@ addSeriesView.addEventListener("click", (e) => {
     const resEl = document.getElementById("add-search-results");
     if (resEl) {
       resEl.innerHTML = `<div class="card empty-state"><p class="muted">Search by title above to browse results from ${addSearchType === "manga" ? "AniList" : "ComicVine"}.</p></div>`;
+    }
+    const mtEl = document.getElementById("manual-series-type");
+    if (mtEl) {
+      mtEl.value = addSearchType;
+      syncProfileOptionsForType();
     }
     return;
   }
@@ -1971,21 +2050,20 @@ addSeriesView.addEventListener("submit", async (e) => {
     if (!query) return;
     const submitBtn = document.getElementById("add-search-submit");
     const resEl = document.getElementById("add-search-results");
-    if (submitBtn) submitBtn.disabled = true;
-    if (resEl) resEl.innerHTML = `<div class="card empty-state"><p class="muted">Searching ${addSearchType === "manga" ? "AniList" : "ComicVine"}…</p></div>`;
-    try {
-      addSearchResults = await api(
-        `/api/v1/metadata/search?query=${encodeURIComponent(query)}&media_type=${encodeURIComponent(addSearchType)}`
-      );
-      renderAddSearchResults();
-    } catch (err) {
-      showToast(`Search failed: ${err.message}`, "error");
-      if (resEl) {
-        resEl.innerHTML = `<div class="card empty-state"><p class="status-bad">${escapeHtml(err.message)}</p></div>`;
+    if (resEl) resEl.innerHTML = `<div class="card"><div class="loading-row">${ICONS.spinner}<span>Searching ${addSearchType === "manga" ? "AniList" : "ComicVine"}…</span></div></div>`;
+    await withButtonSpinner(submitBtn, async () => {
+      try {
+        addSearchResults = await api(
+          `/api/v1/metadata/search?query=${encodeURIComponent(query)}&media_type=${encodeURIComponent(addSearchType)}`
+        );
+        renderAddSearchResults();
+      } catch (err) {
+        showToast(`Search failed: ${err.message}`, "error");
+        if (resEl) {
+          resEl.innerHTML = `<div class="card empty-state"><p class="status-bad">${escapeHtml(err.message)}</p></div>`;
+        }
       }
-    } finally {
-      if (submitBtn) submitBtn.disabled = false;
-    }
+    });
     return;
   }
   if (e.target.id === "manual-add-form") {
@@ -2115,11 +2193,14 @@ document.getElementById("profiles-list").addEventListener("click", async (e) => 
   const pid = btn.dataset.id;
   const form = document.querySelector(`form[data-profile-form="${CSS.escape(pid)}"]`);
   if (action === "edit" && form) {
-    form.classList.toggle("hidden");
+    const hidden = form.classList.toggle("hidden");
+    btn.setAttribute("aria-expanded", String(!hidden));
     return;
   }
   if (action === "cancel-edit" && form) {
     form.classList.add("hidden");
+    const editBtn = document.querySelector(`button[data-profile-action="edit"][data-id="${CSS.escape(pid)}"]`);
+    if (editBtn) editBtn.setAttribute("aria-expanded", "false");
     return;
   }
   if (action === "delete") {
@@ -2181,6 +2262,17 @@ document.getElementById("profiles-list").addEventListener("submit", async (e) =>
 });
 
 // Scoring preview (with optional expected_title)
+const scoreProtocolEl = document.getElementById("score-protocol");
+const scoreSeedersEl = document.getElementById("score-seeders");
+function syncScoreSeedersState() {
+  if (scoreSeedersEl && scoreProtocolEl) {
+    scoreSeedersEl.disabled = scoreProtocolEl.value !== "torrent";
+  }
+}
+if (scoreProtocolEl) {
+  scoreProtocolEl.addEventListener("change", syncScoreSeedersState);
+  syncScoreSeedersState();
+}
 document.getElementById("score-btn").addEventListener("click", async (e) => {
   const lines = document
     .getElementById("score-input")
@@ -2252,7 +2344,10 @@ setInterval(() => {
 
 document.getElementById("logout-btn").addEventListener("click", async () => {
   try {
-    await fetch("/api/v1/auth/logout", { method: "POST" });
+    await fetch("/api/v1/auth/logout", {
+      method: "POST",
+      headers: { "X-Requested-With": "fetch" },
+    });
   } finally {
     window.location.href = "/login";
   }

@@ -117,12 +117,23 @@ def authenticated_user(
     return None
 
 
-def _is_trusted_proxy(host: str | None, trusted_proxies: str) -> bool:
-    if not host or not trusted_proxies:
-        return False
+def _unwrap_ip(host: str | None) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    if not host:
+        return None
     try:
         addr = ipaddress.ip_address(host.strip())
     except ValueError:
+        return None
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped
+    return addr
+
+
+def _is_trusted_proxy(host: str | None, trusted_proxies: str) -> bool:
+    if not host or not trusted_proxies:
+        return False
+    addr = _unwrap_ip(host)
+    if addr is None:
         return False
     for entry in trusted_proxies.split(","):
         token = entry.strip()
@@ -132,8 +143,10 @@ def _is_trusted_proxy(host: str | None, trusted_proxies: str) -> bool:
             if "/" in token:
                 if addr in ipaddress.ip_network(token, strict=False):
                     return True
-            elif addr == ipaddress.ip_address(token):
-                return True
+            else:
+                target = _unwrap_ip(token)
+                if target is not None and addr == target:
+                    return True
         except ValueError:
             continue
     return False
@@ -144,17 +157,20 @@ def client_ip(request: Request, trusted_proxies: str = "127.0.0.1,::1,172.16.0.0
     peer = request.client.host if request.client else None
     if not _is_trusted_proxy(peer, trusted_proxies):
         return peer or "unknown"
-    real_ip = request.headers.get("X-Real-IP", "").strip()
-    if real_ip:
-        return real_ip
     xff = request.headers.get("X-Forwarded-For", "")
     if xff:
         hops = [h.strip() for h in xff.split(",") if h.strip()]
         for hop in reversed(hops):
+            if _unwrap_ip(hop) is None:
+                continue
             if not _is_trusted_proxy(hop, trusted_proxies):
                 return hop
-        if hops:
-            return hops[0]
+        for hop in hops:
+            if _unwrap_ip(hop) is not None:
+                return hop
+    real_ip = request.headers.get("X-Real-IP", "").strip()
+    if real_ip and _unwrap_ip(real_ip) is not None:
+        return real_ip
     return peer or "unknown"
 
 

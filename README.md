@@ -20,7 +20,7 @@ Existing comic and manga managers are split between weekly single-issue tools an
   - **Prowlarr** unified Usenet + torrent search and grab.
   - **SABnzbd** (HTTPS/TLS including self-signed certs) and **Transmission** (automatic `409` session handshake).
   - **DDL Provider Protocol:** Clean pluggable interface for user-supplied direct-download adapters (no hardcoded sites).
-- **Single-Container Stack (FastAPI + SQLite WAL + Typer CLI):** Typed Pydantic models, SQLAlchemy 2.0 ORM, async `httpx` adapters, and REST API ready for a Web UI frontend.
+- **Single-Container Stack (FastAPI + SQLite WAL + Typer CLI):** Typed Pydantic models, SQLAlchemy 2.0 ORM, async `httpx` adapters, and a built-in dark-mode responsive Web UI.
 
 ## Default Edition & Format Priority
 
@@ -67,7 +67,7 @@ docker build -t grimoirr:latest .
 docker run -d --name grimoirr -p 8787:8787 --env-file .env -v ./data:/app/data grimoirr:latest
 ```
 
-Open `http://localhost:8787/` for the built-in dark-mode Web UI (**Library & Wanted** with dedicated **Series Detail** page, **Add Series** modal, **Activity & System** with live settings editor and scheduler toggles, **Scoring Preview**, **History & Blocklist**, **Quality Profiles**, and optional **Form Login**).
+Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-style left sidebar (**Series** with search-first **Add Series** page & dedicated **Series Detail** view, **Downloads**, **History**, **Quality Profiles**, **Scoring**, **Automation**, **Settings**, and optional **Form Login**).
 
 ### REST API
 
@@ -133,7 +133,7 @@ All settings use the `GRIMOIRR_` environment prefix (`pydantic-settings`). Secre
 | `GRIMOIRR_AUTH_USERNAME` / `GRIMOIRR_AUTH_PASSWORD` | Optional built-in Form Login (signed cookie + Basic Auth fallback) |
 | `GRIMOIRR_TRUSTED_PROXIES` | Comma-separated proxy IPs/CIDRs trusted for forwarding headers |
 | `GRIMOIRR_SCHEDULER_ENABLED` | Enable background automation loops (default `true`) |
-| `GRIMOIRR_IMPORT_POLL_SECONDS` / `GRIMOIRR_WATCHDOG_INTERVAL_MINUTES` / `GRIMOIRR_SEARCH_INTERVAL_MINUTES` | Automation loop intervals |
+| `GRIMOIRR_IMPORT_POLL_SECONDS` / `GRIMOIRR_WATCHDOG_INTERVAL_MINUTES` / `GRIMOIRR_SEARCH_INTERVAL_MINUTES` / `GRIMOIRR_SEARCH_DELAY_SECONDS` | Automation loop intervals and search pacing delay |
 | `GRIMOIRR_REMOVE_COMPLETED_TORRENTS` | Auto-remove completed Transmission torrents after clean copy (default `false`) |
 | `GRIMOIRR_SABNZBD_DOWNLOAD_DIR` / `GRIMOIRR_TRANSMISSION_DOWNLOAD_DIR` | Completed download directories |
 | `GRIMOIRR_SABNZBD_CATEGORY` / `GRIMOIRR_TRANSMISSION_LABELS` | Optional download client filters |

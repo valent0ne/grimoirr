@@ -489,11 +489,11 @@ def test_api_v040_basic_auth_profile_slug_and_clear_total_volumes(tmp_path: Path
             ).status_code
             == 401
         )
-        # Proxy chain with https sets Secure cookie flag
+        # Proxy chain with https (rightmost proxy-appended value) sets Secure cookie flag
         https_login = client.post(
             "/api/v1/auth/login",
             json={"username": "alice", "password": "s3cr3t"},
-            headers={"X-Forwarded-Proto": "https, http"},
+            headers={"X-Forwarded-Proto": "http, https"},
         )
         assert https_login.status_code == 200
         set_cookie = https_login.headers.get("set-cookie", "").lower()
@@ -509,8 +509,13 @@ def test_api_v040_basic_auth_profile_slug_and_clear_total_volumes(tmp_path: Path
             "enabled": True,
             "authenticated": True,
         }
-        # Logout clears cookie
-        assert client.post("/api/v1/auth/logout").status_code == 200
+        # Cookie-authenticated unsafe mutation without CSRF header is blocked
+        assert client.post("/api/v1/auth/logout").status_code == 403
+        # Logout with CSRF header clears cookie
+        assert (
+            client.post("/api/v1/auth/logout", headers={"X-Requested-With": "fetch"}).status_code
+            == 200
+        )
         assert client.get("/api/v1/series").status_code == 401
         # Basic Auth still works for scripts/curl
         auth = ("alice", "s3cr3t")
@@ -939,12 +944,16 @@ def test_api_config_security_and_metadata_preserve(tmp_path: Path, monkeypatch) 
         scheduler_enabled=False,
     )
     with TestClient(create_app(settings)) as client:
-        # Reject system root path
+        # Reject system root path and subdirectory
         r_sys = client.patch("/api/v1/system/config", json={"comics_root": "/etc"})
         assert r_sys.status_code == 422
-        # Reject relative path
+        r_sub = client.patch("/api/v1/system/config", json={"comics_root": "/etc/cron.d"})
+        assert r_sub.status_code == 422
+        # Reject relative path and malformed port
         r_rel = client.patch("/api/v1/system/config", json={"comics_root": "media/c"})
         assert r_rel.status_code == 422
+        r_port = client.patch("/api/v1/system/config", json={"komga_url": "http://host:99999"})
+        assert r_port.status_code == 422
         # Reject link-local / metadata IP and embedded URL credentials
         assert (
             client.patch(

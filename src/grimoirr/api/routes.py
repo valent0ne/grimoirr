@@ -6,6 +6,7 @@ import os
 import stat
 import zipfile
 import zlib
+from contextlib import suppress
 from pathlib import Path as StdPath
 from urllib.parse import urlparse
 
@@ -143,8 +144,12 @@ def _url_origin(raw: str | None) -> tuple[str, str, int | None] | None:
     parsed = urlparse(raw)
     if not parsed.hostname:
         return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
     default_port = 443 if parsed.scheme == "https" else 80
-    return (parsed.scheme.lower(), parsed.hostname.lower(), parsed.port or default_port)
+    return (parsed.scheme.lower(), parsed.hostname.lower(), port or default_port)
 
 
 def _is_valid_cover_magic(data: bytes, ext: str) -> bool:
@@ -193,11 +198,21 @@ class SystemConfigUpdate(BaseModel):
         if parsed.username or parsed.password:
             raise ValueError("URL must not contain embedded username or password.")
         try:
-            ip = ipaddress.ip_address(parsed.hostname)
+            _ = parsed.port
+        except ValueError:
+            raise ValueError("Invalid URL port.") from None
+        host_lower = parsed.hostname.lower()
+        if host_lower == "metadata.google.internal":
+            raise ValueError("Metadata hostnames are not allowed.")
+        try:
+            ip = ipaddress.ip_address(host_lower)
         except ValueError:
             ip = None
-        if ip is not None and ip.is_link_local:
-            raise ValueError("Link-local and metadata IP addresses are not allowed.")
+        if ip is not None:
+            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+                ip = ip.ipv4_mapped
+            if ip.is_link_local or ip.is_unspecified:
+                raise ValueError("Link-local, unspecified, and metadata IPs are not allowed.")
         return cleaned
 
     @field_validator(
@@ -219,7 +234,10 @@ class SystemConfigUpdate(BaseModel):
         if ".." in p.parts:
             raise ValueError("Storage path must not contain '..'.")
         norm = str(p).rstrip("/") or "/"
-        if norm in _BLOCKED_SYSTEM_ROOTS:
+        if norm in {"/", "/var"} or any(
+            norm == r or norm.startswith(f"{r}/")
+            for r in _BLOCKED_SYSTEM_ROOTS - {"/", "/var"}
+        ):
             raise ValueError("System root directories are not allowed as storage paths.")
         return norm
 
@@ -1302,7 +1320,13 @@ def update_volume_monitor(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    repo.set_volume_monitored(series_id, volume_number, payload.monitored)
+    try:
+        repo.set_volume_monitored(series_id, volume_number, payload.monitored)
+    except IntegrityError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        ) from None
     return {
         "series_id": series_id,
         "volume_number": volume_number,
@@ -1332,7 +1356,12 @@ def delete_series_volume(
         )
     if delete_file:
         cfg = _settings(request)
-        if "/" in vol.filename or "\\" in vol.filename or vol.filename in {"", ".", ".."}:
+        if (
+            "/" in vol.filename
+            or "\\" in vol.filename
+            or "\x00" in vol.filename
+            or vol.filename in {"", ".", ".."}
+        ):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Invalid volume filename.",
@@ -1367,7 +1396,8 @@ def delete_series_volume(
                             detail="Refusing to delete symlinked volume file.",
                         )
                     if stat.S_ISREG(st.st_mode):
-                        os.unlink(vol.filename, dir_fd=dir_fd)
+                        with suppress(FileNotFoundError):
+                            os.unlink(vol.filename, dir_fd=dir_fd)
             except HTTPException:
                 raise
             except OSError as exc:
@@ -1430,6 +1460,7 @@ def _extract_cover_from_folder(folder: os.PathLike[str] | str) -> tuple[bytes, s
                 return data, _IMAGE_MEDIA_TYPES[ext]
         except (
             zipfile.BadZipFile,
+            zipfile.LargeZipFile,
             OSError,
             RuntimeError,
             zlib.error,
