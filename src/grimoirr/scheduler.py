@@ -1,0 +1,393 @@
+"""Background asyncio automation scheduler for import, watchdog, and wanted search sweeps."""
+
+import asyncio
+import logging
+import re
+from contextlib import suppress
+from datetime import UTC, datetime
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from grimoirr.adapters.komga import KomgaClient
+from grimoirr.adapters.prowlarr import ProwlarrClient
+from grimoirr.adapters.sabnzbd import SabnzbdClient
+from grimoirr.adapters.transmission import TransmissionClient
+from grimoirr.config import GrimoirrSettings
+from grimoirr.db import GrimoirrRepository
+from grimoirr.importer import ArchiveImporter, ArchiveValidator, ImportMode
+from grimoirr.models import MediaType, SeriesResponse, SeriesStatus, UpgradeAction
+from grimoirr.notifications import TelegramNotifier
+from grimoirr.scoring import QualityScorer
+from grimoirr.watchdog import QueueWatchdog
+
+logger = logging.getLogger(__name__)
+_NORM_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _norm(text: str) -> str:
+    return _NORM_RE.sub(" ", text.lower()).strip()
+
+
+def _match_series_for_download(
+    download_name: str, series_list: list[SeriesResponse]
+) -> SeriesResponse | None:
+    """Match a completed download folder/file name to the longest matching tracked series."""
+    norm_dl = f" {_norm(download_name)} "
+    matches: list[tuple[int, SeriesResponse]] = []
+    for series in series_list:
+        for candidate in (series.folder_name, series.title):
+            token = _norm(candidate)
+            if token and f" {token} " in norm_dl:
+                matches.append((len(token), series))
+                break
+    if not matches:
+        return None
+    matches.sort(key=lambda item: item[0], reverse=True)
+    return matches[0][1]
+
+
+def _resolve_under(base_dir: Path, raw_path: str | None, fallback_name: str) -> Path | None:
+    """Resolve a download path reported by a client against the container's mounted root."""
+    if raw_path:
+        direct = Path(raw_path)
+        if direct.exists():
+            return direct
+        rebased = base_dir / direct.name
+        if rebased.exists():
+            return rebased
+    candidate = base_dir / fallback_name
+    if candidate.exists():
+        return candidate
+    return None
+
+
+class JobStatus(BaseModel):
+    name: str
+    interval_seconds: int
+    running: bool = False
+    last_run: datetime | None = None
+    last_result: dict[str, object] | None = None
+    last_error: str | None = None
+
+
+class SchedulerStatus(BaseModel):
+    enabled: bool
+    jobs: list[JobStatus]
+
+
+class AutomationScheduler:
+    """Pure-asyncio periodic automation loop for hands-off comics & manga workflows."""
+
+    def __init__(self, settings: GrimoirrSettings, repo: GrimoirrRepository) -> None:
+        self._settings = settings
+        self._repo = repo
+        self._scorer = QualityScorer()
+        self._tasks: list[asyncio.Task[None]] = []
+        self._locks = {
+            "import": asyncio.Lock(),
+            "watchdog": asyncio.Lock(),
+            "search": asyncio.Lock(),
+        }
+        self._jobs = {
+            "import": JobStatus(
+                name="import",
+                interval_seconds=max(10, settings.import_poll_seconds),
+            ),
+            "watchdog": JobStatus(
+                name="watchdog",
+                interval_seconds=max(60, settings.watchdog_interval_minutes * 60),
+            ),
+            "search": JobStatus(
+                name="search",
+                interval_seconds=max(60, settings.search_interval_minutes * 60),
+            ),
+        }
+
+    def start(self) -> None:
+        if not self._settings.scheduler_enabled or self._tasks:
+            return
+        self._tasks = [
+            asyncio.create_task(self._loop("import", initial_delay=15)),
+            asyncio.create_task(self._loop("watchdog", initial_delay=45)),
+            asyncio.create_task(self._loop("search", initial_delay=120)),
+        ]
+
+    async def stop(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        for task in self._tasks:
+            with suppress(asyncio.CancelledError):
+                await task
+        self._tasks.clear()
+
+    def status(self) -> SchedulerStatus:
+        return SchedulerStatus(
+            enabled=self._settings.scheduler_enabled,
+            jobs=list(self._jobs.values()),
+        )
+
+    async def run_job(self, name: str) -> dict[str, object]:
+        if name not in self._jobs:
+            raise ValueError(f"Unknown scheduler job: {name}")
+        lock = self._locks[name]
+        job = self._jobs[name]
+        if lock.locked():
+            return {"status": "already_running", "job": name}
+        async with lock:
+            job.running = True
+            try:
+                if name == "import":
+                    result = await self.run_import_sweep()
+                elif name == "watchdog":
+                    result = await self.run_watchdog_sweep()
+                else:
+                    result = await self.run_wanted_search()
+                job.last_run = datetime.now(UTC)
+                job.last_result = result
+                job.last_error = None
+                return result
+            except Exception as exc:
+                job.last_run = datetime.now(UTC)
+                job.last_error = str(exc)
+                logger.exception("Scheduler job '%s' failed", name)
+                raise
+            finally:
+                job.running = False
+
+    async def _loop(self, name: str, *, initial_delay: int) -> None:
+        await asyncio.sleep(initial_delay)
+        interval = self._jobs[name].interval_seconds
+        while True:
+            try:
+                await self.run_job(name)
+            except Exception:
+                pass
+            await asyncio.sleep(interval)
+
+    async def run_import_sweep(
+        self,
+        *,
+        sab_client: SabnzbdClient | None = None,
+        tx_client: TransmissionClient | None = None,
+        komga_client: KomgaClient | None = None,
+        notifier: TelegramNotifier | None = None,
+    ) -> dict[str, object]:
+        cfg = self._settings
+        series_list = self._repo.list_series()
+        imported_count = 0
+        skipped_count = 0
+        touched_types: set[MediaType] = set()
+        touched_titles: dict[str, int] = {}
+
+        if not series_list:
+            return {"imported": 0, "skipped": 0, "scanned_libraries": 0}
+
+        importer = ArchiveImporter(
+            self._repo,
+            cfg.comics_root,
+            cfg.manga_root,
+            validator=ArchiveValidator(),
+            scorer=self._scorer,
+            puid=cfg.puid,
+            pgid=cfg.pgid,
+        )
+
+        # 1. SABnzbd completed items -> MOVE
+        sab = sab_client or self._build_sab_client()
+        if sab is not None:
+            history = await sab.get_history(limit=30)
+            for item in history:
+                if item.status.lower() != "completed":
+                    continue
+                if cfg.sabnzbd_category and item.category != cfg.sabnzbd_category:
+                    continue
+                series = _match_series_for_download(item.name, series_list)
+                if series is None:
+                    continue
+                src_path = _resolve_under(cfg.sabnzbd_download_dir, item.storage, item.name)
+                if src_path is None:
+                    continue
+                report = importer.import_path(series.id, src_path, mode=ImportMode.MOVE)
+                if report.imported_files:
+                    imported_count += len(report.imported_files)
+                    touched_types.add(series.media_type)
+                    touched_titles[series.title] = (
+                        touched_titles.get(series.title, 0) + len(report.imported_files)
+                    )
+                skipped_count += len(report.skipped_files)
+
+        # 2. Transmission completed torrents -> COPY (keeps seeding)
+        tx = tx_client or self._build_tx_client()
+        if tx is not None:
+            allowed_labels = {
+                lbl.strip() for lbl in cfg.transmission_labels.split(",") if lbl.strip()
+            }
+            torrents = await tx.list_torrents()
+            for torrent in torrents:
+                if torrent.percent_done < 1.0:
+                    continue
+                if allowed_labels and not allowed_labels.intersection(torrent.labels):
+                    continue
+                series = _match_series_for_download(torrent.name, series_list)
+                if series is None:
+                    continue
+                raw = (
+                    str(Path(torrent.download_dir) / torrent.name)
+                    if torrent.download_dir
+                    else None
+                )
+                src_path = _resolve_under(cfg.transmission_download_dir, raw, torrent.name)
+                if src_path is None:
+                    continue
+                report = importer.import_path(series.id, src_path, mode=ImportMode.COPY)
+                if report.imported_files:
+                    imported_count += len(report.imported_files)
+                    touched_types.add(series.media_type)
+                    touched_titles[series.title] = (
+                        touched_titles.get(series.title, 0) + len(report.imported_files)
+                    )
+                skipped_count += len(report.skipped_files)
+
+        # 3. Trigger Komga library scan if anything was imported
+        scanned_libraries = 0
+        komga = komga_client or self._build_komga_client()
+        if imported_count > 0 and komga is not None:
+            libs = await komga.list_libraries()
+            for lib in libs:
+                lname = lib.name.lower()
+                if (MediaType.MANGA in touched_types and "manga" in lname) or (
+                    MediaType.COMICS in touched_types and "comic" in lname
+                ):
+                    await komga.scan_library(lib.id)
+                    scanned_libraries += 1
+
+        # 4. Notify Telegram if configured
+        tg = notifier or self._build_telegram_notifier()
+        if tg is not None:
+            for title, count in touched_titles.items():
+                await tg.notify_imported(title, count)
+
+        return {
+            "imported": imported_count,
+            "skipped": skipped_count,
+            "scanned_libraries": scanned_libraries,
+        }
+
+    async def run_watchdog_sweep(
+        self,
+        *,
+        sab_client: SabnzbdClient | None = None,
+        tx_client: TransmissionClient | None = None,
+    ) -> dict[str, object]:
+        cfg = self._settings
+        allowed_labels = (
+            {lbl.strip() for lbl in cfg.transmission_labels.split(",") if lbl.strip()} or None
+        )
+        wd = QueueWatchdog(
+            self._repo,
+            stalled_timeout_minutes=cfg.stalled_torrent_timeout_minutes,
+            sabnzbd_category=cfg.sabnzbd_category,
+            transmission_labels=allowed_labels,
+        )
+        blocklisted: list[str] = []
+        removed: list[str] = []
+        sab = sab_client or self._build_sab_client()
+        if sab is not None:
+            rep = await wd.sweep_sabnzbd(sab)
+            blocklisted.extend(rep.blocklisted_nzbs)
+        tx = tx_client or self._build_tx_client()
+        if tx is not None:
+            rep = await wd.sweep_transmission(tx)
+            removed.extend(rep.removed_torrents)
+        return {"blocklisted_nzbs": blocklisted, "removed_torrents": removed}
+
+    async def run_wanted_search(
+        self,
+        *,
+        prowlarr_client: ProwlarrClient | None = None,
+        notifier: TelegramNotifier | None = None,
+    ) -> dict[str, object]:
+        prowlarr = prowlarr_client or self._build_prowlarr_client()
+        if prowlarr is None:
+            return {"status": "prowlarr_unconfigured", "searched": 0, "grabbed": []}
+
+        wanted = [s for s in self._repo.list_series() if s.status == SeriesStatus.WANTED]
+        grabbed: list[str] = []
+        tg = notifier or self._build_telegram_notifier()
+
+        for series in wanted:
+            profile = self._repo.get_profile(series.profile_id)
+            if profile is None:
+                continue
+            owned = self._repo.list_owned_volumes(series.id)
+            best_owned = max((v.score for v in owned), default=0)
+            candidates = await prowlarr.search(series.title)
+            ranked = self._scorer.rank(candidates, profile, expected_title=series.title)
+            pick = next(
+                (
+                    item
+                    for item in ranked
+                    if item.accepted
+                    and item.candidate.guid
+                    and item.candidate.indexer_id is not None
+                    and not self._repo.is_blocklisted(item.candidate.title, series_id=series.id)
+                    and (
+                        best_owned == 0
+                        or self._scorer.evaluate_upgrade(best_owned, item.score, profile)
+                        == UpgradeAction.UPGRADE
+                    )
+                ),
+                None,
+            )
+            if pick is None:
+                continue
+            await prowlarr.grab(pick.candidate)
+            self._repo.update_series_status(series.id, SeriesStatus.DOWNLOADING)
+            grabbed.append(pick.candidate.title)
+            if tg is not None:
+                await tg.notify_grabbed(series.title, pick.candidate.title, pick.score)
+
+        return {"searched": len(wanted), "grabbed": grabbed}
+
+    def _build_sab_client(self) -> SabnzbdClient | None:
+        cfg = self._settings
+        if not cfg.sabnzbd_url or not cfg.sabnzbd_api_key:
+            return None
+        return SabnzbdClient(
+            cfg.sabnzbd_url,
+            cfg.sabnzbd_api_key.get_secret_value(),
+            verify_ssl=cfg.sabnzbd_verify_ssl,
+        )
+
+    def _build_tx_client(self) -> TransmissionClient | None:
+        cfg = self._settings
+        if not cfg.transmission_url:
+            return None
+        return TransmissionClient(
+            cfg.transmission_url,
+            username=cfg.transmission_username,
+            password=(
+                cfg.transmission_password.get_secret_value()
+                if cfg.transmission_password
+                else None
+            ),
+        )
+
+    def _build_prowlarr_client(self) -> ProwlarrClient | None:
+        cfg = self._settings
+        if not cfg.prowlarr_url or not cfg.prowlarr_api_key:
+            return None
+        return ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key.get_secret_value())
+
+    def _build_komga_client(self) -> KomgaClient | None:
+        cfg = self._settings
+        if not cfg.komga_url or not cfg.komga_api_key:
+            return None
+        return KomgaClient(cfg.komga_url, cfg.komga_api_key.get_secret_value())
+
+    def _build_telegram_notifier(self) -> TelegramNotifier | None:
+        cfg = self._settings
+        if not cfg.telegram_bot_token or not cfg.telegram_chat_id:
+            return None
+        return TelegramNotifier(cfg.telegram_bot_token.get_secret_value(), cfg.telegram_chat_id)

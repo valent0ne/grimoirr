@@ -1,4 +1,4 @@
-"""REST API endpoints for profiles, series, scoring, scanning, search, sync, and blocklist."""
+"""REST API endpoints for profiles, series, metadata, scoring, scanning, search, and scheduler."""
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 
 from grimoirr.adapters.anilist import AniListClient
+from grimoirr.adapters.comicvine import ComicVineClient
 from grimoirr.adapters.prowlarr import ProwlarrClient
 from grimoirr.config import GrimoirrSettings
 from grimoirr.db import GrimoirrRepository
@@ -13,14 +14,18 @@ from grimoirr.models import (
     BlocklistEntry,
     ImportHistoryEntry,
     MediaType,
+    MetadataMatch,
     OwnedVolume,
+    ProfileUpdate,
     QualityProfile,
     ReleaseCandidate,
     ReleaseProtocol,
     ScoredRelease,
     SeriesCreate,
     SeriesResponse,
+    SeriesUpdate,
 )
+from grimoirr.scheduler import AutomationScheduler, SchedulerStatus
 from grimoirr.scoring import QualityScorer
 from grimoirr.sync.anilist_sync import AniListSyncResult, AniListSyncService
 from grimoirr.sync.komga_sync import KomgaSyncService
@@ -68,9 +73,94 @@ def _settings(request: Request) -> GrimoirrSettings:
     return request.app.state.settings
 
 
+def _scheduler(request: Request) -> AutomationScheduler:
+    return request.app.state.scheduler
+
+
 @router.get("/profiles", response_model=list[QualityProfile])
 def list_profiles(request: Request) -> list[QualityProfile]:
     return _repo(request).list_profiles()
+
+
+@router.post("/profiles", response_model=QualityProfile, status_code=status.HTTP_201_CREATED)
+def create_profile(request: Request, payload: QualityProfile) -> QualityProfile:
+    repo = _repo(request)
+    if repo.get_profile(payload.id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Profile already exists: {payload.id}",
+        )
+    return repo.upsert_profile(payload)
+
+
+@router.put("/profiles/{profile_id}", response_model=QualityProfile)
+def update_profile(request: Request, profile_id: str, payload: ProfileUpdate) -> QualityProfile:
+    repo = _repo(request)
+    existing = repo.get_profile(profile_id)
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown quality profile: {profile_id}",
+        )
+    updated = QualityProfile(
+        id=existing.id,
+        media_type=existing.media_type,
+        **payload.model_dump(),
+    )
+    return repo.upsert_profile(updated)
+
+
+@router.delete("/profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_profile(request: Request, profile_id: str) -> None:
+    repo = _repo(request)
+    if repo.get_profile(profile_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown quality profile: {profile_id}",
+        )
+    deleted, reason = repo.delete_profile(profile_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=reason or "Profile cannot be deleted.",
+        )
+
+
+@router.get("/metadata/search", response_model=list[MetadataMatch])
+async def search_metadata(
+    request: Request,
+    query: str = Query(min_length=1, max_length=200),
+    media_type: MediaType = Query(...),
+) -> list[MetadataMatch]:
+    q = query.strip()
+    if not q:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="query must not be blank.",
+        )
+    cfg = _settings(request)
+    try:
+        if media_type == MediaType.MANGA:
+            token = cfg.anilist_token.get_secret_value() if cfg.anilist_token else None
+            return await AniListClient(access_token=token).search_manga(q)
+        if not cfg.comicvine_api_key:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="ComicVine API key is not configured.",
+            )
+        return await ComicVineClient(cfg.comicvine_api_key.get_secret_value()).search_volumes(q)
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Metadata provider timed out.",
+        ) from None
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Metadata lookup failed: {exc}",
+        ) from None
 
 
 @router.get("/series", response_model=list[SeriesResponse])
@@ -102,6 +192,35 @@ def create_series(request: Request, payload: SeriesCreate) -> SeriesResponse:
             status_code=status.HTTP_409_CONFLICT,
             detail="A series with that folder already exists for this media type.",
         ) from None
+
+
+@router.patch("/series/{series_id}", response_model=SeriesResponse)
+def update_series(request: Request, series_id: int, payload: SeriesUpdate) -> SeriesResponse:
+    repo = _repo(request)
+    existing = repo.get_series(series_id)
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    if payload.profile_id is not None:
+        profile = repo.get_profile(payload.profile_id)
+        if profile is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown quality profile: {payload.profile_id}",
+            )
+        if profile.media_type != existing.media_type:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"Profile '{profile.id}' is for {profile.media_type.value}, "
+                    f"not {existing.media_type.value}"
+                ),
+            )
+    updated = repo.update_series(series_id, payload)
+    assert updated is not None
+    return updated
 
 
 @router.delete("/series/{series_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -179,7 +298,7 @@ async def search_series(request: Request, series_id: int) -> list[ScoredRelease]
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Prowlarr search failed: {exc}",
         ) from None
-    return _scorer.rank(candidates, profile)
+    return _scorer.rank(candidates, profile, expected_title=series.title)
 
 
 @router.post("/series/{series_id}/grab")
@@ -240,6 +359,27 @@ async def sync_anilist(request: Request, payload: AniListSyncRequest) -> AniList
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"AniList sync failed: {exc}",
+        ) from None
+
+
+@router.get("/scheduler/status", response_model=SchedulerStatus)
+def scheduler_status(request: Request) -> SchedulerStatus:
+    return _scheduler(request).status()
+
+
+@router.post("/scheduler/run/{job}")
+async def run_scheduler_job(request: Request, job: str) -> dict[str, object]:
+    try:
+        return await _scheduler(request).run_job(job)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from None
+    except (httpx.HTTPError, RuntimeError, OSError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Scheduler job '{job}' failed: {exc}",
         ) from None
 
 

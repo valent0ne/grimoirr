@@ -29,16 +29,41 @@ FORMAT_SCORES: dict[ArchiveFormat, int] = {
 }
 
 
+_BRACKET_TAG_RE = re.compile(r"\[[^\]]*\]")
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_STOP_WORDS = frozenset({"the", "of", "and", "a", "an"})
+
+
+def _title_matches_expected(candidate_title: str, expected_title: str) -> bool:
+    """Verify significant tokens of expected_title appear outside bracketed tags."""
+    unbracketed = _BRACKET_TAG_RE.sub(" ", candidate_title).lower()
+    candidate_tokens = set(_TOKEN_RE.findall(unbracketed))
+    expected_tokens = [
+        tok for tok in _TOKEN_RE.findall(expected_title.lower()) if tok not in _STOP_WORDS
+    ]
+    if not expected_tokens:
+        expected_tokens = _TOKEN_RE.findall(expected_title.lower())
+    return all(tok in candidate_tokens for tok in expected_tokens)
+
+
 class QualityScorer:
     """Scores and ranks release candidates against a QualityProfile."""
 
     def __init__(self, parser: ReleaseParser | None = None) -> None:
         self._parser = parser or ReleaseParser()
 
-    def score(self, candidate: ReleaseCandidate, profile: QualityProfile) -> ScoredRelease:
+    def score(
+        self,
+        candidate: ReleaseCandidate,
+        profile: QualityProfile,
+        *,
+        expected_title: str | None = None,
+    ) -> ScoredRelease:
         parsed = self._parser.parse(candidate.title)
         rejections: list[str] = []
 
+        if expected_title and not _title_matches_expected(candidate.title, expected_title):
+            rejections.append("title does not match series")
         if parsed.is_non_comic_media:
             rejections.append("non-comic media detected")
         if profile.preferred_language.lower() == "en" and parsed.is_non_english:
@@ -74,10 +99,14 @@ class QualityScorer:
         )
 
     def rank(
-        self, candidates: list[ReleaseCandidate], profile: QualityProfile
+        self,
+        candidates: list[ReleaseCandidate],
+        profile: QualityProfile,
+        *,
+        expected_title: str | None = None,
     ) -> list[ScoredRelease]:
         """Score all candidates, placing accepted releases first ordered by score desc."""
-        scored = [self.score(c, profile) for c in candidates]
+        scored = [self.score(c, profile, expected_title=expected_title) for c in candidates]
         scored.sort(key=lambda item: (item.accepted, item.score), reverse=True)
         return scored
 

@@ -232,6 +232,28 @@ class SeriesCreate(BaseModel):
         return self
 
 
+class ProfileUpdate(BaseModel):
+    """Payload to update an existing quality profile's scoring and policy settings."""
+
+    name: str = Field(min_length=1, max_length=120)
+    allow_singles: bool = False
+    upgrade_mode: UpgradeMode = UpgradeMode.AUTO
+    preferred_language: str = "en"
+    min_seeders: int = Field(default=1, ge=0)
+    usenet_bonus: int = 200
+    digital_bonus: int = 150
+    min_size_bytes: int = Field(default=1_000_000, ge=0)
+    custom_formats: list[CustomFormatRule] = Field(default_factory=list)
+
+
+class SeriesUpdate(BaseModel):
+    """Partial update payload for an existing tracked series."""
+
+    status: SeriesStatus | None = None
+    profile_id: str | None = None
+    total_volumes: int | None = Field(default=None, ge=1)
+
+
 class SeriesResponse(BaseModel):
     """Tracked series returned by the repository and REST API."""
 

@@ -201,3 +201,65 @@ def test_parser_edge_cases() -> None:
     single_ch = parser.parse("One Piece v01 ch. 005.cbz")
     assert single_ch.is_single_issue is True
     assert single_ch.edition_tier == EditionTier.SINGLE_ISSUE
+
+
+def test_live_scoring_regressions_par2_scrape_and_bare_singles() -> None:
+    parser = ReleaseParser()
+    scorer = QualityScorer(parser)
+    comics_profile = _default_profile(allow_singles=False)
+    manga_profile = QualityProfile(
+        id="manga-test",
+        name="Manga Test",
+        media_type=MediaType.MANGA,
+        allow_singles=False,
+    )
+
+    # 1. Raw .par2 / botscrape scrape junk must be rejected
+    junk = 'botscrape scrape 2023.29.10 [2/9] - "[Homunculus] Bashful Break (x3200).cbz.vol07+08.par2"'
+    parsed_junk = parser.parse(junk)
+    assert parsed_junk.is_non_comic_media is True
+    assert parsed_junk.volumes == []
+    res_junk = scorer.score(
+        ReleaseCandidate(title=junk, protocol=ReleaseProtocol.USENET, size_bytes=60_000_000),
+        manga_profile,
+        expected_title="Homunculus",
+    )
+    assert res_junk.accepted is False
+
+    # 2. Clean omnibus/volume release must pass and match expected_title
+    good_title = "Homunculus v09-10 (2024) (Digital) (DigitalGroup)"
+    res_good = scorer.score(
+        ReleaseCandidate(
+            title=good_title,
+            protocol=ReleaseProtocol.USENET,
+            size_bytes=1_800_000_000,
+        ),
+        manga_profile,
+        expected_title="Homunculus",
+    )
+    assert res_good.accepted is True
+
+    # 3. Bare 3-digit single issues (without #) must be rejected when allow_singles=False
+    for raw in (
+        "Murder Falcon 002 (2018) (Digital) (Release-Group)",
+        "Murder.Falcon.008.2019.Digital.Release-Group",
+    ):
+        p = parser.parse(raw)
+        assert p.is_single_issue is True, raw
+        assert p.edition_tier == EditionTier.SINGLE_ISSUE, raw
+        r = scorer.score(
+            ReleaseCandidate(title=raw, protocol=ReleaseProtocol.USENET, size_bytes=65_000_000),
+            comics_profile,
+            expected_title="Murder Falcon",
+        )
+        assert r.accepted is False, raw
+
+    # 4. Bracketed tag alone must not satisfy expected_title
+    unrelated = "[Homunculus] Some Other Work Vol. 1 (2024).cbz"
+    res_unrel = scorer.score(
+        ReleaseCandidate(title=unrelated, protocol=ReleaseProtocol.USENET, size_bytes=80_000_000),
+        manga_profile,
+        expected_title="Homunculus",
+    )
+    assert res_unrel.accepted is False
+    assert "title does not match series" in res_unrel.rejection_reasons

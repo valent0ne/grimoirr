@@ -73,14 +73,21 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI (**Library & Wan
 
 - `GET /api/v1/health` — service health and version
 - `GET /api/v1/profiles` — list quality profiles (`comics-collected-default`, `manga-tankobon-default`)
+- `POST /api/v1/profiles` — create a custom quality profile
+- `PUT /api/v1/profiles/{profile_id}` — update a quality profile
+- `DELETE /api/v1/profiles/{profile_id}` — delete an unused custom quality profile
+- `GET /api/v1/metadata/search?query=...&media_type=comics|manga` — search ComicVine / AniList metadata
 - `GET /api/v1/series` — list tracked series
 - `POST /api/v1/series` — add a comic or manga series
+- `PATCH /api/v1/series/{series_id}` — update series status, profile, or volume count
 - `DELETE /api/v1/series/{series_id}` — remove a tracked series
 - `GET /api/v1/series/{series_id}/volumes` — list owned volumes for a series
 - `POST /api/v1/series/{series_id}/scan` — scan the series folder and record newly discovered volumes
 - `POST /api/v1/series/{series_id}/search` — search Prowlarr and rank candidates against the series profile
 - `POST /api/v1/series/{series_id}/grab` — grab a ranked release via Prowlarr
 - `POST /api/v1/sync/anilist` — sync wanted manga (`PLANNING` / `CURRENT`) from AniList
+- `GET /api/v1/scheduler/status` — inspect background automation job status
+- `POST /api/v1/scheduler/run/{job}` — trigger `import`, `watchdog`, or `search` sweep on demand
 - `GET /api/v1/history` — list recent imports
 - `GET /api/v1/blocklist` — list blocklisted releases
 - `DELETE /api/v1/blocklist/{entry_id}` — remove an entry from the blocklist

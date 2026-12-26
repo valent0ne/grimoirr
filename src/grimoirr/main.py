@@ -14,6 +14,7 @@ from grimoirr import __version__
 from grimoirr.api import router as api_router
 from grimoirr.config import GrimoirrSettings
 from grimoirr.db import GrimoirrRepository, create_session_factory, create_sqlite_engine, init_db
+from grimoirr.scheduler import AutomationScheduler
 
 _STATIC_DIR = Path(__file__).parent / "static"
 
@@ -31,7 +32,11 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         application.state.settings = cfg
         application.state.engine = engine
         application.state.repo = repo
+        scheduler = AutomationScheduler(cfg, repo)
+        application.state.scheduler = scheduler
+        scheduler.start()
         yield
+        await scheduler.stop()
         engine.dispose()
 
     application = FastAPI(title="Grimoirr", version=__version__, lifespan=lifespan)
