@@ -875,3 +875,54 @@ def test_api_system_config_get_patch_and_persist(tmp_path: Path) -> None:
         assert reloaded["has_komga_api_key"] is True
         assert reloaded["comics_root"] == str(new_comics)
         assert reloaded["sabnzbd_verify_ssl"] is False
+
+
+def test_api_search_series_by_volume(tmp_path: Path, monkeypatch) -> None:
+    from grimoirr.models import ReleaseCandidate, ReleaseProtocol
+
+    queries: list[str] = []
+
+    async def fake_search(self, query: str):
+        queries.append(query)
+        return [
+            ReleaseCandidate(
+                title="VolTest v01 (2024) (Digital).cbz",
+                protocol=ReleaseProtocol.USENET,
+                guid="v1",
+                indexer_id=1,
+                size_bytes=200_000_000,
+            ),
+            ReleaseCandidate(
+                title="VolTest v02 (2024) (Digital).cbz",
+                protocol=ReleaseProtocol.USENET,
+                guid="v2",
+                indexer_id=1,
+                size_bytes=200_000_000,
+            ),
+        ]
+
+    monkeypatch.setattr("grimoirr.adapters.prowlarr.ProwlarrClient.search", fake_search)
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "volsearch.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        prowlarr_url="http://prowlarr.local:9696",
+        prowlarr_api_key="pk",
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "VolTest",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        resp = client.post(f"/api/v1/series/{s['id']}/search?volume=2")
+        assert resp.status_code == 200
+        assert queries[0] == "VolTest v02"
+        items = resp.json()
+        assert len(items) == 1
+        assert items[0]["candidate"]["guid"] == "v2"
