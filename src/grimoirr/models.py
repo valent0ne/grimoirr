@@ -8,6 +8,15 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+class MetadataRateLimitError(RuntimeError):
+    """Raised when an upstream metadata provider responds with HTTP 429."""
+
+    def __init__(self, provider: str, retry_after: float = 60.0) -> None:
+        self.provider = provider
+        self.retry_after = max(5.0, min(90.0, float(retry_after)))
+        super().__init__(f"{provider} rate limited (HTTP 429); retry after {self.retry_after:.0f}s")
+
+
 def sanitize_folder_name(name: str) -> str:
     """Sanitize a series folder name to prevent path traversal."""
     cleaned = name.strip().replace("/", "_").replace("\\", "_").replace("\x00", "")

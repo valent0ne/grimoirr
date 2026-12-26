@@ -5,7 +5,7 @@ import re
 
 import httpx
 
-from grimoirr.models import MediaType, MetadataMatch
+from grimoirr.models import MediaType, MetadataMatch, MetadataRateLimitError
 
 ANILIST_GRAPHQL_URL = "https://graphql.anilist.co"
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -104,11 +104,25 @@ class AniListClient:
         payload = {"query": query, "variables": variables}
         if self._client is not None:
             resp = await self._client.post(ANILIST_GRAPHQL_URL, json=payload, headers=headers)
+            if resp.status_code == 429:
+                retry_raw = resp.headers.get("Retry-After", "")
+                try:
+                    retry_after = float(retry_raw)
+                except ValueError:
+                    retry_after = 60.0
+                raise MetadataRateLimitError("AniList", retry_after=retry_after)
             resp.raise_for_status()
             data = resp.json()
         else:
             async with httpx.AsyncClient(timeout=20.0) as client:
                 resp = await client.post(ANILIST_GRAPHQL_URL, json=payload, headers=headers)
+                if resp.status_code == 429:
+                    retry_raw = resp.headers.get("Retry-After", "")
+                    try:
+                        retry_after = float(retry_raw)
+                    except ValueError:
+                        retry_after = 60.0
+                    raise MetadataRateLimitError("AniList", retry_after=retry_after)
                 resp.raise_for_status()
                 data = resp.json()
         if data.get("errors"):

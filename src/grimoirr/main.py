@@ -1,8 +1,9 @@
 """FastAPI application and CLI entrypoints for Grimoirr."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import typer
@@ -55,8 +56,14 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         application.state.repo = repo
         scheduler = AutomationScheduler(cfg, repo)
         application.state.scheduler = scheduler
+        application.state.metadata_refresh_task = None
         scheduler.start()
         yield
+        refresh_task = getattr(application.state, "metadata_refresh_task", None)
+        if refresh_task is not None and not refresh_task.done():
+            refresh_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await refresh_task
         await scheduler.stop()
         engine.dispose()
 

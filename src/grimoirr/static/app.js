@@ -695,6 +695,10 @@ function renderSeriesDetail(detail) {
             <span class="badge">${escapeHtml(detail.profile_name || s.profile_id)}</span>
             <span class="badge">${escapeHtml(volText)}</span>
             ${s.external_provider ? `<span class="badge">${escapeHtml(labelProvider(s.external_provider))}</span>` : ""}
+          </div>
+        </div>
+        <div class="detail-extra">
+          <div class="detail-status-row">
             <button type="button" class="monitor-toggle${monitored ? " is-monitored" : ""}" data-detail-action="toggle-monitor" data-status="${escapeHtml(s.status)}" aria-pressed="${monitored ? "true" : "false"}" title="${monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}">
               ${monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
               <span>${monitored ? "Monitored" : "Unmonitored"}</span>
@@ -1265,6 +1269,16 @@ sidebarBackdrop.addEventListener("click", closeSidebar);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && sidebar.classList.contains("open")) closeSidebar();
 });
+const brandHomeLink = document.getElementById("brand-home-link");
+if (brandHomeLink) {
+  brandHomeLink.addEventListener("click", (e) => {
+    e.preventDefault();
+    const libBtn = document.getElementById("tab-btn-library");
+    if (libBtn) libBtn.click();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+}
+
 document.querySelectorAll(".nav-item").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".nav-item").forEach((b) => {
