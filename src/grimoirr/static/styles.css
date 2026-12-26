@@ -372,7 +372,15 @@ dialog.confirm-modal::backdrop {
   background: var(--accent);
 }
 
-.series-card { display: flex; flex-direction: column; gap: 0.75rem; }
+.series-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.series-card:hover { border-color: rgba(103, 71, 230, 0.55); }
+.series-card .icon-actions, .series-card .card-drawer { cursor: default; }
 .series-top { display: flex; gap: 0.85rem; align-items: stretch; min-width: 0; }
 .cover-box {
   position: relative;
