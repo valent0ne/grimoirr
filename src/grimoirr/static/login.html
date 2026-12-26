@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in — Grimoirr</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body class="login-body">
+    <main class="login-shell">
+      <div class="card login-card">
+        <div class="brand login-brand">
+          <span class="logo" aria-hidden="true">G</span>
+          <div>
+            <h1>Grimoirr</h1>
+            <p class="subtitle">Volume-first comics &amp; manga automation</p>
+          </div>
+        </div>
+        <div id="login-error" class="login-error hidden" role="alert"></div>
+        <form id="login-form">
+          <label>Username
+            <input id="login-username" name="username" autocomplete="username" required autofocus />
+          </label>
+          <label>Password
+            <input id="login-password" name="password" type="password" autocomplete="current-password" required />
+          </label>
+          <button type="submit" id="login-submit" class="btn primary login-submit">Sign In</button>
+        </form>
+      </div>
+    </main>
+    <script>
+      const form = document.getElementById("login-form");
+      const errEl = document.getElementById("login-error");
+      const btn = document.getElementById("login-submit");
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        errEl.classList.add("hidden");
+        btn.disabled = true;
+        try {
+          const resp = await fetch("/api/v1/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              username: document.getElementById("login-username").value,
+              password: document.getElementById("login-password").value,
+            }),
+          });
+          if (!resp.ok) {
+            let msg = "Invalid username or password.";
+            try {
+              const data = await resp.json();
+              if (data && data.detail) msg = data.detail;
+            } catch {}
+            errEl.textContent = msg;
+            errEl.classList.remove("hidden");
+            btn.disabled = false;
+            return;
+          }
+          window.location.href = "/";
+        } catch {
+          errEl.textContent = "Could not reach Grimoirr. Please try again.";
+          errEl.classList.remove("hidden");
+          btn.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>
