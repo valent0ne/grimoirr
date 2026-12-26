@@ -2,7 +2,7 @@
 
 import json
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -195,16 +195,35 @@ class GrimoirrRepository:
 
     def list_series(self, media_type: MediaType | None = None) -> list[SeriesResponse]:
         with self._session_factory() as session:
-            stmt = select(SeriesTable).order_by(SeriesTable.title)
+            vol_count = func.count(OwnedVolumeTable.id).label("owned_volumes")
+            stmt = (
+                select(SeriesTable, vol_count)
+                .outerjoin(OwnedVolumeTable, OwnedVolumeTable.series_id == SeriesTable.id)
+                .group_by(SeriesTable.id)
+                .order_by(SeriesTable.title)
+            )
             if media_type is not None:
                 stmt = stmt.where(SeriesTable.media_type == media_type.value)
-            rows = session.scalars(stmt).all()
-            return [SeriesResponse.model_validate(row) for row in rows]
+            results: list[SeriesResponse] = []
+            for row, count in session.execute(stmt).all():
+                item = SeriesResponse.model_validate(row)
+                item.owned_volumes = int(count or 0)
+                results.append(item)
+            return results
 
     def get_series(self, series_id: int) -> SeriesResponse | None:
         with self._session_factory() as session:
             row = session.get(SeriesTable, series_id)
-            return SeriesResponse.model_validate(row) if row is not None else None
+            if row is None:
+                return None
+            count = session.scalar(
+                select(func.count(OwnedVolumeTable.id)).where(
+                    OwnedVolumeTable.series_id == series_id
+                )
+            )
+            item = SeriesResponse.model_validate(row)
+            item.owned_volumes = int(count or 0)
+            return item
 
     def delete_series(self, series_id: int) -> bool:
         with self._session_factory() as session:
@@ -240,6 +259,8 @@ class GrimoirrRepository:
             values["profile_id"] = patch.profile_id
         if patch.total_volumes is not None:
             values["total_volumes"] = patch.total_volumes
+        if patch.folder_name is not None:
+            values["folder_name"] = sanitize_folder_name(patch.folder_name)
         with self._session_factory() as session:
             if values:
                 res = session.execute(
@@ -248,8 +269,7 @@ class GrimoirrRepository:
                 if (res.rowcount or 0) == 0:
                     return None
                 session.commit()
-            row = session.get(SeriesTable, series_id)
-            return SeriesResponse.model_validate(row) if row is not None else None
+        return self.get_series(series_id)
 
     def add_owned_volume(self, volume: OwnedVolume) -> OwnedVolume:
         with self._session_factory() as session:
@@ -363,9 +383,14 @@ class GrimoirrRepository:
     def list_import_history(self, limit: int = 100) -> list[ImportHistoryEntry]:
         with self._session_factory() as session:
             stmt = (
-                select(ImportHistoryTable)
+                select(ImportHistoryTable, SeriesTable.title)
+                .outerjoin(SeriesTable, SeriesTable.id == ImportHistoryTable.series_id)
                 .order_by(ImportHistoryTable.imported_at.desc())
                 .limit(limit)
             )
-            rows = session.scalars(stmt).all()
-            return [ImportHistoryEntry.model_validate(row) for row in rows]
+            results: list[ImportHistoryEntry] = []
+            for row, series_title in session.execute(stmt).all():
+                entry = ImportHistoryEntry.model_validate(row)
+                entry.series_title = series_title
+                results.append(entry)
+            return results

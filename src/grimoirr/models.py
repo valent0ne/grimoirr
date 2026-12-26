@@ -191,6 +191,7 @@ class ImportHistoryEntry(BaseModel):
 
     id: int
     series_id: int
+    series_title: str | None = None
     filename: str
     size_bytes: int
     score: int
@@ -252,6 +253,17 @@ class SeriesUpdate(BaseModel):
     status: SeriesStatus | None = None
     profile_id: str | None = None
     total_volumes: int | None = Field(default=None, ge=1)
+    folder_name: str | None = None
+
+    @field_validator("folder_name")
+    @classmethod
+    def _validate_folder_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = sanitize_folder_name(value)
+        if len(cleaned.encode("utf-8")) > 255:
+            raise ValueError("Folder name exceeds 255 UTF-8 bytes.")
+        return cleaned
 
 
 class SeriesResponse(BaseModel):
@@ -266,6 +278,7 @@ class SeriesResponse(BaseModel):
     external_provider: str | None = None
     external_id: str | None = None
     total_volumes: int | None = Field(default=None, ge=1)
+    owned_volumes: int = 0
     status: SeriesStatus
     folder_name: str
     created_at: datetime

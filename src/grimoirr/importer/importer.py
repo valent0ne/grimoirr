@@ -222,6 +222,13 @@ class ArchiveImporter:
                     report.rejected_files.append((repr(info.filename), "invalid member filename"))
                     continue
                 dst_file = dest_dir / filename
+                if (
+                    dst_file.is_file()
+                    and info.file_size > 0
+                    and dst_file.stat().st_size == info.file_size
+                ):
+                    report.skipped_files.append(filename)
+                    continue
                 tmp_path: Path | None = None
                 member_written = 0
                 try:

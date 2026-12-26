@@ -5,9 +5,13 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 
+from grimoirr import __version__
 from grimoirr.adapters.anilist import AniListClient
 from grimoirr.adapters.comicvine import ComicVineClient
+from grimoirr.adapters.komga import KomgaClient
 from grimoirr.adapters.prowlarr import ProwlarrClient
+from grimoirr.adapters.sabnzbd import SabnzbdClient
+from grimoirr.adapters.transmission import TransmissionClient
 from grimoirr.config import GrimoirrSettings
 from grimoirr.db import GrimoirrRepository
 from grimoirr.models import (
@@ -23,6 +27,7 @@ from grimoirr.models import (
     ScoredRelease,
     SeriesCreate,
     SeriesResponse,
+    SeriesStatus,
     SeriesUpdate,
 )
 from grimoirr.scheduler import AutomationScheduler, SchedulerStatus
@@ -32,11 +37,75 @@ from grimoirr.sync.komga_sync import KomgaSyncService
 
 router = APIRouter(prefix="/api/v1")
 _scorer = QualityScorer()
+_ARCHIVE_SUFFIXES = frozenset({".cbz", ".cbr", ".pdf"})
+_IGNORED_LIBRARY_DIRS = frozenset({"covers", "@eadir", "kfx"})
 
 
 class ScoringPreviewRequest(BaseModel):
     profile_id: str
     candidates: list[ReleaseCandidate]
+    expected_title: str | None = None
+
+
+class PathStatus(BaseModel):
+    name: str
+    path: str
+    exists: bool
+
+
+class SystemStatusResponse(BaseModel):
+    version: str
+    integrations: dict[str, bool]
+    paths: list[PathStatus]
+    scheduler: SchedulerStatus
+
+
+class DownloadQueueItem(BaseModel):
+    client: str
+    id: str
+    name: str
+    status: str
+    progress_pct: float = 0.0
+    size: str = ""
+    rate_bps: int = 0
+    peers: int | None = None
+    fail_message: str | None = None
+    category_or_labels: str = ""
+    is_history: bool = False
+
+
+class DownloadsResponse(BaseModel):
+    items: list[DownloadQueueItem] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+
+
+class DiscoveredFolder(BaseModel):
+    folder_name: str
+    media_type: MediaType
+    archive_count: int
+
+
+class LibraryImportItem(BaseModel):
+    folder_name: str = Field(min_length=1, max_length=255)
+    media_type: MediaType
+    profile_id: str
+    status: SeriesStatus = SeriesStatus.COMPLETE
+
+
+class LibraryImportRequest(BaseModel):
+    items: list[LibraryImportItem]
+
+
+class LibraryImportResponse(BaseModel):
+    added: list[str] = Field(default_factory=list)
+    skipped: list[str] = Field(default_factory=list)
+    volumes_added: int = 0
+
+
+class ScanAllResponse(BaseModel):
+    series_scanned: int
+    files_discovered: int
+    files_added: int
 
 
 class GrabRequest(BaseModel):
@@ -216,7 +285,13 @@ def update_series(request: Request, series_id: int, payload: SeriesUpdate) -> Se
                     f"not {existing.media_type.value}"
                 ),
             )
-    updated = repo.update_series(series_id, payload)
+    try:
+        updated = repo.update_series(series_id, payload)
+    except IntegrityError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A series with that folder already exists for this media type.",
+        ) from None
     assert updated is not None
     return updated
 
@@ -333,6 +408,7 @@ async def grab_release(request: Request, series_id: int, payload: GrabRequest) -
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Prowlarr grab failed: {exc}",
         ) from None
+    repo.update_series_status(series_id, SeriesStatus.DOWNLOADING)
     return {"status": "grabbed"}
 
 
@@ -381,6 +457,307 @@ async def run_scheduler_job(request: Request, job: str) -> dict[str, object]:
         ) from None
 
 
+@router.get("/system/status", response_model=SystemStatusResponse)
+def system_status(request: Request) -> SystemStatusResponse:
+    cfg = _settings(request)
+    return SystemStatusResponse(
+        version=__version__,
+        integrations={
+            "prowlarr": bool(cfg.prowlarr_url and cfg.prowlarr_api_key),
+            "sabnzbd": bool(cfg.sabnzbd_url and cfg.sabnzbd_api_key),
+            "transmission": bool(cfg.transmission_url),
+            "komga": bool(cfg.komga_url and cfg.komga_api_key),
+            "anilist": bool(cfg.anilist_token),
+            "comicvine": bool(cfg.comicvine_api_key),
+            "telegram": bool(cfg.telegram_bot_token and cfg.telegram_chat_id),
+        },
+        paths=[
+            PathStatus(name="db_path", path=str(cfg.db_path), exists=cfg.db_path.exists()),
+            PathStatus(
+                name="comics_root",
+                path=str(cfg.comics_root),
+                exists=cfg.comics_root.is_dir(),
+            ),
+            PathStatus(
+                name="manga_root",
+                path=str(cfg.manga_root),
+                exists=cfg.manga_root.is_dir(),
+            ),
+            PathStatus(
+                name="sabnzbd_download_dir",
+                path=str(cfg.sabnzbd_download_dir),
+                exists=cfg.sabnzbd_download_dir.is_dir(),
+            ),
+            PathStatus(
+                name="transmission_download_dir",
+                path=str(cfg.transmission_download_dir),
+                exists=cfg.transmission_download_dir.is_dir(),
+            ),
+        ],
+        scheduler=_scheduler(request).status(),
+    )
+
+
+@router.get("/downloads", response_model=DownloadsResponse)
+async def list_downloads(request: Request) -> DownloadsResponse:
+    cfg = _settings(request)
+    items: list[DownloadQueueItem] = []
+    errors: list[str] = []
+
+    if cfg.sabnzbd_url and cfg.sabnzbd_api_key:
+        sab = SabnzbdClient(
+            cfg.sabnzbd_url,
+            cfg.sabnzbd_api_key.get_secret_value(),
+            verify_ssl=cfg.sabnzbd_verify_ssl,
+        )
+        try:
+            for q in await sab.get_queue():
+                items.append(
+                    DownloadQueueItem(
+                        client="sabnzbd",
+                        id=q.nzo_id,
+                        name=q.name,
+                        status=q.status,
+                        progress_pct=float(q.percentage),
+                        size=q.size,
+                        category_or_labels=q.category or "",
+                    )
+                )
+            for h in await sab.get_history(limit=15):
+                if h.status.lower() in {"failed", "aborted"}:
+                    items.append(
+                        DownloadQueueItem(
+                            client="sabnzbd",
+                            id=h.nzo_id,
+                            name=h.name,
+                            status=h.status,
+                            progress_pct=0.0,
+                            size=h.size,
+                            fail_message=h.fail_message,
+                            category_or_labels=h.category or "",
+                            is_history=True,
+                        )
+                    )
+        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+            errors.append(f"sabnzbd: {exc}")
+
+    if cfg.transmission_url:
+        tx = TransmissionClient(
+            cfg.transmission_url,
+            username=cfg.transmission_username,
+            password=(
+                cfg.transmission_password.get_secret_value()
+                if cfg.transmission_password
+                else None
+            ),
+        )
+        tx_status_map = {
+            0: "Paused",
+            1: "Check Wait",
+            2: "Checking",
+            3: "Queued",
+            4: "Downloading",
+            5: "Seed Wait",
+            6: "Seeding",
+        }
+        try:
+            for t in await tx.list_torrents():
+                label = tx_status_map.get(t.status, "Unknown") if t.status is not None else "Active"
+                size_str = f"{t.total_size / 1e9:.2f} GB" if t.total_size >= 1e9 else (
+                    f"{t.total_size / 1e6:.1f} MB"
+                )
+                items.append(
+                    DownloadQueueItem(
+                        client="transmission",
+                        id=str(t.id),
+                        name=t.name,
+                        status=label,
+                        progress_pct=round(t.percent_done * 100.0, 1),
+                        size=size_str,
+                        rate_bps=t.rate_download,
+                        peers=t.peers_sending,
+                        category_or_labels=",".join(t.labels),
+                    )
+                )
+        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+            errors.append(f"transmission: {exc}")
+
+    return DownloadsResponse(items=items, errors=errors)
+
+
+@router.delete("/downloads/{client}/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_download(
+    request: Request,
+    client: str,
+    item_id: str,
+    history: bool = False,
+    delete_data: bool = True,
+) -> None:
+    cfg = _settings(request)
+    try:
+        if client == "sabnzbd":
+            if not cfg.sabnzbd_url or not cfg.sabnzbd_api_key:
+                raise HTTPException(status_code=503, detail="SABnzbd is not configured.")
+            sab = SabnzbdClient(
+                cfg.sabnzbd_url,
+                cfg.sabnzbd_api_key.get_secret_value(),
+                verify_ssl=cfg.sabnzbd_verify_ssl,
+            )
+            await sab.delete_item(item_id, history=history)
+            return
+        if client == "transmission":
+            if not cfg.transmission_url:
+                raise HTTPException(status_code=503, detail="Transmission is not configured.")
+            try:
+                tid = int(item_id)
+            except ValueError:
+                raise HTTPException(status_code=422, detail="Invalid torrent ID.") from None
+            tx = TransmissionClient(
+                cfg.transmission_url,
+                username=cfg.transmission_username,
+                password=(
+                    cfg.transmission_password.get_secret_value()
+                    if cfg.transmission_password
+                    else None
+                ),
+            )
+            await tx.remove_torrents([tid], delete_local_data=delete_data)
+            return
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"Delete failed: {exc}") from None
+    raise HTTPException(status_code=400, detail=f"Unknown download client: {client}")
+
+
+@router.get("/library/discover", response_model=list[DiscoveredFolder])
+def discover_library(request: Request) -> list[DiscoveredFolder]:
+    cfg = _settings(request)
+    repo = _repo(request)
+    existing = {(s.media_type, s.folder_name) for s in repo.list_series()}
+    discovered: list[DiscoveredFolder] = []
+    for media_type, root in (
+        (MediaType.COMICS, cfg.comics_root),
+        (MediaType.MANGA, cfg.manga_root),
+    ):
+        if not root.is_dir():
+            continue
+        for entry in sorted(root.iterdir()):
+            if (
+                entry.is_symlink()
+                or not entry.is_dir()
+                or entry.name.lower() in _IGNORED_LIBRARY_DIRS
+            ):
+                continue
+            if (media_type, entry.name) in existing:
+                continue
+            count = sum(
+                1
+                for child in entry.iterdir()
+                if not child.is_symlink()
+                and child.is_file()
+                and child.suffix.lower() in _ARCHIVE_SUFFIXES
+            )
+            discovered.append(
+                DiscoveredFolder(
+                    folder_name=entry.name,
+                    media_type=media_type,
+                    archive_count=count,
+                )
+            )
+    return discovered
+
+
+@router.post("/library/import", response_model=LibraryImportResponse)
+def import_library_folders(
+    request: Request, payload: LibraryImportRequest
+) -> LibraryImportResponse:
+    repo = _repo(request)
+    cfg = _settings(request)
+    scanner = KomgaSyncService(repo, cfg.comics_root, cfg.manga_root)
+    added: list[str] = []
+    skipped: list[str] = []
+    volumes_added = 0
+    for item in payload.items:
+        profile = repo.get_profile(item.profile_id)
+        if profile is None or profile.media_type != item.media_type:
+            skipped.append(item.folder_name)
+            continue
+        try:
+            series = repo.create_series(
+                SeriesCreate(
+                    title=item.folder_name,
+                    folder_name=item.folder_name,
+                    media_type=item.media_type,
+                    profile_id=item.profile_id,
+                    status=item.status,
+                )
+            )
+        except (IntegrityError, ValueError):
+            skipped.append(item.folder_name)
+            continue
+        added.append(series.title)
+        try:
+            scan_res = scanner.scan_series(series.id)
+            volumes_added += scan_res.added
+        except (ValueError, OSError):
+            pass
+    return LibraryImportResponse(added=added, skipped=skipped, volumes_added=volumes_added)
+
+
+@router.post("/library/scan-all", response_model=ScanAllResponse)
+def scan_all_series(request: Request) -> ScanAllResponse:
+    repo = _repo(request)
+    cfg = _settings(request)
+    scanner = KomgaSyncService(repo, cfg.comics_root, cfg.manga_root)
+    discovered = 0
+    added = 0
+    series_list = repo.list_series()
+    for series in series_list:
+        try:
+            res = scanner.scan_series(series.id)
+            discovered += res.discovered
+            added += res.added
+        except (ValueError, OSError):
+            continue
+    return ScanAllResponse(
+        series_scanned=len(series_list),
+        files_discovered=discovered,
+        files_added=added,
+    )
+
+
+@router.post("/komga/scan")
+async def trigger_komga_scan(
+    request: Request,
+    media_type: MediaType | None = None,
+) -> dict[str, object]:
+    cfg = _settings(request)
+    if not cfg.komga_url or not cfg.komga_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Komga is not configured.",
+        )
+    client = KomgaClient(cfg.komga_url, cfg.komga_api_key.get_secret_value())
+    try:
+        libs = await client.list_libraries()
+        scanned: list[str] = []
+        for lib in libs:
+            lname = lib.name.lower()
+            if media_type == MediaType.MANGA and "manga" not in lname:
+                continue
+            if media_type == MediaType.COMICS and "comic" not in lname:
+                continue
+            await client.scan_library(lib.id)
+            scanned.append(lib.name)
+        return {"scanned_libraries": scanned}
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Komga scan failed: {exc}",
+        ) from None
+
+
 @router.post("/scoring/preview", response_model=list[ScoredRelease])
 def preview_scoring(request: Request, payload: ScoringPreviewRequest) -> list[ScoredRelease]:
     profile = _repo(request).get_profile(payload.profile_id)
@@ -389,7 +766,11 @@ def preview_scoring(request: Request, payload: ScoringPreviewRequest) -> list[Sc
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Unknown quality profile: {payload.profile_id}",
         )
-    return _scorer.rank(payload.candidates, profile)
+    return _scorer.rank(
+        payload.candidates,
+        profile,
+        expected_title=payload.expected_title or None,
+    )
 
 
 @router.get("/series/{series_id}/volumes", response_model=list[OwnedVolume])

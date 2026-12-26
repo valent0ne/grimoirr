@@ -22,6 +22,7 @@
 
     <nav class="tabs" role="tablist" aria-label="Main sections">
       <button type="button" id="tab-btn-library" class="tab active" role="tab" aria-selected="true" aria-controls="tab-library" data-tab="library">Library &amp; Wanted</button>
+      <button type="button" id="tab-btn-system" class="tab" role="tab" aria-selected="false" aria-controls="tab-system" data-tab="system">Activity &amp; System</button>
       <button type="button" id="tab-btn-scoring" class="tab" role="tab" aria-selected="false" aria-controls="tab-scoring" data-tab="scoring">Scoring Preview</button>
       <button type="button" id="tab-btn-history" class="tab" role="tab" aria-selected="false" aria-controls="tab-history" data-tab="history">History &amp; Blocklist</button>
       <button type="button" id="tab-btn-profiles" class="tab" role="tab" aria-selected="false" aria-controls="tab-profiles" data-tab="profiles">Quality Profiles</button>
@@ -48,9 +49,60 @@
             <button type="button" class="chip" aria-pressed="false" data-filter="manga">Manga</button>
           </div>
           <div class="toolbar-actions">
-            <button type="button" id="sync-anilist-btn" class="btn">Sync AniList</button>
+            <button type="button" id="discover-btn" class="btn" aria-expanded="false" aria-controls="discover-panel">Import Library</button>
+            <button type="button" id="scan-all-btn" class="btn">Scan All</button>
+            <button type="button" id="toggle-anilist-btn" class="btn" aria-expanded="false" aria-controls="anilist-form">Sync AniList</button>
             <button type="button" id="toggle-add-btn" class="btn primary" aria-expanded="false" aria-controls="add-form">+ Add Series</button>
           </div>
+        </div>
+
+        <div class="library-controls">
+          <input id="series-search-input" type="search" placeholder="Filter by title or folder…" aria-label="Filter series by title or folder" />
+          <select id="series-status-filter" aria-label="Filter series by status">
+            <option value="all">All statuses</option>
+            <option value="wanted">wanted</option>
+            <option value="downloading">downloading</option>
+            <option value="complete">complete</option>
+            <option value="manual_required">manual_required</option>
+          </select>
+        </div>
+
+        <form id="anilist-form" class="card hidden">
+          <h3>Sync Wanted Manga from AniList</h3>
+          <div class="form-grid">
+            <label>Numeric AniList User ID
+              <input id="anilist-user-id" type="number" min="1" required placeholder="e.g. 123456" />
+            </label>
+          </div>
+          <p class="muted">Imports PLANNING and CURRENT manga idempotently without duplicating existing folders.</p>
+          <div class="form-actions">
+            <button type="submit" id="anilist-submit-btn" class="btn primary">Sync Now</button>
+            <button type="button" id="cancel-anilist-btn" class="btn">Cancel</button>
+          </div>
+        </form>
+
+        <div id="discover-panel" class="card hidden">
+          <div class="drawer-head">
+            <h3>Import Existing Library Folders</h3>
+            <button type="button" id="close-discover-btn" class="btn small">Close</button>
+          </div>
+          <div class="form-grid">
+            <label>Default Status
+              <select id="discover-status">
+                <option value="complete">complete</option>
+                <option value="wanted">wanted</option>
+                <option value="downloading">downloading</option>
+              </select>
+            </label>
+            <label>Comics Profile <select id="discover-comics-profile"></select></label>
+            <label>Manga Profile <select id="discover-manga-profile"></select></label>
+          </div>
+          <div class="form-actions">
+            <button type="button" id="discover-select-all-btn" class="btn small">Select All</button>
+            <button type="button" id="discover-clear-btn" class="btn small">Clear</button>
+            <button type="button" id="discover-import-btn" class="btn small primary">Import Selected</button>
+          </div>
+          <div id="discover-list" class="discover-list"></div>
         </div>
 
         <form id="add-form" class="card hidden">
@@ -68,8 +120,19 @@
             <label>Quality Profile
               <select id="series-profile"></select>
             </label>
+            <label>Initial Status
+              <select id="series-status">
+                <option value="wanted">wanted</option>
+                <option value="complete">complete</option>
+                <option value="downloading">downloading</option>
+                <option value="manual_required">manual_required</option>
+              </select>
+            </label>
             <label>Total Volumes (optional)
               <input id="series-vols" type="number" min="1" placeholder="e.g. 12" />
+            </label>
+            <label>Folder Name (optional)
+              <input id="series-folder" placeholder="Defaults to title" />
             </label>
           </div>
           <div class="form-actions">
@@ -83,13 +146,42 @@
         <div id="series-list" class="grid"></div>
       </section>
 
+      <section id="tab-system" class="panel" role="tabpanel" aria-labelledby="tab-btn-system">
+        <div class="panel-head">
+          <h2 class="section-title">Activity &amp; System Health</h2>
+          <div class="toolbar-actions">
+            <button type="button" id="komga-scan-btn" class="btn">Scan Komga Libraries</button>
+            <button type="button" id="refresh-system-btn" class="btn primary">Refresh</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Live Downloads (SABnzbd &amp; Transmission)</h3>
+          <div id="downloads-list" class="table-wrap"></div>
+        </div>
+
+        <div class="card">
+          <h3>Automation Scheduler Jobs</h3>
+          <div id="scheduler-jobs-list" class="table-wrap"></div>
+        </div>
+
+        <div class="card">
+          <h3>Integrations &amp; Storage Paths</h3>
+          <div id="integrations-list" class="status-grid"></div>
+          <div id="paths-list" class="table-wrap" style="margin-top: 0.9rem;"></div>
+        </div>
+      </section>
+
       <section id="tab-scoring" class="panel" role="tabpanel" aria-labelledby="tab-btn-scoring">
         <div class="card">
           <h3>Test Release Scoring</h3>
-          <p class="muted">Paste one release title per line to inspect parsed edition tiers, format scores, matched custom formats, and rejections.</p>
+          <p class="muted">Paste one release title per line to inspect parsed edition tiers, format scores, matched custom formats, title matching, and rejections.</p>
           <div class="form-grid">
             <label>Quality Profile
               <select id="score-profile"></select>
+            </label>
+            <label>Expected Title (optional)
+              <input id="score-expected-title" placeholder="e.g. Homunculus" />
             </label>
             <label>Protocol
               <select id="score-protocol">
@@ -153,11 +245,16 @@
                 <option value="off">off</option>
               </select>
             </label>
+            <label>Language <input id="np-lang" value="en" maxlength="8" /></label>
+            <label>Min Size (MB) <input id="np-min-size-mb" type="number" min="0" value="1" /></label>
             <label>Min Seeders <input id="np-seeders" type="number" min="0" value="1" /></label>
             <label>Usenet Bonus <input id="np-usenet" type="number" value="200" /></label>
             <label>Digital Bonus <input id="np-digital" type="number" value="150" /></label>
             <label class="checkbox-row"><input id="np-singles" type="checkbox" /> Allow Singles</label>
           </div>
+          <label>Custom Format Rules (JSON array: <code>[{"name":"hq","pattern":"remastered","score":100}]</code>)
+            <textarea id="np-custom-formats" rows="2" placeholder="[]">[]</textarea>
+          </label>
           <div class="form-actions">
             <button type="submit" class="btn primary">Create Profile</button>
             <button type="button" id="cancel-profile-btn" class="btn">Cancel</button>
