@@ -313,6 +313,9 @@ def test_api_v020_metadata_profiles_patch_and_scheduler(tmp_path: Path, monkeypa
                 "media_type": "comics",
                 "allow_singles": False,
                 "upgrade_mode": "notify",
+                "preferred_language": "it",
+                "min_size_bytes": 5_000_000,
+                "custom_formats": [{"name": "hq", "pattern": "remastered", "score": 50}],
             },
         )
         assert cp.status_code == 201
@@ -321,11 +324,17 @@ def test_api_v020_metadata_profiles_patch_and_scheduler(tmp_path: Path, monkeypa
             json={"id": "comics-custom", "name": "Dup", "media_type": "comics"},
         ).status_code == 409
 
+        # Partial PUT must preserve unset custom_formats / preferred_language / min_size_bytes
         up = client.put(
             "/api/v1/profiles/comics-custom",
             json={"name": "Comics Custom v2", "upgrade_mode": "auto", "min_seeders": 3},
         )
-        assert up.status_code == 200 and up.json()["name"] == "Comics Custom v2"
+        assert up.status_code == 200
+        up_json = up.json()
+        assert up_json["name"] == "Comics Custom v2"
+        assert up_json["preferred_language"] == "it"
+        assert up_json["min_size_bytes"] == 5_000_000
+        assert up_json["custom_formats"] == [{"name": "hq", "pattern": "remastered", "score": 50}]
 
         # Default profile cannot be deleted
         assert client.delete(f"/api/v1/profiles/{DEFAULT_COMICS_PROFILE_ID}").status_code == 409

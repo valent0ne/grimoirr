@@ -263,3 +263,16 @@ def test_live_scoring_regressions_par2_scrape_and_bare_singles() -> None:
     )
     assert res_unrel.accepted is False
     assert "title does not match series" in res_unrel.rejection_reasons
+
+    # 5. Non-ASCII expected title must match Unicode tokens, not bypass filter
+    cjk_bad = scorer.score(
+        ReleaseCandidate(
+            title="Random Comic Vol. 1 (2024).cbz",
+            protocol=ReleaseProtocol.USENET,
+            size_bytes=80_000_000,
+        ),
+        manga_profile,
+        expected_title="ベルセルク",
+    )
+    assert cjk_bad.accepted is False
+    assert "title does not match series" in cjk_bad.rejection_reasons

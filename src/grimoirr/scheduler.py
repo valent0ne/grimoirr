@@ -177,11 +177,12 @@ class AutomationScheduler:
         series_list = self._repo.list_series()
         imported_count = 0
         skipped_count = 0
+        errors: list[str] = []
         touched_types: set[MediaType] = set()
         touched_titles: dict[str, int] = {}
 
         if not series_list:
-            return {"imported": 0, "skipped": 0, "scanned_libraries": 0}
+            return {"imported": 0, "skipped": 0, "scanned_libraries": 0, "errors": []}
 
         importer = ArchiveImporter(
             self._repo,
@@ -196,82 +197,99 @@ class AutomationScheduler:
         # 1. SABnzbd completed items -> MOVE
         sab = sab_client or self._build_sab_client()
         if sab is not None:
-            history = await sab.get_history(limit=30)
-            for item in history:
-                if item.status.lower() != "completed":
-                    continue
-                if cfg.sabnzbd_category and item.category != cfg.sabnzbd_category:
-                    continue
-                series = _match_series_for_download(item.name, series_list)
-                if series is None:
-                    continue
-                src_path = _resolve_under(cfg.sabnzbd_download_dir, item.storage, item.name)
-                if src_path is None:
-                    continue
-                report = importer.import_path(series.id, src_path, mode=ImportMode.MOVE)
-                if report.imported_files:
-                    imported_count += len(report.imported_files)
-                    touched_types.add(series.media_type)
-                    touched_titles[series.title] = (
-                        touched_titles.get(series.title, 0) + len(report.imported_files)
-                    )
-                skipped_count += len(report.skipped_files)
+            try:
+                history = await sab.get_history(limit=30)
+                for item in history:
+                    if item.status.lower() != "completed":
+                        continue
+                    if cfg.sabnzbd_category and item.category != cfg.sabnzbd_category:
+                        continue
+                    series = _match_series_for_download(item.name, series_list)
+                    if series is None:
+                        continue
+                    src_path = _resolve_under(cfg.sabnzbd_download_dir, item.storage, item.name)
+                    if src_path is None:
+                        continue
+                    report = importer.import_path(series.id, src_path, mode=ImportMode.MOVE)
+                    if report.imported_files:
+                        imported_count += len(report.imported_files)
+                        touched_types.add(series.media_type)
+                        touched_titles[series.title] = (
+                            touched_titles.get(series.title, 0) + len(report.imported_files)
+                        )
+                    skipped_count += len(report.skipped_files)
+            except Exception as exc:
+                logger.exception("SABnzbd import sweep failed")
+                errors.append(f"sabnzbd: {exc}")
 
         # 2. Transmission completed torrents -> COPY (keeps seeding)
         tx = tx_client or self._build_tx_client()
         if tx is not None:
-            allowed_labels = {
-                lbl.strip() for lbl in cfg.transmission_labels.split(",") if lbl.strip()
-            }
-            torrents = await tx.list_torrents()
-            for torrent in torrents:
-                if torrent.percent_done < 1.0:
-                    continue
-                if allowed_labels and not allowed_labels.intersection(torrent.labels):
-                    continue
-                series = _match_series_for_download(torrent.name, series_list)
-                if series is None:
-                    continue
-                raw = (
-                    str(Path(torrent.download_dir) / torrent.name)
-                    if torrent.download_dir
-                    else None
-                )
-                src_path = _resolve_under(cfg.transmission_download_dir, raw, torrent.name)
-                if src_path is None:
-                    continue
-                report = importer.import_path(series.id, src_path, mode=ImportMode.COPY)
-                if report.imported_files:
-                    imported_count += len(report.imported_files)
-                    touched_types.add(series.media_type)
-                    touched_titles[series.title] = (
-                        touched_titles.get(series.title, 0) + len(report.imported_files)
+            try:
+                allowed_labels = {
+                    lbl.strip() for lbl in cfg.transmission_labels.split(",") if lbl.strip()
+                }
+                torrents = await tx.list_torrents()
+                for torrent in torrents:
+                    if torrent.percent_done < 1.0:
+                        continue
+                    if allowed_labels and not allowed_labels.intersection(torrent.labels):
+                        continue
+                    series = _match_series_for_download(torrent.name, series_list)
+                    if series is None:
+                        continue
+                    raw = (
+                        str(Path(torrent.download_dir) / torrent.name)
+                        if torrent.download_dir
+                        else None
                     )
-                skipped_count += len(report.skipped_files)
+                    src_path = _resolve_under(cfg.transmission_download_dir, raw, torrent.name)
+                    if src_path is None:
+                        continue
+                    report = importer.import_path(series.id, src_path, mode=ImportMode.COPY)
+                    if report.imported_files:
+                        imported_count += len(report.imported_files)
+                        touched_types.add(series.media_type)
+                        touched_titles[series.title] = (
+                            touched_titles.get(series.title, 0) + len(report.imported_files)
+                        )
+                    skipped_count += len(report.skipped_files)
+            except Exception as exc:
+                logger.exception("Transmission import sweep failed")
+                errors.append(f"transmission: {exc}")
 
         # 3. Trigger Komga library scan if anything was imported
         scanned_libraries = 0
         komga = komga_client or self._build_komga_client()
         if imported_count > 0 and komga is not None:
-            libs = await komga.list_libraries()
-            for lib in libs:
-                lname = lib.name.lower()
-                if (MediaType.MANGA in touched_types and "manga" in lname) or (
-                    MediaType.COMICS in touched_types and "comic" in lname
-                ):
-                    await komga.scan_library(lib.id)
-                    scanned_libraries += 1
+            try:
+                libs = await komga.list_libraries()
+                for lib in libs:
+                    lname = lib.name.lower()
+                    if (MediaType.MANGA in touched_types and "manga" in lname) or (
+                        MediaType.COMICS in touched_types and "comic" in lname
+                    ):
+                        await komga.scan_library(lib.id)
+                        scanned_libraries += 1
+            except Exception as exc:
+                logger.exception("Komga library scan failed")
+                errors.append(f"komga: {exc}")
 
         # 4. Notify Telegram if configured
         tg = notifier or self._build_telegram_notifier()
         if tg is not None:
             for title, count in touched_titles.items():
-                await tg.notify_imported(title, count)
+                try:
+                    await tg.notify_imported(title, count)
+                except Exception as exc:
+                    logger.exception("Telegram notification failed")
+                    errors.append(f"telegram: {exc}")
 
         return {
             "imported": imported_count,
             "skipped": skipped_count,
             "scanned_libraries": scanned_libraries,
+            "errors": errors,
         }
 
     async def run_watchdog_sweep(
@@ -292,15 +310,28 @@ class AutomationScheduler:
         )
         blocklisted: list[str] = []
         removed: list[str] = []
+        errors: list[str] = []
         sab = sab_client or self._build_sab_client()
         if sab is not None:
-            rep = await wd.sweep_sabnzbd(sab)
-            blocklisted.extend(rep.blocklisted_nzbs)
+            try:
+                rep = await wd.sweep_sabnzbd(sab)
+                blocklisted.extend(rep.blocklisted_nzbs)
+            except Exception as exc:
+                logger.exception("SABnzbd watchdog sweep failed")
+                errors.append(f"sabnzbd: {exc}")
         tx = tx_client or self._build_tx_client()
         if tx is not None:
-            rep = await wd.sweep_transmission(tx)
-            removed.extend(rep.removed_torrents)
-        return {"blocklisted_nzbs": blocklisted, "removed_torrents": removed}
+            try:
+                rep = await wd.sweep_transmission(tx)
+                removed.extend(rep.removed_torrents)
+            except Exception as exc:
+                logger.exception("Transmission watchdog sweep failed")
+                errors.append(f"transmission: {exc}")
+        return {
+            "blocklisted_nzbs": blocklisted,
+            "removed_torrents": removed,
+            "errors": errors,
+        }
 
     async def run_wanted_search(
         self,
@@ -314,41 +345,49 @@ class AutomationScheduler:
 
         wanted = [s for s in self._repo.list_series() if s.status == SeriesStatus.WANTED]
         grabbed: list[str] = []
+        errors: list[str] = []
         tg = notifier or self._build_telegram_notifier()
 
         for series in wanted:
-            profile = self._repo.get_profile(series.profile_id)
-            if profile is None:
-                continue
-            owned = self._repo.list_owned_volumes(series.id)
-            best_owned = max((v.score for v in owned), default=0)
-            candidates = await prowlarr.search(series.title)
-            ranked = self._scorer.rank(candidates, profile, expected_title=series.title)
-            pick = next(
-                (
-                    item
-                    for item in ranked
-                    if item.accepted
-                    and item.candidate.guid
-                    and item.candidate.indexer_id is not None
-                    and not self._repo.is_blocklisted(item.candidate.title, series_id=series.id)
-                    and (
-                        best_owned == 0
-                        or self._scorer.evaluate_upgrade(best_owned, item.score, profile)
-                        == UpgradeAction.UPGRADE
-                    )
-                ),
-                None,
-            )
-            if pick is None:
-                continue
-            await prowlarr.grab(pick.candidate)
-            self._repo.update_series_status(series.id, SeriesStatus.DOWNLOADING)
-            grabbed.append(pick.candidate.title)
-            if tg is not None:
-                await tg.notify_grabbed(series.title, pick.candidate.title, pick.score)
+            try:
+                profile = self._repo.get_profile(series.profile_id)
+                if profile is None:
+                    continue
+                owned = self._repo.list_owned_volumes(series.id)
+                best_owned = max((v.score for v in owned), default=0)
+                candidates = await prowlarr.search(series.title)
+                ranked = self._scorer.rank(candidates, profile, expected_title=series.title)
+                pick = next(
+                    (
+                        item
+                        for item in ranked
+                        if item.accepted
+                        and item.candidate.guid
+                        and item.candidate.indexer_id is not None
+                        and not self._repo.is_blocklisted(
+                            item.candidate.title, series_id=series.id
+                        )
+                        and (
+                            best_owned == 0
+                            or self._scorer.evaluate_upgrade(best_owned, item.score, profile)
+                            == UpgradeAction.UPGRADE
+                        )
+                    ),
+                    None,
+                )
+                if pick is None:
+                    continue
+                await prowlarr.grab(pick.candidate)
+                self._repo.update_series_status(series.id, SeriesStatus.DOWNLOADING)
+                grabbed.append(pick.candidate.title)
+                if tg is not None:
+                    with suppress(Exception):
+                        await tg.notify_grabbed(series.title, pick.candidate.title, pick.score)
+            except Exception as exc:
+                logger.exception("Wanted search failed for '%s'", series.title)
+                errors.append(f"{series.title}: {exc}")
 
-        return {"searched": len(wanted), "grabbed": grabbed}
+        return {"searched": len(wanted), "grabbed": grabbed, "errors": errors}
 
     def _build_sab_client(self) -> SabnzbdClient | None:
         cfg = self._settings
