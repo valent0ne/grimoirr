@@ -1,7 +1,7 @@
 """Transmission RPC async client with automatic 409 session-id handshake."""
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 SESSION_HEADER = "X-Transmission-Session-Id"
 
@@ -14,6 +14,9 @@ class TransmissionTorrent(BaseModel):
     peers_sending: int = 0
     rate_download: int = 0
     download_dir: str = ""
+    added_date: int | None = None
+    status: int = 0
+    labels: list[str] = Field(default_factory=list)
 
 
 class TransmissionClient:
@@ -27,7 +30,7 @@ class TransmissionClient:
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._rpc_url = rpc_url
-        self._auth = (username, password) if username and password is not None else None
+        self._auth = (username, password) if username is not None and password is not None else None
         self._client = client
         self._session_id: str = ""
 
@@ -41,6 +44,9 @@ class TransmissionClient:
                 "peersSendingToUs",
                 "rateDownload",
                 "downloadDir",
+                "addedDate",
+                "status",
+                "labels",
             ]
         }
         if ids is not None:
@@ -56,6 +62,9 @@ class TransmissionClient:
                 peers_sending=int(t.get("peersSendingToUs", 0)),
                 rate_download=int(t.get("rateDownload", 0)),
                 download_dir=str(t.get("downloadDir", "")),
+                added_date=int(t["addedDate"]) if t.get("addedDate") is not None else None,
+                status=int(t.get("status", 0)),
+                labels=[str(lbl) for lbl in (t.get("labels") or [])],
             )
             for t in raw
         ]
@@ -86,5 +95,8 @@ class TransmissionClient:
                 self._session_id = resp.headers.get(SESSION_HEADER, "")
                 continue
             resp.raise_for_status()
-            return resp.json()
+            data = resp.json()
+            if data.get("result") != "success":
+                raise RuntimeError(f"Transmission RPC error: {data.get('result')}")
+            return data
         raise RuntimeError("Transmission RPC session handshake failed after retry.")

@@ -4,18 +4,30 @@ import os
 import shutil
 import zipfile
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, Field
 
 from grimoirr.adapters.komga import KomgaClient
 from grimoirr.db import GrimoirrRepository
 from grimoirr.importer.validator import ArchiveValidator
-from grimoirr.models import ArchiveFormat, MediaType, OwnedVolume
+from grimoirr.models import (
+    ArchiveFormat,
+    MediaType,
+    OwnedVolume,
+    QualityProfile,
+    ReleaseCandidate,
+    ReleaseProtocol,
+    format_volume_label,
+)
+from grimoirr.scoring.engine import QualityScorer
 from grimoirr.scoring.parser import ReleaseParser
 
 _ARCHIVE_SUFFIXES = frozenset({".cbz", ".cbr", ".pdf"})
 _IGNORED_DIRS = frozenset({"covers", "@eadir"})
+_CHUNK_SIZE = 1024 * 1024
+_DEFAULT_MAX_MEMBER_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB
+_DEFAULT_MAX_TOTAL_BYTES = 20 * 1024 * 1024 * 1024  # 20 GiB
 
 
 class ImportMode(StrEnum):
@@ -44,16 +56,22 @@ class ArchiveImporter:
         *,
         validator: ArchiveValidator | None = None,
         parser: ReleaseParser | None = None,
+        scorer: QualityScorer | None = None,
         puid: int | None = None,
         pgid: int | None = None,
+        max_member_bytes: int = _DEFAULT_MAX_MEMBER_BYTES,
+        max_total_bytes: int = _DEFAULT_MAX_TOTAL_BYTES,
     ) -> None:
         self._repo = repo
         self._comics_root = comics_root
         self._manga_root = manga_root
         self._validator = validator or ArchiveValidator()
         self._parser = parser or ReleaseParser()
+        self._scorer = scorer or QualityScorer()
         self._puid = puid
         self._pgid = pgid
+        self._max_member_bytes = max_member_bytes
+        self._max_total_bytes = max_total_bytes
 
     def import_path(
         self,
@@ -61,16 +79,20 @@ class ArchiveImporter:
         source: Path,
         *,
         mode: ImportMode = ImportMode.COPY,
-        score: int = 0,
+        score: int | None = None,
     ) -> ImportReport:
         series = self._repo.get_series(series_id)
         if series is None:
             raise ValueError(f"Unknown series_id: {series_id}")
+        profile = self._repo.get_profile(series.profile_id)
 
         media_root = (
             self._comics_root if series.media_type == MediaType.COMICS else self._manga_root
         )
-        dest_dir = media_root / series.folder_name
+        root_resolved = media_root.resolve()
+        dest_dir = (media_root / series.folder_name).resolve()
+        if not dest_dir.is_relative_to(root_resolved) or dest_dir == root_resolved:
+            raise ValueError(f"Series folder escapes media root: {series.folder_name!r}")
         dest_dir.mkdir(parents=True, exist_ok=True)
 
         report = ImportReport(series_id=series_id, dest_dir=dest_dir)
@@ -78,8 +100,15 @@ class ArchiveImporter:
 
         for src_file in candidates:
             if self._is_wrapper_zip(src_file):
-                self._import_wrapper_zip(series_id, src_file, dest_dir, report, score=score)
-                if mode == ImportMode.MOVE:
+                imported_count, error_count = self._import_wrapper_zip(
+                    series_id,
+                    src_file,
+                    dest_dir,
+                    report,
+                    score=score,
+                    profile=profile,
+                )
+                if mode == ImportMode.MOVE and imported_count > 0 and error_count == 0:
                     src_file.unlink(missing_ok=True)
                 continue
 
@@ -88,21 +117,23 @@ class ArchiveImporter:
                 report.rejected_files.append((src_file.name, result.reason or "invalid"))
                 continue
 
-            dst_file = dest_dir / src_file.name
+            dst_name = (
+                f"{src_file.stem}.cbz"
+                if src_file.suffix.lower() == ".zip"
+                else src_file.name
+            )
+            dst_file = dest_dir / dst_name
             if dst_file.is_file() and dst_file.stat().st_size == result.size_bytes:
-                report.skipped_files.append(src_file.name)
+                report.skipped_files.append(dst_name)
                 if mode == ImportMode.MOVE:
                     src_file.unlink(missing_ok=True)
                 continue
 
-            if mode == ImportMode.MOVE:
-                shutil.move(str(src_file), str(dst_file))
-            else:
-                shutil.copy2(src_file, dst_file)
-
+            self._transfer_atomic(src_file, dst_file, mode=mode)
             self._apply_ownership(dst_file)
+            effective_score = self._resolve_score(dst_name, result.size_bytes, score, profile)
             self._record_import(
-                series_id, dst_file.name, result.archive_format, result.size_bytes, score
+                series_id, dst_file.name, result.archive_format, result.size_bytes, effective_score
             )
             report.imported_files.append(dst_file.name)
 
@@ -112,6 +143,23 @@ class ArchiveImporter:
     async def trigger_komga_scan(self, komga: KomgaClient, library_id: str) -> None:
         await komga.scan_library(library_id)
 
+    def _transfer_atomic(self, src_file: Path, dst_file: Path, *, mode: ImportMode) -> None:
+        if mode == ImportMode.MOVE:
+            try:
+                os.replace(src_file, dst_file)
+                return
+            except OSError:
+                pass
+        tmp_file = dst_file.parent / f".{dst_file.name}.grimoirr.tmp"
+        try:
+            shutil.copy2(src_file, tmp_file)
+            os.replace(tmp_file, dst_file)
+            if mode == ImportMode.MOVE:
+                src_file.unlink(missing_ok=True)
+        except Exception:
+            tmp_file.unlink(missing_ok=True)
+            raise
+
     def _import_wrapper_zip(
         self,
         series_id: int,
@@ -119,27 +167,96 @@ class ArchiveImporter:
         dest_dir: Path,
         report: ImportReport,
         *,
-        score: int,
-    ) -> None:
+        score: int | None,
+        profile: QualityProfile | None,
+    ) -> tuple[int, int]:
+        imported_count = 0
+        error_count = 0
+        total_written = 0
+
         with zipfile.ZipFile(zip_path) as zf:
             members = [
-                name for name in zf.namelist() if Path(name).suffix.lower() in {".cbz", ".cbr"}
+                name
+                for name in zf.namelist()
+                if PurePosixPath(name.replace("\\", "/")).suffix.lower() in {".cbz", ".cbr"}
             ]
             for member in sorted(members):
-                filename = Path(member).name
+                filename = PurePosixPath(member.replace("\\", "/")).name
+                if not filename or filename in {".", ".."}:
+                    error_count += 1
+                    report.rejected_files.append((member, "invalid member filename"))
+                    continue
                 dst_file = dest_dir / filename
-                with zf.open(member) as src, dst_file.open("wb") as dst:
-                    shutil.copyfileobj(src, dst)
-                result = self._validator.validate(dst_file)
+                tmp_file = dest_dir / f".{filename}.grimoirr.tmp"
+                member_written = 0
+                try:
+                    with zf.open(member) as src, tmp_file.open("wb") as dst:
+                        while chunk := src.read(_CHUNK_SIZE):
+                            member_written += len(chunk)
+                            total_written += len(chunk)
+                            if member_written > self._max_member_bytes:
+                                raise ValueError(f"member exceeds size limit: {filename}")
+                            if total_written > self._max_total_bytes:
+                                raise ValueError("wrapper zip exceeds total uncompressed size cap")
+                            dst.write(chunk)
+                except ValueError as exc:
+                    tmp_file.unlink(missing_ok=True)
+                    error_count += 1
+                    report.rejected_files.append((filename, str(exc)))
+                    continue
+                except Exception as exc:
+                    tmp_file.unlink(missing_ok=True)
+                    error_count += 1
+                    report.rejected_files.append((filename, f"extraction error: {exc}"))
+                    continue
+
+                result = self._validator.validate(tmp_file)
                 if not result.valid:
-                    dst_file.unlink(missing_ok=True)
+                    tmp_file.unlink(missing_ok=True)
+                    error_count += 1
                     report.rejected_files.append((filename, result.reason or "invalid"))
                     continue
+
+                if dst_file.is_file() and dst_file.stat().st_size == result.size_bytes:
+                    tmp_file.unlink(missing_ok=True)
+                    report.skipped_files.append(filename)
+                    continue
+
+                os.replace(tmp_file, dst_file)
                 self._apply_ownership(dst_file)
+                effective_score = self._resolve_score(filename, result.size_bytes, score, profile)
                 self._record_import(
-                    series_id, dst_file.name, result.archive_format, result.size_bytes, score
+                    series_id,
+                    dst_file.name,
+                    result.archive_format,
+                    result.size_bytes,
+                    effective_score,
                 )
                 report.imported_files.append(dst_file.name)
+                imported_count += 1
+
+        return imported_count, error_count
+
+    def _resolve_score(
+        self,
+        filename: str,
+        size_bytes: int,
+        score: int | None,
+        profile: QualityProfile | None,
+    ) -> int:
+        if score is not None:
+            return score
+        if profile is None:
+            return 0
+        scored = self._scorer.score(
+            ReleaseCandidate(
+                title=filename,
+                protocol=ReleaseProtocol.DDL,
+                size_bytes=size_bytes,
+            ),
+            profile,
+        )
+        return scored.score
 
     def _record_import(
         self,
@@ -150,19 +267,11 @@ class ArchiveImporter:
         score: int,
     ) -> None:
         parsed = self._parser.parse(filename)
-        label = (
-            f"v{parsed.volumes[0]:02d}"
-            if len(parsed.volumes) == 1
-            else (
-                f"v{parsed.volumes[0]:02d}-v{parsed.volumes[-1]:02d}"
-                if len(parsed.volumes) > 1
-                else Path(filename).stem
-            )
-        )
+        label = format_volume_label(parsed.volumes, filename)
         self._repo.add_owned_volume(
             OwnedVolume(
                 series_id=series_id,
-                volume_label=label[:80],
+                volume_label=label,
                 filename=filename,
                 archive_format=archive_format,
                 edition_tier=parsed.edition_tier,
@@ -182,13 +291,17 @@ class ArchiveImporter:
 
     @staticmethod
     def _collect_archives(source: Path) -> list[Path]:
+        if source.is_symlink():
+            return []
         if source.is_file():
             return [source] if source.suffix.lower() in _ARCHIVE_SUFFIXES | {".zip"} else []
         found: list[Path] = []
-        for root, dirs, files in os.walk(source):
+        for root, dirs, files in os.walk(source, followlinks=False):
             dirs[:] = sorted(d for d in dirs if d.lower() not in _IGNORED_DIRS)
             for fname in sorted(files):
                 fpath = Path(root) / fname
+                if fpath.is_symlink():
+                    continue
                 if fpath.suffix.lower() in _ARCHIVE_SUFFIXES | {".zip"}:
                     found.append(fpath)
         return found
@@ -199,6 +312,9 @@ class ArchiveImporter:
             return False
         try:
             with zipfile.ZipFile(path) as zf:
-                return any(Path(name).suffix.lower() in {".cbz", ".cbr"} for name in zf.namelist())
+                return any(
+                    PurePosixPath(name.replace("\\", "/")).suffix.lower() in {".cbz", ".cbr"}
+                    for name in zf.namelist()
+                )
         except zipfile.BadZipFile:
             return False

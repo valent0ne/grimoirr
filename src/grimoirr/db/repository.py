@@ -23,6 +23,7 @@ from grimoirr.models import (
     SeriesCreate,
     SeriesResponse,
     UpgradeMode,
+    sanitize_folder_name,
 )
 
 DEFAULT_COMICS_PROFILE_ID = "comics-collected-default"
@@ -116,7 +117,7 @@ class GrimoirrRepository:
             return _row_to_profile(row) if row is not None else None
 
     def create_series(self, payload: SeriesCreate) -> SeriesResponse:
-        folder = payload.folder_name or payload.title.strip()
+        folder = sanitize_folder_name(payload.folder_name or payload.title)
         with self._session_factory() as session:
             row = SeriesTable(
                 title=payload.title.strip(),
@@ -155,8 +156,31 @@ class GrimoirrRepository:
             session.commit()
             return True
 
+    def update_series_total_volumes(self, series_id: int, total_volumes: int | None) -> bool:
+        with self._session_factory() as session:
+            row = session.get(SeriesTable, series_id)
+            if row is None:
+                return False
+            row.total_volumes = total_volumes
+            session.commit()
+            return True
+
     def add_owned_volume(self, volume: OwnedVolume) -> OwnedVolume:
         with self._session_factory() as session:
+            stmt = select(OwnedVolumeTable).where(
+                OwnedVolumeTable.series_id == volume.series_id,
+                OwnedVolumeTable.filename == volume.filename,
+            )
+            existing = session.scalars(stmt).first()
+            if existing is not None:
+                existing.volume_label = volume.volume_label
+                existing.archive_format = volume.archive_format.value
+                existing.edition_tier = volume.edition_tier.value
+                existing.score = volume.score
+                existing.size_bytes = volume.size_bytes
+                session.commit()
+                session.refresh(existing)
+                return OwnedVolume.model_validate(existing)
             row = OwnedVolumeTable(
                 series_id=volume.series_id,
                 volume_label=volume.volume_label,
@@ -178,7 +202,18 @@ class GrimoirrRepository:
                 stmt = stmt.where(
                     (BlocklistTable.series_id == series_id) | (BlocklistTable.series_id.is_(None))
                 )
+            else:
+                stmt = stmt.where(BlocklistTable.series_id.is_(None))
             return session.scalars(stmt).first() is not None
+
+    def delete_blocklist_entry(self, entry_id: int) -> bool:
+        with self._session_factory() as session:
+            row = session.get(BlocklistTable, entry_id)
+            if row is None:
+                return False
+            session.delete(row)
+            session.commit()
+            return True
 
     def add_blocklist_entry(
         self,

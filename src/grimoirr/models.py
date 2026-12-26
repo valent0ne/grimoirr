@@ -1,9 +1,30 @@
 """Typed domain enums and Pydantic models for Grimoirr."""
 
+import re
 from datetime import datetime
 from enum import StrEnum
+from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def sanitize_folder_name(name: str) -> str:
+    """Sanitize a series folder name to prevent path traversal."""
+    cleaned = name.strip().replace("/", "_").replace("\\", "_").replace("\x00", "")
+    if not cleaned or cleaned in {".", ".."}:
+        raise ValueError(f"Invalid folder name: {name!r}")
+    return cleaned
+
+
+def format_volume_label(volumes: list[int], filename: str) -> str:
+    """Format a compact volume label from parsed volume numbers or filename stem."""
+    if len(volumes) == 1:
+        label = f"v{volumes[0]:02d}"
+    elif len(volumes) > 1:
+        label = f"v{volumes[0]:02d}-v{volumes[-1]:02d}"
+    else:
+        label = Path(filename).stem
+    return label[:80]
 
 
 class MediaType(StrEnum):
@@ -57,6 +78,15 @@ class CustomFormatRule(BaseModel):
     name: str
     pattern: str
     score: int
+
+    @field_validator("pattern")
+    @classmethod
+    def _validate_regex(cls, value: str) -> str:
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"Invalid regex pattern {value!r}: {exc}") from exc
+        return value
 
 
 class QualityProfile(BaseModel):
@@ -178,6 +208,21 @@ class SeriesCreate(BaseModel):
     total_volumes: int | None = None
     status: SeriesStatus = SeriesStatus.WANTED
     folder_name: str | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _validate_title(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Series title must not be blank.")
+        return stripped
+
+    @field_validator("folder_name")
+    @classmethod
+    def _validate_folder_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return sanitize_folder_name(value)
 
 
 class SeriesResponse(BaseModel):

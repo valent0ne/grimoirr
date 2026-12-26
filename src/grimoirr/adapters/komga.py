@@ -1,5 +1,7 @@
 """Komga async REST API client."""
 
+from urllib.parse import quote
+
 import httpx
 from pydantic import BaseModel
 
@@ -58,7 +60,8 @@ class KomgaClient:
         ]
 
     async def scan_library(self, library_id: str) -> None:
-        url = f"{self._base_url}/api/v1/libraries/{library_id}/scan"
+        encoded_id = quote(library_id, safe="")
+        url = f"{self._base_url}/api/v1/libraries/{encoded_id}/scan"
         if self._client is not None:
             resp = await self._client.post(url, headers=self._headers)
             resp.raise_for_status()

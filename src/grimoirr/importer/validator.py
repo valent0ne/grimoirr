@@ -1,6 +1,7 @@
 """Magic-byte and integrity validation for comic and manga archives."""
 
 import zipfile
+import zlib
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -8,8 +9,9 @@ from pydantic import BaseModel
 from grimoirr.models import ArchiveFormat
 
 _ZIP_MAGIC = b"PK\x03\x04"
-_RAR_MAGIC = b"Rar!"
-_PDF_MAGIC = b"%PDF"
+_RAR4_MAGIC = b"Rar!\x1a\x07\x00"
+_RAR5_MAGIC = b"Rar!\x1a\x07\x01\x00"
+_PDF_MAGIC = b"%PDF-"
 
 
 class ValidationResult(BaseModel):
@@ -23,7 +25,7 @@ class ValidationResult(BaseModel):
 
 
 class ArchiveValidator:
-    """Validates archive magic bytes, minimum file size, and optional ZIP integrity."""
+    """Validates archive magic bytes, minimum file size, and ZIP integrity."""
 
     def __init__(self, min_size_bytes: int = 1_000_000, *, verify_zip_crc: bool = False) -> None:
         self._min_size_bytes = min_size_bytes
@@ -46,26 +48,51 @@ class ArchiveValidator:
             header = fh.read(8)
 
         if header.startswith(_ZIP_MAGIC):
-            if self._verify_zip_crc:
-                try:
-                    with zipfile.ZipFile(path) as zf:
-                        bad = zf.testzip()
-                    if bad is not None:
+            try:
+                with zipfile.ZipFile(path) as zf:
+                    infos = zf.infolist()
+                    if not infos:
                         return ValidationResult(
                             path=path,
                             valid=False,
                             archive_format=ArchiveFormat.CBZ,
                             size_bytes=size_bytes,
-                            reason=f"corrupt zip member: {bad}",
+                            reason="empty zip archive",
                         )
-                except zipfile.BadZipFile:
-                    return ValidationResult(
-                        path=path,
-                        valid=False,
-                        archive_format=ArchiveFormat.CBZ,
-                        size_bytes=size_bytes,
-                        reason="invalid zip archive",
-                    )
+                    for info in infos:
+                        if info.flag_bits & 0x1:
+                            return ValidationResult(
+                                path=path,
+                                valid=False,
+                                archive_format=ArchiveFormat.CBZ,
+                                size_bytes=size_bytes,
+                                reason=f"encrypted zip member: {info.filename}",
+                            )
+                    if self._verify_zip_crc:
+                        bad = zf.testzip()
+                        if bad is not None:
+                            return ValidationResult(
+                                path=path,
+                                valid=False,
+                                archive_format=ArchiveFormat.CBZ,
+                                size_bytes=size_bytes,
+                                reason=f"corrupt zip member: {bad}",
+                            )
+            except (
+                zipfile.BadZipFile,
+                zipfile.LargeZipFile,
+                RuntimeError,
+                zlib.error,
+                EOFError,
+                OSError,
+            ):
+                return ValidationResult(
+                    path=path,
+                    valid=False,
+                    archive_format=ArchiveFormat.CBZ,
+                    size_bytes=size_bytes,
+                    reason="invalid zip archive",
+                )
             return ValidationResult(
                 path=path,
                 valid=True,
@@ -73,7 +100,7 @@ class ArchiveValidator:
                 size_bytes=size_bytes,
             )
 
-        if header.startswith(_RAR_MAGIC):
+        if header.startswith(_RAR4_MAGIC) or header.startswith(_RAR5_MAGIC):
             return ValidationResult(
                 path=path,
                 valid=True,
@@ -82,6 +109,18 @@ class ArchiveValidator:
             )
 
         if header.startswith(_PDF_MAGIC):
+            with path.open("rb") as fh:
+                seek_pos = max(0, size_bytes - 1024)
+                fh.seek(seek_pos)
+                tail = fh.read()
+            if b"%%EOF" not in tail:
+                return ValidationResult(
+                    path=path,
+                    valid=False,
+                    archive_format=ArchiveFormat.PDF,
+                    size_bytes=size_bytes,
+                    reason="truncated pdf archive (missing %%EOF)",
+                )
             return ValidationResult(
                 path=path,
                 valid=True,

@@ -118,3 +118,75 @@ def test_watchdog_removes_stalled_zero_seed_torrents(tmp_path: Path) -> None:
     asyncio.run(run())
     assert removed_ids == [10]
     assert repo.is_blocklisted("Dead Torrent") is True
+
+
+def test_watchdog_skips_paused_unscoped_and_unknown_age_torrents(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    removed_ids: list[int] = []
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+    old_epoch = int((now - timedelta(hours=5)).timestamp())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("X-Transmission-Session-Id") != "s1":
+            return httpx.Response(409, headers={"X-Transmission-Session-Id": "s1"})
+        import json
+
+        body = json.loads(request.content)
+        if body["method"] == "torrent-get":
+            return httpx.Response(
+                200,
+                json={
+                    "result": "success",
+                    "arguments": {
+                        "torrents": [
+                            {
+                                "id": 1,
+                                "name": "Paused Old",
+                                "percentDone": 0.0,
+                                "peersSendingToUs": 0,
+                                "addedDate": old_epoch,
+                                "status": 0,
+                                "labels": ["grimoirr"],
+                            },
+                            {
+                                "id": 2,
+                                "name": "Sonarr Download",
+                                "percentDone": 0.0,
+                                "peersSendingToUs": 0,
+                                "addedDate": old_epoch,
+                                "status": 4,
+                                "labels": ["sonarr"],
+                            },
+                            {
+                                "id": 3,
+                                "name": "Unknown Age",
+                                "percentDone": 0.0,
+                                "peersSendingToUs": 0,
+                                "status": 4,
+                                "labels": ["grimoirr"],
+                            },
+                            {
+                                "id": 4,
+                                "name": "Grimoirr Dead",
+                                "percentDone": 0.0,
+                                "peersSendingToUs": 0,
+                                "addedDate": old_epoch,
+                                "status": 4,
+                                "labels": ["grimoirr"],
+                            },
+                        ]
+                    },
+                },
+            )
+        removed_ids.extend(body["arguments"]["ids"])
+        return httpx.Response(200, json={"result": "success"})
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            client = TransmissionClient("http://tx.example.local/rpc", client=http)
+            wd = QueueWatchdog(repo, stalled_timeout_minutes=120, transmission_labels={"grimoirr"})
+            report = await wd.sweep_transmission(client, now=now)
+            assert report.removed_torrents == ["Grimoirr Dead"]
+
+    asyncio.run(run())
+    assert removed_ids == [4]
