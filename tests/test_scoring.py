@@ -370,3 +370,45 @@ def test_scorer_respects_singles_policy() -> None:
     assert scorer.score(cand, off).accepted is False
     assert scorer.score(cand, manual).accepted is True
     assert scorer.score(cand, auto).accepted is True
+
+
+def test_language_priority_detection_and_scoring() -> None:
+    parser = ReleaseParser()
+    scorer = QualityScorer(parser)
+
+    ita_parsed = parser.parse("Gantz [Manga Ita Cbr] vol. 01-37.cbr")
+    assert ita_parsed.detected_language == "it"
+    assert ita_parsed.is_non_english is True
+
+    en_cand = ReleaseCandidate(
+        title="Gantz vol. 01-37.cbr",
+        protocol=ReleaseProtocol.TORRENT,
+        seeders=5,
+        size_bytes=2_000_000_000,
+    )
+    it_cand = ReleaseCandidate(
+        title="Gantz [Manga Ita Cbr] vol. 01-37.cbr",
+        protocol=ReleaseProtocol.TORRENT,
+        seeders=5,
+        size_bytes=2_000_000_000,
+    )
+    fr_cand = ReleaseCandidate(
+        title="Gantz [French] vol. 01-37.cbr",
+        protocol=ReleaseProtocol.TORRENT,
+        seeders=5,
+        size_bytes=2_000_000_000,
+    )
+
+    en_it = _default_profile().model_copy(update={"preferred_language": "en, it"})
+    res_en = scorer.score(en_cand, en_it)
+    res_it = scorer.score(it_cand, en_it)
+    res_fr = scorer.score(fr_cand, en_it)
+    assert res_en.accepted is True
+    assert res_it.accepted is True
+    assert res_en.score - res_it.score == 150
+    assert res_fr.accepted is False
+    assert res_fr.rejection_reasons == ["language 'fr' not allowed (en, it)"]
+
+    any_lang = _default_profile().model_copy(update={"preferred_language": "*"})
+    assert scorer.score(fr_cand, any_lang).accepted is True
+    assert scorer.score(it_cand, any_lang).score == scorer.score(en_cand, any_lang).score

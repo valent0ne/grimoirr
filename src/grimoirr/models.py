@@ -8,6 +8,46 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+_LANG_ALIASES: dict[str, str] = {
+    "eng": "en",
+    "english": "en",
+    "ita": "it",
+    "italian": "it",
+    "italiano": "it",
+    "fre": "fr",
+    "fra": "fr",
+    "french": "fr",
+    "esp": "es",
+    "spa": "es",
+    "spanish": "es",
+    "deu": "de",
+    "ger": "de",
+    "german": "de",
+    "deutsch": "de",
+    "por": "pt",
+    "portuguese": "pt",
+    "rus": "ru",
+    "russian": "ru",
+    "pol": "pl",
+    "polish": "pl",
+    "jpn": "ja",
+    "jp": "ja",
+    "japanese": "ja",
+    "any": "*",
+    "all": "*",
+}
+
+
+def parse_preferred_languages(raw: str) -> list[str]:
+    """Parse an ordered comma/space-separated language priority list."""
+    tokens = [t.strip().lower() for t in re.split(r"[,;\s]+", raw or "") if t.strip()]
+    out: list[str] = []
+    for tok in tokens:
+        code = _LANG_ALIASES.get(tok, tok)
+        if code not in out:
+            out.append(code)
+    return out or ["en"]
+
 
 class SinglesPolicy(StrEnum):
     OFF = "off"
@@ -141,6 +181,11 @@ class QualityProfile(BaseModel):
                 data["singles_policy"] = SinglesPolicy.MANUAL.value
         return data
 
+    @field_validator("preferred_language")
+    @classmethod
+    def _normalize_preferred_language(cls, value: str) -> str:
+        return ", ".join(parse_preferred_languages(value))
+
     @field_validator("id")
     @classmethod
     def _validate_profile_id(cls, value: str) -> str:
@@ -161,6 +206,7 @@ class ParsedRelease(BaseModel):
     is_single_issue: bool = False
     issue_number: str | None = None
     is_digital: bool = False
+    detected_language: str | None = None
     is_non_english: bool = False
     is_non_comic_media: bool = False
     year: int | None = None
@@ -324,6 +370,11 @@ class ProfileUpdate(BaseModel):
     digital_bonus: int = 150
     min_size_bytes: int = Field(default=1_000_000, ge=0)
     custom_formats: list[CustomFormatRule] = Field(default_factory=list)
+
+    @field_validator("preferred_language")
+    @classmethod
+    def _normalize_preferred_language(cls, value: str) -> str:
+        return ", ".join(parse_preferred_languages(value))
 
 
 class SeriesUpdate(BaseModel):
