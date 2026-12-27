@@ -988,7 +988,7 @@ function renderSeriesDetail(detail) {
       <div class="${activeDetailFilesTab === "volumes" ? "" : "hidden"}" data-detail-tabpanel="volumes">
         ${
           vols.length
-            ? `<div class="table-wrap"><table><thead><tr><th class="vol-check-cell"><input type="checkbox" id="vol-select-all" aria-label="Select all volumes"${allVolsChecked ? " checked" : ""} /></th><th>Mon.</th><th>Volume</th><th>Status</th><th>Files</th></tr></thead><tbody>${vols
+            ? `<div class="table-wrap"><table class="volumes-table"><thead><tr><th class="vol-check-cell"><input type="checkbox" id="vol-select-all" aria-label="Select all volumes"${allVolsChecked ? " checked" : ""} /></th><th>Mon.</th><th>Volume</th><th>Status</th><th>Files</th></tr></thead><tbody>${vols
                 .map(
                   (v) => `<tr>
                   <td class="vol-check-cell"><input type="checkbox" data-select-vol="${v.volume_number}" aria-label="Select Volume ${v.volume_number}"${selectedVolumeNumbers.has(v.volume_number) ? " checked" : ""} /></td>
@@ -999,7 +999,7 @@ function renderSeriesDetail(detail) {
                   </td>
                   <td class="vol-label-cell"><strong>Vol. ${String(v.volume_number).padStart(2, "0")}</strong></td>
                   <td><span class="badge ${v.owned ? "vol-status-owned" : "vol-status-missing"}">${v.owned ? "Owned" : "Missing"}</span></td>
-                  <td>${
+                  <td class="vol-files-cell">${
                     v.files && v.files.length
                       ? `<div class="vol-file-list">${v.files.map((f) => renderVolumeFileRow(s.id, f)).join("")}</div>`
                       : `<div class="vol-file-item"><span class="muted">Not downloaded</span><button type="button" class="btn small vol-delete-btn" data-detail-action="search-volume" data-volume-number="${v.volume_number}" title="Search Vol. ${String(v.volume_number).padStart(2, "0")}" aria-label="Search Volume ${v.volume_number}">${ICONS.search}</button></div>`

@@ -926,7 +926,7 @@ dialog.settings-modal::backdrop {
   font-size: 0.84rem;
 }
 .vol-file-meta { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-td .vol-file-meta { min-width: 200px; }
+td.vol-files-cell { min-width: 240px; }
 .vol-file-sub { color: var(--muted); font-size: 0.78rem; }
 .vol-delete-btn {
   width: 34px;
@@ -1013,4 +1013,48 @@ td .vol-file-meta { min-width: 200px; }
   .detail-actions { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.35rem; }
   .detail-actions .btn { width: 100%; min-height: 38px; padding: 0.45rem 0; }
   .detail-actions .btn-label { display: none; }
+  .volumes-table,
+  .volumes-table thead,
+  .volumes-table tbody { display: block; width: 100%; }
+  .volumes-table thead tr {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0 0 0.5rem;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 0.55rem;
+  }
+  .volumes-table thead th { border: 0; padding: 0; }
+  .volumes-table thead th:not(.vol-check-cell) { display: none; }
+  .volumes-table thead th.vol-check-cell {
+    width: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .volumes-table thead th.vol-check-cell::after {
+    content: "Select all";
+    font-size: 0.84rem;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .volumes-table tbody { display: flex; flex-direction: column; gap: 0.55rem; }
+  .volumes-table tbody tr {
+    display: grid;
+    grid-template-columns: auto auto auto 1fr;
+    align-items: center;
+    gap: 0.45rem 0.55rem;
+    padding: 0.65rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg);
+  }
+  .volumes-table tbody td { border: 0; padding: 0; }
+  .volumes-table tbody td:nth-child(4) { justify-self: end; }
+  .volumes-table tbody td.vol-files-cell {
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--border);
+  }
 }
