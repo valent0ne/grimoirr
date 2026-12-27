@@ -32,11 +32,19 @@ Existing comic and manga managers are split between weekly single-issue tools an
 | --- | --- |
 | ![Desktop Library](docs/screenshots/desktop-library.png) | ![Desktop Series Detail](docs/screenshots/desktop-series-detail.png) |
 
+| Downloads | Quality Profiles |
+| --- | --- |
+| ![Desktop Downloads](docs/screenshots/desktop-downloads.png) | ![Desktop Quality Profiles](docs/screenshots/desktop-profiles.png) |
+
 ### Mobile
 
 | Library | Series Detail |
 | --- | --- |
 | <img src="docs/screenshots/mobile-library.png" alt="Mobile Library" width="280" /> | <img src="docs/screenshots/mobile-series-detail.png" alt="Mobile Series Detail" width="280" /> |
+
+| Downloads | Quality Profiles |
+| --- | --- |
+| <img src="docs/screenshots/mobile-downloads.png" alt="Mobile Downloads" width="280" /> | <img src="docs/screenshots/mobile-profiles.png" alt="Mobile Quality Profiles" width="280" /> |
 
 ## Default Edition & Format Priority
 
@@ -118,7 +126,7 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-st
 - `GET /api/v1/system/status` — non-secret integration, storage path, and scheduler health
 - `GET /api/v1/system/config` — read live integration URLs, paths, and secret presence flags (never raw secrets)
 - `PATCH /api/v1/system/config` — update integrations and storage paths live (persisted in SQLite)
-- `GET /api/v1/downloads` — unified live SABnzbd & Transmission queue view
+- `GET /api/v1/downloads` — unified live SABnzbd & Transmission queue view (filtered to Grimoirr items by default; optional `?show_all=true`)
 - `DELETE /api/v1/downloads/{client}/{item_id}` — remove a download queue/history item
 - `GET /api/v1/library/discover` — discover untracked library folders on disk
 - `POST /api/v1/library/import` — bulk-register discovered folders and scan owned volumes

@@ -341,16 +341,24 @@ class AutomationScheduler:
         if updated is None:
             return
         profile = self._repo.get_profile(updated.profile_id)
-        non_single_owned = sum(
-            1
-            for v in self._repo.list_owned_volumes(series.id)
-            if not self._parser.parse(v.filename).is_single_issue
-        )
-        if (
+        owned_rows = self._repo.list_owned_volumes(series.id)
+        non_single_owned = 0
+        covered_vols: set[int] = set()
+        for v in owned_rows:
+            p = self._parser.parse(v.filename)
+            if p.is_single_issue:
+                continue
+            non_single_owned += 1
+            covered_vols.update(p.volumes)
+        vols_complete = bool(
             updated.total_volumes
-            and non_single_owned >= updated.total_volumes
-            and (profile is None or profile.singles_policy != SinglesPolicy.AUTO)
-        ):
+            and (
+                all(v in covered_vols for v in range(1, updated.total_volumes + 1))
+                if covered_vols
+                else non_single_owned >= updated.total_volumes
+            )
+        )
+        if vols_complete and (profile is None or profile.singles_policy != SinglesPolicy.AUTO):
             if updated.status != SeriesStatus.COMPLETE:
                 self._repo.update_series_status(series.id, SeriesStatus.COMPLETE)
         elif updated.status == SeriesStatus.DOWNLOADING:
@@ -396,11 +404,12 @@ class AutomationScheduler:
         sab = sab_client or self._build_sab_client()
         if sab is not None:
             try:
+                sab_cat = (cfg.sabnzbd_category or "").strip().casefold()
                 history = await sab.get_history(limit=30)
                 for item in history:
                     if item.status.lower() != "completed":
                         continue
-                    if cfg.sabnzbd_category and item.category != cfg.sabnzbd_category:
+                    if sab_cat and (item.category or "").strip().casefold() != sab_cat:
                         continue
                     if not item.nzo_id:
                         continue
@@ -446,15 +455,18 @@ class AutomationScheduler:
         if tx is not None:
             try:
                 allowed_labels = {
-                    lbl.strip() for lbl in cfg.transmission_labels.split(",") if lbl.strip()
+                    lbl.strip().casefold()
+                    for lbl in cfg.transmission_labels.split(",")
+                    if lbl.strip()
                 }
                 torrents = await tx.list_torrents()
                 for torrent in torrents:
+                    norm_labels = {lbl.strip().casefold() for lbl in torrent.labels}
                     if torrent.percent_done < 1.0:
-                        if not allowed_labels or allowed_labels.intersection(torrent.labels):
+                        if not allowed_labels or allowed_labels.intersection(norm_labels):
                             saw_active_or_unprocessed = True
                         continue
-                    if allowed_labels and not allowed_labels.intersection(torrent.labels):
+                    if allowed_labels and not allowed_labels.intersection(norm_labels):
                         continue
                     proc_key = f"tx:{torrent.id}:{torrent.total_size}:{torrent.name}"
                     if proc_key in self._processed_set:

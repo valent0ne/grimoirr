@@ -1804,3 +1804,83 @@ def test_list_downloads_filters_to_grimoirr_items_by_default(
         all_items = client.get("/api/v1/downloads?show_all=true").json()["items"]
         assert len(all_items) == 5
 
+    # Case-insensitive category/label filtering
+    tagged_settings = GrimoirrSettings(
+        db_path=tmp_path / "dl_tag.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        sabnzbd_url="http://sab.local",
+        sabnzbd_api_key="testkey",
+        sabnzbd_category="Comics",
+        transmission_url="http://tx.local/rpc",
+        transmission_labels="Grimoirr",
+        scheduler_enabled=False,
+    )
+
+    async def _tagged_queue(self: SabnzbdClient) -> list[SabnzbdItem]:
+        return [
+            SabnzbdItem(nzo_id="10", name="TaggedItem", status="Downloading", category="comics"),
+            SabnzbdItem(nzo_id="11", name="OtherItem", status="Downloading", category="movies"),
+        ]
+
+    async def _tagged_torrents(self: TransmissionClient) -> list[TransmissionTorrent]:
+        return [
+            TransmissionTorrent(id=10, name="TaggedTx", percent_done=0.4, labels=["grimoirr"]),
+            TransmissionTorrent(id=11, name="OtherTx", percent_done=0.4, labels=["linux"]),
+        ]
+
+    monkeypatch.setattr(SabnzbdClient, "get_queue", _tagged_queue)
+    monkeypatch.setattr(TransmissionClient, "list_torrents", _tagged_torrents)
+
+    with TestClient(create_app(tagged_settings)) as client:
+        tagged = client.get("/api/v1/downloads").json()["items"]
+        assert sorted(i["name"] for i in tagged) == ["TaggedItem", "TaggedTx"]
+
+        # _update_status_after_import uses distinct covered volumes (multi-vol pack vs duplicates)
+        from grimoirr.models import OwnedVolume
+
+        s_pack = client.post(
+            "/api/v1/series",
+            json={
+                "title": "PackSeries",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "total_volumes": 3,
+            },
+        ).json()
+        client.app.state.repo.add_owned_volume(
+            OwnedVolume(
+                series_id=s_pack["id"],
+                volume_label="v01-03",
+                filename="PackSeries v01-v03 (2024).cbz",
+                size_bytes=200_000_000,
+            )
+        )
+        client.app.state.scheduler._update_status_after_import(
+            client.app.state.repo.get_series(s_pack["id"])
+        )
+        assert client.app.state.repo.get_series(s_pack["id"]).status == "complete"
+
+        s_dup = client.post(
+            "/api/v1/series",
+            json={
+                "title": "DupSeries",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "total_volumes": 3,
+            },
+        ).json()
+        for fn in ("DupSeries v01.cbr", "DupSeries v01.cbz", "DupSeries v02.cbz"):
+            client.app.state.repo.add_owned_volume(
+                OwnedVolume(
+                    series_id=s_dup["id"],
+                    volume_label="v",
+                    filename=fn,
+                    size_bytes=50_000_000,
+                )
+            )
+        client.app.state.scheduler._update_status_after_import(
+            client.app.state.repo.get_series(s_dup["id"])
+        )
+        assert client.app.state.repo.get_series(s_dup["id"]).status == "wanted"
+

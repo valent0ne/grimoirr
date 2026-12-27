@@ -412,3 +412,12 @@ def test_language_priority_detection_and_scoring() -> None:
     any_lang = _default_profile().model_copy(update={"preferred_language": "*"})
     assert scorer.score(fr_cand, any_lang).accepted is True
     assert scorer.score(it_cand, any_lang).score == scorer.score(en_cand, any_lang).score
+
+    # Wildcard fallback preserves ordered priority for earlier languages
+    en_it_any = _default_profile().model_copy(update={"preferred_language": "en, it, *"})
+    r_en = scorer.score(en_cand, en_it_any)
+    r_it = scorer.score(it_cand, en_it_any)
+    r_fr = scorer.score(fr_cand, en_it_any)
+    assert r_en.accepted is True and r_it.accepted is True and r_fr.accepted is True
+    assert r_en.score - r_it.score == 150
+    assert r_en.score - r_fr.score == 300
