@@ -1581,3 +1581,44 @@ def test_singles_policy_scheduler_and_profile_update(tmp_path: Path) -> None:
             SinglesPolicy.AUTO
         )
 
+        # Explicit singles_policy: null must not 500 or downgrade auto -> manual
+        resp_null = client.put(
+            f"/api/v1/profiles/{DEFAULT_MANGA_PROFILE_ID}",
+            json={"name": "Manga Auto Singles", "singles_policy": None},
+        )
+        assert resp_null.status_code == 200
+        assert resp_null.json()["singles_policy"] == "auto"
+
+        # Unnumbered collected edition (Compendium) also activates backfill guard
+        s2 = client.post(
+            "/api/v1/series",
+            json={
+                "title": "OmniOnly",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        client.app.state.repo.add_owned_volume(
+            OwnedVolume(
+                series_id=s2["id"],
+                volume_label="compendium",
+                filename="OmniOnly Compendium (2024).cbz",
+                size_bytes=500_000_000,
+            )
+        )
+        fake_omni = _FakeProwlarr(
+            [
+                ReleaseCandidate(
+                    title="OmniOnly 001 (2023) (Digital).cbz",
+                    protocol=ReleaseProtocol.USENET,
+                    indexer_id=1,
+                    guid="g_omni_1",
+                    size_bytes=20_000_000,
+                )
+            ]
+        )
+        res_omni = asyncio.run(
+            client.app.state.scheduler.run_wanted_search(prowlarr_client=fake_omni)
+        )
+        assert res_omni["grabbed"] == []
+

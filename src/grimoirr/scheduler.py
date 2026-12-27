@@ -621,12 +621,14 @@ class AutomationScheduler:
                     monitors = self._repo.get_volume_monitors(series.id)
                     owned_vol_nums: dict[int, int] = {}
                     owned_single_nums: set[Decimal] = set()
+                    has_non_single_owned = False
                     for vol in owned:
                         p = self._parser.parse(vol.filename)
                         if p.is_single_issue:
                             if p.issue_number is not None:
                                 owned_single_nums.add(Decimal(p.issue_number))
                             continue
+                        has_non_single_owned = True
                         for num in p.volumes:
                             owned_vol_nums[num] = max(owned_vol_nums.get(num, 0), vol.score)
                     max_owned_single = max(owned_single_nums, default=None)
@@ -664,7 +666,7 @@ class AutomationScheduler:
                                 cand_issue = Decimal(item.parsed.issue_number)
                                 if cand_issue in owned_single_nums:
                                     continue
-                                if owned_vol_nums and (
+                                if has_non_single_owned and (
                                     max_owned_single is None or cand_issue <= max_owned_single
                                 ):
                                     continue
