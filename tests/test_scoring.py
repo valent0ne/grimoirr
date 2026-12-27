@@ -330,6 +330,8 @@ def test_parser_excludes_issue_ranges_and_handles_of_n_and_zeros() -> None:
         "Example Comic Vol. 1 (#01-#06) (2024).cbz",
         "Example Manga Vol. 1 (Ch. 1.5-8) (2024).cbz",
         "Example Manga Vol. 1 (Ch. 1 - Ch. 8) (2024).cbz",
+        "Saga 001 - 006 (2012).cbz",
+        "Saga 001-006 (2012).cbz",
     ):
         parsed = parser.parse(title)
         assert parsed.is_single_issue is False, f"unexpected single issue: {title}"

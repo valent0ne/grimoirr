@@ -102,7 +102,7 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-st
 - `POST /api/v1/series` — add a comic or manga series
 - `GET /api/v1/series/{series_id}` — get full series detail with owned & missing volumes, single issues/chapters, and other editions
 - `PATCH /api/v1/series/{series_id}` — update series status, profile, folder, or metadata
-- `DELETE /api/v1/series/{series_id}` — remove a tracked series
+- `DELETE /api/v1/series/{series_id}` — remove a tracked series (optional `?delete_files=true` to delete its folder on disk)
 - `POST /api/v1/series/{series_id}/metadata/refresh` — refresh rich metadata from AniList or ComicVine
 - `GET /api/v1/series/{series_id}/cover` — serve cached cover from `<db_dir>/covers/` or extract from the first `.cbz` archive
 - `GET /api/v1/series/{series_id}/volumes` — list owned volumes for a series

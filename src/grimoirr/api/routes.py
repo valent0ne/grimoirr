@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import shutil
 import stat
 import tempfile
 import time
@@ -478,7 +479,9 @@ def update_profile(request: Request, profile_id: str, payload: ProfileUpdate) ->
         updates["allow_singles"] = updates["singles_policy"] != SinglesPolicy.OFF
     elif "allow_singles" in updates and "singles_policy" not in updates:
         updates["singles_policy"] = (
-            SinglesPolicy.MANUAL if updates["allow_singles"] else SinglesPolicy.OFF
+            existing.singles_policy
+            if updates["allow_singles"] and existing.singles_policy != SinglesPolicy.OFF
+            else (SinglesPolicy.MANUAL if updates["allow_singles"] else SinglesPolicy.OFF)
         )
     merged.update(updates)
     updated = QualityProfile.model_validate(merged)
@@ -860,14 +863,50 @@ def update_series(request: Request, series_id: int, payload: SeriesUpdate) -> Se
 
 
 @router.delete("/series/{series_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_series(request: Request, series_id: int) -> None:
-    deleted = _repo(request).delete_series(series_id)
-    if not deleted:
+def delete_series(
+    request: Request,
+    series_id: int,
+    delete_files: bool = Query(default=False),
+) -> None:
+    repo = _repo(request)
+    series = repo.get_series(series_id)
+    if series is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    _invalidate_cover_cache(_settings(request), series_id)
+    cfg = _settings(request)
+    if delete_files:
+        media_root = (
+            cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
+        ).resolve()
+        raw_dir = media_root / series.folder_name
+        if raw_dir.is_symlink():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Refusing to delete symlinked series directory.",
+            )
+        series_dir = raw_dir.resolve()
+        if not series_dir.is_relative_to(media_root) or series_dir == media_root:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Series directory escapes media root.",
+            )
+        if series_dir.exists():
+            if not series_dir.is_dir():
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Series target is not a directory.",
+                )
+            try:
+                shutil.rmtree(series_dir)
+            except OSError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Failed to delete series folder: {exc}",
+                ) from None
+    repo.delete_series(series_id)
+    _invalidate_cover_cache(cfg, series_id)
 
 
 @router.post("/series/{series_id}/scan", response_model=ScanResponse)
