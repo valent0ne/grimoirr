@@ -123,12 +123,6 @@ async function withButtonSpinner(btn, fn) {
   }
 }
 
-function showDrawerLoading(drawer, text) {
-  if (!drawer) return;
-  drawer.dataset.mode = "loading";
-  drawer.classList.remove("hidden");
-  drawer.innerHTML = `<div class="loading-row">${ICONS.spinner}<span>${escapeHtml(text)}</span></div>`;
-}
 
 function isSeriesMonitored(status) {
   return status === "wanted" || status === "downloading";
@@ -499,10 +493,7 @@ function renderProfiles() {
       const isDefault = DEFAULT_PROFILE_IDS.has(p.id);
       const cfCount = (p.custom_formats || []).length;
       const minMb = Math.round((Number(p.min_size_bytes) || 0) / 1e6);
-      const cfJson = JSON.stringify(p.custom_formats || [], null, 2);
       const singlesPolicy = p.singles_policy || (p.allow_singles ? "manual" : "off");
-      const helpId = `profile-singles-help-${escapeHtml(p.id)}`;
-      const langHelpId = `profile-lang-help-${escapeHtml(p.id)}`;
       return `
       <div class="card" data-profile-id="${escapeHtml(p.id)}">
         <h3>${escapeHtml(p.name)}</h3>
@@ -510,66 +501,9 @@ function renderProfiles() {
         <p>Singles: <strong>${escapeHtml(labelSinglesPolicy(singlesPolicy))}</strong> · Upgrades: <strong>${escapeHtml(labelUpgrade(p.upgrade_mode))}</strong></p>
         <p>Seeders: <strong>${p.min_seeders}</strong> · Usenet: <strong>+${p.usenet_bonus}</strong> · Digital: <strong>+${p.digital_bonus}</strong> · Custom rules: <strong>${cfCount}</strong></p>
         <div class="card-actions">
-          <button type="button" class="btn small" data-profile-action="edit" data-id="${escapeHtml(p.id)}" aria-expanded="false" aria-controls="profile-form-${escapeHtml(p.id)}">${ICONS.edit}<span>Edit</span></button>
+          <button type="button" class="btn small" data-profile-action="edit" data-id="${escapeHtml(p.id)}">${ICONS.edit}<span>Edit</span></button>
           ${isDefault ? "" : `<button type="button" class="btn small danger" data-profile-action="delete" data-id="${escapeHtml(p.id)}">${ICONS.remove}<span>Delete</span></button>`}
         </div>
-        <form id="profile-form-${escapeHtml(p.id)}" class="card-drawer hidden" data-profile-form="${escapeHtml(p.id)}">
-          <div class="form-grid">
-            <label>Name <input name="name" required value="${escapeHtml(p.name)}" /></label>
-            <label>Upgrade Mode
-              <select name="upgrade_mode">
-                <option value="auto"${p.upgrade_mode === "auto" ? " selected" : ""}>Auto</option>
-                <option value="notify"${p.upgrade_mode === "notify" ? " selected" : ""}>Notify</option>
-                <option value="off"${p.upgrade_mode === "off" ? " selected" : ""}>Off</option>
-              </select>
-            </label>
-            <div class="field-group">
-              <div class="label-with-help">
-                <label for="profile-lang-${escapeHtml(p.id)}">Languages (priority)</label>
-                <button type="button" class="help-toggle-btn" data-help-toggle="${langHelpId}" aria-expanded="false" aria-controls="${langHelpId}" title="Explain language priority" aria-label="Explain language priority">i</button>
-              </div>
-              <input id="profile-lang-${escapeHtml(p.id)}" name="preferred_language" value="${escapeHtml(p.preferred_language)}" maxlength="64" placeholder="e.g. en, it" />
-            </div>
-            <label>Min Size (MB) <input name="min_size_mb" type="number" min="0" value="${minMb}" /></label>
-            <label>Min Seeders <input name="min_seeders" type="number" min="0" value="${p.min_seeders}" /></label>
-            <label>Usenet Bonus <input name="usenet_bonus" type="number" value="${p.usenet_bonus}" /></label>
-            <label>Digital Bonus <input name="digital_bonus" type="number" value="${p.digital_bonus}" /></label>
-            <div class="field-group">
-              <div class="label-with-help">
-                <label for="profile-singles-policy-${escapeHtml(p.id)}">Singles Policy</label>
-                <button type="button" class="help-toggle-btn" data-help-toggle="${helpId}" aria-expanded="false" aria-controls="${helpId}" title="Explain Singles Policy options" aria-label="Explain Singles Policy options">i</button>
-              </div>
-              <select id="profile-singles-policy-${escapeHtml(p.id)}" name="singles_policy">
-                <option value="off"${singlesPolicy === "off" ? " selected" : ""}>Volumes Only</option>
-                <option value="manual"${singlesPolicy === "manual" ? " selected" : ""}>Manual Only</option>
-                <option value="auto"${singlesPolicy === "auto" ? " selected" : ""}>Auto (Volume-First)</option>
-              </select>
-            </div>
-          </div>
-          <div id="${langHelpId}" class="field-help-box hidden" role="note">
-            <strong>Language Priority</strong>
-            <ul>
-              <li>Comma-separated ISO codes in preference order (e.g. <code>en, it</code> allows English and Italian, preferring English by +150 score).</li>
-              <li>Unlisted languages are rejected in auto-search (manual override grab still works).</li>
-              <li>Use <code>*</code> to allow any language without penalty.</li>
-            </ul>
-          </div>
-          <div id="${helpId}" class="field-help-box hidden" role="note">
-            <strong>Singles Policy</strong>
-            <ul>
-              <li><strong>Volumes Only:</strong> Rejects single issues/chapters everywhere.</li>
-              <li><strong>Manual Only:</strong> Shows singles in manual search/grab; auto-search fetches volumes only.</li>
-              <li><strong>Auto (Volume-First):</strong> Prefers missing volumes first. If none match, grabs unowned singles (when volumes are owned, only issues newer than your highest owned single are fetched to prevent backfilling).</li>
-            </ul>
-          </div>
-          <label><span>Custom Formats JSON (<code>[{"name":"hq","pattern":"remastered","score":100}]</code>)</span>
-            <textarea name="custom_formats_json" rows="4">${escapeHtml(cfJson)}</textarea>
-          </label>
-          <div class="form-actions">
-            <button type="button" class="btn small" data-profile-action="cancel-edit" data-id="${escapeHtml(p.id)}">Cancel</button>
-            <button type="submit" class="btn small primary">${ICONS.check}<span>Save</span></button>
-          </div>
-        </form>
       </div>`;
     })
     .join("");
@@ -640,28 +574,6 @@ function renderSeriesList() {
           <button type="button" class="btn icon-btn" data-action="edit" data-id="${s.id}" title="Edit series" aria-label="Edit series">${ICONS.edit}</button>
           <button type="button" class="btn icon-btn danger" data-action="remove" data-id="${s.id}" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}" title="Remove series" aria-label="Remove series">${ICONS.remove}</button>
         </div>
-        <form class="card-drawer hidden" id="edit-${s.id}" data-series-edit="${s.id}">
-          <div class="form-grid">
-            <label>Profile
-              <select name="profile_id">
-                ${compatibleProfiles
-                  .map(
-                    (p) =>
-                      `<option value="${escapeHtml(p.id)}"${p.id === s.profile_id ? " selected" : ""}>${escapeHtml(p.name)}</option>`
-                  )
-                  .join("")}
-              </select>
-            </label>
-            <label>Folder Name
-              <input name="folder_name" value="${escapeHtml(s.folder_name)}" />
-            </label>
-          </div>
-          <div class="form-actions">
-            <button type="button" class="btn small" data-action="cancel-edit" data-id="${s.id}">Cancel</button>
-            <button type="submit" class="btn small primary">${ICONS.check}<span>Save</span></button>
-          </div>
-        </form>
-        <div class="card-drawer hidden" id="drawer-${s.id}"></div>
       </div>`;
     })
     .join("");
@@ -681,21 +593,6 @@ async function loadSeries() {
     showToast(`Failed to load series: ${err.message}`, "error");
     el.innerHTML = `<div class="card empty-state"><p class="status-bad">Could not load series list.</p></div>`;
   }
-}
-
-async function loadVolumesDrawer(id, drawer) {
-  const vols = await api(`/api/v1/series/${id}/volumes`);
-  drawer.dataset.mode = "volumes";
-  drawer.classList.remove("hidden");
-  const closeBtn = `<div class="drawer-head"><span class="muted">Owned Volumes (${vols.length})</span><button type="button" class="btn small" data-action="close-drawer" data-id="${id}">Close</button></div>`;
-  drawer.innerHTML = vols.length
-    ? `${closeBtn}<div class="table-wrap"><table><thead><tr><th>Volume</th><th>Tier</th><th>Format</th><th>Score</th><th>Size</th></tr></thead><tbody>${vols
-        .map(
-          (v) =>
-            `<tr><td title="${escapeHtml(v.filename)}">${escapeHtml(v.volume_label)}</td><td>${escapeHtml(labelTier(v.edition_tier))}</td><td>${escapeHtml(labelFormat(v.archive_format))}</td><td>${v.score}</td><td>${formatBytes(v.size_bytes)}</td></tr>`
-        )
-        .join("")}</tbody></table></div>`
-    : `${closeBtn}<p class="muted">No owned volumes recorded yet. Click Scan to index files.</p>`;
 }
 
 let searchModalState = {
@@ -814,35 +711,6 @@ if (searchModalEl) {
   });
 }
 
-function renderSearchDrawer(id, drawer, results, showAll = false, headingLabel = "Results") {
-  const visible = showAll ? results : results.slice(0, 12);
-  const closeBtn = `<div class="drawer-head"><span class="muted">${escapeHtml(headingLabel)} (${visible.length} of ${results.length})</span><div class="toolbar-actions">${results.length > 12 && !showAll ? `<button type="button" class="btn small" data-action="search-all" data-id="${id}">Show All</button>` : ""}<button type="button" class="btn small" data-action="close-drawer" data-id="${id}">Close</button></div></div>`;
-  drawer.dataset.mode = "search";
-  drawer._searchResults = results;
-  drawer._searchHeading = headingLabel;
-  drawer.classList.remove("hidden");
-  drawer.innerHTML = visible.length
-    ? `${closeBtn}<div class="table-wrap"><table><thead><tr><th>Score</th><th>Tier/Fmt</th><th>Proto</th><th>Size</th><th>Seed</th><th>Release</th><th>Action</th></tr></thead><tbody>${visible
-        .map((r) => {
-          const canGrab = Boolean(r.candidate.guid && r.candidate.indexer_id != null);
-          const notes = r.rejection_reasons?.length ? `<div class="status-bad">${escapeHtml(r.rejection_reasons.join("; "))}</div>` : "";
-          return `<tr>
-            <td class="${r.accepted ? "status-ok" : "status-bad"}">${r.score}</td>
-            <td>${escapeHtml(labelTier(r.parsed.edition_tier))} / ${escapeHtml(labelFormat(r.parsed.archive_format))}</td>
-            <td>${escapeHtml(labelProtocol(r.candidate.protocol))}</td>
-            <td>${formatBytes(r.candidate.size_bytes)}</td>
-            <td>${r.candidate.seeders ?? "—"}</td>
-            <td>${escapeHtml(r.candidate.title)}${notes}</td>
-            <td>${
-              canGrab
-                ? `<button type="button" class="btn small${r.accepted ? " secondary" : ""}" data-action="grab" data-id="${id}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}"${r.accepted ? "" : ' title="Override rejection and grab anyway"'}>${ICONS.download}<span>Grab</span></button>`
-                : `<span class="muted">No guid</span>`
-            }</td>
-          </tr>`;
-        })
-        .join("")}</tbody></table></div>`
-    : `${closeBtn}<p class="muted">No releases returned by Prowlarr.</p>`;
-}
 
 const PUB_STATUS_LABELS = {
   FINISHED: "Finished",
@@ -1059,28 +927,6 @@ function renderSeriesDetail(detail) {
         <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit Series</span></button>
         <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove Series</span></button>
       </div>
-      <form class="card-drawer hidden" id="detail-edit-form">
-        <div class="form-grid">
-          <label>Profile
-            <select name="profile_id">
-              ${compatibleProfiles
-                .map(
-                  (p) =>
-                    `<option value="${escapeHtml(p.id)}"${p.id === s.profile_id ? " selected" : ""}>${escapeHtml(p.name)}</option>`
-                )
-                .join("")}
-            </select>
-          </label>
-          <label>Folder Name
-            <input name="folder_name" value="${escapeHtml(s.folder_name)}" />
-          </label>
-        </div>
-        <div class="form-actions">
-          <button type="button" class="btn small" data-detail-action="cancel-edit">Cancel</button>
-          <button type="submit" class="btn small primary">${ICONS.check}<span>Save</span></button>
-        </div>
-      </form>
-      <div class="card-drawer hidden" id="detail-search-drawer"></div>
     </div>
 
     <div class="card">
@@ -1466,8 +1312,7 @@ async function toggleSeriesMonitoring(id, currentStatus, btn) {
 async function handleSeriesAction(btn) {
   const action = btn.dataset.action;
   const id = Number(btn.dataset.id);
-  const drawer = document.getElementById(`drawer-${id}`);
-  const editForm = document.getElementById(`edit-${id}`);
+  const series = seriesCache.find((item) => item.id === id) || null;
 
   if (action === "open-detail") {
     await openSeriesDetail(id);
@@ -1477,21 +1322,8 @@ async function handleSeriesAction(btn) {
     await toggleSeriesMonitoring(id, btn.dataset.status, btn);
     return;
   }
-
-  if (action === "close-drawer") {
-    drawer.classList.add("hidden");
-    return;
-  }
-  if (action === "edit") {
-    editForm.classList.toggle("hidden");
-    return;
-  }
-  if (action === "cancel-edit") {
-    editForm.classList.add("hidden");
-    return;
-  }
-  if (action === "search-all" && drawer._searchResults) {
-    renderSearchDrawer(id, drawer, drawer._searchResults, true);
+  if (action === "edit" && series) {
+    openSeriesEditModal(series, btn);
     return;
   }
   if (action === "remove") {
@@ -1532,8 +1364,6 @@ async function handleSeriesAction(btn) {
           "success"
         );
         await loadSeries();
-        const refreshedDrawer = document.getElementById(`drawer-${id}`);
-        if (refreshedDrawer) await loadVolumesDrawer(id, refreshedDrawer);
       } catch (err) {
         showToast(`Scan failed: ${err.message}`, "error");
       }
@@ -1541,14 +1371,15 @@ async function handleSeriesAction(btn) {
     return;
   }
   if (action === "search") {
-    showDrawerLoading(drawer, "Searching Prowlarr…");
+    const title = series ? series.title : `Series #${id}`;
+    openSearchModal(`${title} — Search`, "Searching Prowlarr…", btn);
     await withButtonSpinner(btn, async () => {
       try {
         const results = await api(`/api/v1/series/${id}/search`, { method: "POST" });
-        renderSearchDrawer(id, drawer, results, false);
+        renderSearchModalResults(id, results, `${title} — Results`, false);
         if (!results.length) showToast("No releases found.", "info");
       } catch (err) {
-        drawer.classList.add("hidden");
+        closeSearchModal();
         showToast(`Search failed: ${err.message}`, "error");
       }
     });
@@ -2337,24 +2168,6 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     }
     return;
   }
-  if (btn.dataset.action === "close-drawer") {
-    const drawer = document.getElementById("detail-search-drawer");
-    if (drawer) drawer.classList.add("hidden");
-    return;
-  }
-  if (btn.dataset.action === "search-all") {
-    const drawer = document.getElementById("detail-search-drawer");
-    if (drawer && drawer._searchResults && currentDetailSeriesId) {
-      renderSearchDrawer(
-        currentDetailSeriesId,
-        drawer,
-        drawer._searchResults,
-        true,
-        drawer._searchHeading || "Results"
-      );
-    }
-    return;
-  }
   const action = btn.dataset.detailAction;
   const id = currentDetailSeriesId;
   if (action === "back") {
@@ -2366,14 +2179,8 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     await toggleSeriesMonitoring(id, btn.dataset.status, btn);
     return;
   }
-  if (action === "edit") {
-    const form = document.getElementById("detail-edit-form");
-    if (form) form.classList.toggle("hidden");
-    return;
-  }
-  if (action === "cancel-edit") {
-    const form = document.getElementById("detail-edit-form");
-    if (form) form.classList.add("hidden");
+  if (action === "edit" && currentDetailData?.series) {
+    openSeriesEditModal(currentDetailData.series, btn);
     return;
   }
   if (action === "toggle-synopsis") {
@@ -2415,16 +2222,15 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     return;
   }
   if (action === "search") {
-    const drawer = document.getElementById("detail-search-drawer");
-    showDrawerLoading(drawer, "Searching Prowlarr…");
-    if (drawer) drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const title = currentDetailData?.series?.title || `Series #${id}`;
+    openSearchModal(`${title} — Search`, "Searching Prowlarr…", btn);
     await withButtonSpinner(btn, async () => {
       try {
         const results = await api(`/api/v1/series/${id}/search`, { method: "POST" });
-        if (drawer) renderSearchDrawer(id, drawer, results, false, "Results");
+        renderSearchModalResults(id, results, `${title} — Results`, false);
         if (!results.length) showToast("No releases found.", "info");
       } catch (err) {
-        if (drawer) drawer.classList.add("hidden");
+        closeSearchModal();
         showToast(`Search failed: ${err.message}`, "error");
       }
     });
@@ -2625,41 +2431,56 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   }
 });
 
-document.getElementById("series-detail-view").addEventListener("submit", async (e) => {
-  if (e.target.id !== "detail-edit-form" || !currentDetailSeriesId) return;
-  e.preventDefault();
-  const form = e.target;
-  const submitBtn = form.querySelector('button[type="submit"]');
-  if (submitBtn) submitBtn.disabled = true;
-  const payload = {
-    profile_id: form.elements.profile_id.value,
-    folder_name: form.elements.folder_name.value.trim() || null,
-  };
-  try {
-    await api(`/api/v1/series/${currentDetailSeriesId}`, {
-      method: "PATCH",
-      body: JSON.stringify(payload),
-    });
-    showToast("Series updated.", "success");
-    await Promise.all([loadSeries(), openSeriesDetail(currentDetailSeriesId, { updateHash: false })]);
-  } catch (err) {
-    showToast(`Update failed: ${err.message}`, "error");
-  } finally {
-    if (submitBtn) submitBtn.disabled = false;
-  }
-});
-
 window.addEventListener("hashchange", syncRouteFromHash);
-document.getElementById("series-list").addEventListener("submit", async (e) => {
-  const form = e.target.closest("form[data-series-edit]");
-  if (!form) return;
+
+// Series Edit Modal
+let seriesEditModalState = { id: null, prevFocus: null };
+const seriesEditModalEl = document.getElementById("series-edit-modal");
+const seriesEditModalForm = document.getElementById("series-edit-modal-form");
+
+function closeSeriesEditModal() {
+  if (seriesEditModalEl?.open) seriesEditModalEl.close();
+  const prev = seriesEditModalState.prevFocus;
+  seriesEditModalState = { id: null, prevFocus: null };
+  if (prev && typeof prev.focus === "function" && prev.isConnected) prev.focus();
+}
+
+function openSeriesEditModal(series, triggerBtn = null) {
+  if (!seriesEditModalEl || !seriesEditModalForm) return;
+  seriesEditModalState = { id: series.id, prevFocus: triggerBtn || document.activeElement };
+  document.getElementById("series-edit-modal-title").textContent = `Edit — ${series.title}`;
+  const compatible = profilesCache.filter((p) => p.media_type === series.media_type);
+  const sel = document.getElementById("sem-profile");
+  sel.innerHTML = compatible
+    .map(
+      (p) =>
+        `<option value="${escapeHtml(p.id)}"${p.id === series.profile_id ? " selected" : ""}>${escapeHtml(p.name)}</option>`
+    )
+    .join("");
+  document.getElementById("sem-folder").value = series.folder_name || "";
+  if (!seriesEditModalEl.open) seriesEditModalEl.showModal();
+}
+
+if (seriesEditModalEl) {
+  document.getElementById("series-edit-modal-cancel")?.addEventListener("click", closeSeriesEditModal);
+  seriesEditModalEl.addEventListener("cancel", (ev) => {
+    ev.preventDefault();
+    closeSeriesEditModal();
+  });
+  seriesEditModalEl.addEventListener("click", (ev) => {
+    if (ev.target === seriesEditModalEl) closeSeriesEditModal();
+  });
+}
+
+seriesEditModalForm?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const id = Number(form.dataset.seriesEdit);
-  const submitBtn = form.querySelector('button[type="submit"]');
+  const id = seriesEditModalState.id;
+  if (!id) return;
+  const submitBtn = document.getElementById("series-edit-modal-save");
   if (submitBtn) submitBtn.disabled = true;
   const payload = {
-    profile_id: form.elements.profile_id.value,
-    folder_name: form.elements.folder_name.value.trim() || null,
+    profile_id: document.getElementById("sem-profile").value,
+    folder_name: document.getElementById("sem-folder").value.trim() || null,
   };
   try {
     await api(`/api/v1/series/${id}`, {
@@ -2667,7 +2488,11 @@ document.getElementById("series-list").addEventListener("submit", async (e) => {
       body: JSON.stringify(payload),
     });
     showToast("Series updated.", "success");
+    closeSeriesEditModal();
     await loadSeries();
+    if (currentDetailSeriesId === id) {
+      await openSeriesDetail(id, { updateHash: false, preserveScroll: true });
+    }
   } catch (err) {
     showToast(`Update failed: ${err.message}`, "error");
   } finally {
@@ -2862,82 +2687,158 @@ addSeriesView.addEventListener("submit", async (e) => {
   }
 });
 
-// Profiles CRUD (including preferred_language, min_size_bytes, custom_formats JSON)
+// Profiles CRUD Modal (create & edit)
+let profileModalState = { mode: "create", id: null, prevFocus: null };
+const profileModalEl = document.getElementById("profile-modal");
+const profileModalForm = document.getElementById("profile-modal-form");
 const toggleProfileBtn = document.getElementById("toggle-profile-btn");
-const newProfileForm = document.getElementById("new-profile-form");
-toggleProfileBtn.addEventListener("click", () => {
-  const hidden = newProfileForm.classList.toggle("hidden");
-  toggleProfileBtn.setAttribute("aria-expanded", String(!hidden));
-});
-function hideNewProfileHelp() {
-  for (const id of ["np-singles-help", "np-lang-help"]) {
+
+function hideProfileModalHelp() {
+  for (const id of ["pm-singles-help", "pm-lang-help"]) {
     const helpBox = document.getElementById(id);
     if (helpBox) helpBox.classList.add("hidden");
-    const helpBtn = newProfileForm.querySelector(`[data-help-toggle="${id}"]`);
+    const helpBtn = profileModalForm?.querySelector(`[data-help-toggle="${id}"]`);
     if (helpBtn) helpBtn.setAttribute("aria-expanded", "false");
   }
 }
-document.getElementById("cancel-profile-btn").addEventListener("click", () => {
-  hideNewProfileHelp();
-  newProfileForm.classList.add("hidden");
-  toggleProfileBtn.setAttribute("aria-expanded", "false");
-});
-newProfileForm.addEventListener("submit", async (e) => {
+
+function closeProfileModal() {
+  hideProfileModalHelp();
+  if (profileModalEl?.open) profileModalEl.close();
+  const prev = profileModalState.prevFocus;
+  profileModalState = { mode: "create", id: null, prevFocus: null };
+  if (prev && typeof prev.focus === "function" && prev.isConnected) prev.focus();
+}
+
+function openProfileModal(profile = null, triggerBtn = null) {
+  if (!profileModalEl || !profileModalForm) return;
+  hideProfileModalHelp();
+  const isEdit = profile !== null;
+  profileModalState = {
+    mode: isEdit ? "edit" : "create",
+    id: isEdit ? profile.id : null,
+    prevFocus: triggerBtn || document.activeElement,
+  };
+  const idWrap = document.getElementById("pm-id-wrap");
+  const typeWrap = document.getElementById("pm-type-wrap");
+  const idInput = document.getElementById("pm-id");
+  const typeSelect = document.getElementById("pm-type");
+  const titleEl = document.getElementById("profile-modal-title");
+  const saveSpan = document.querySelector("#profile-modal-save span");
+
+  if (isEdit) {
+    titleEl.textContent = `Edit Profile — ${profile.name}`;
+    if (saveSpan) saveSpan.textContent = "Save Changes";
+    idWrap.classList.add("hidden");
+    typeWrap.classList.add("hidden");
+    idInput.disabled = true;
+    typeSelect.disabled = true;
+    idInput.value = profile.id;
+    typeSelect.value = profile.media_type;
+    document.getElementById("pm-name").value = profile.name;
+    document.getElementById("pm-upgrade").value = profile.upgrade_mode;
+    document.getElementById("pm-lang").value = profile.preferred_language || "en";
+    document.getElementById("pm-min-size-mb").value = Math.round((Number(profile.min_size_bytes) || 0) / 1e6);
+    document.getElementById("pm-seeders").value = profile.min_seeders ?? 1;
+    document.getElementById("pm-usenet").value = profile.usenet_bonus ?? 200;
+    document.getElementById("pm-digital").value = profile.digital_bonus ?? 150;
+    document.getElementById("pm-singles-policy").value =
+      profile.singles_policy || (profile.allow_singles ? "manual" : "off");
+    document.getElementById("pm-custom-formats").value = JSON.stringify(
+      profile.custom_formats || [],
+      null,
+      2
+    );
+  } else {
+    titleEl.textContent = "Create Quality Profile";
+    if (saveSpan) saveSpan.textContent = "Create Profile";
+    idWrap.classList.remove("hidden");
+    typeWrap.classList.remove("hidden");
+    idInput.disabled = false;
+    typeSelect.disabled = false;
+    profileModalForm.reset();
+    document.getElementById("pm-lang").value = "en";
+    document.getElementById("pm-min-size-mb").value = 1;
+    document.getElementById("pm-seeders").value = 1;
+    document.getElementById("pm-usenet").value = 200;
+    document.getElementById("pm-digital").value = 150;
+    document.getElementById("pm-singles-policy").value = "off";
+    document.getElementById("pm-custom-formats").value = "[]";
+  }
+  if (!profileModalEl.open) profileModalEl.showModal();
+}
+
+toggleProfileBtn?.addEventListener("click", () => openProfileModal(null, toggleProfileBtn));
+if (profileModalEl) {
+  document.getElementById("profile-modal-cancel")?.addEventListener("click", closeProfileModal);
+  profileModalEl.addEventListener("cancel", (ev) => {
+    ev.preventDefault();
+    closeProfileModal();
+  });
+  profileModalEl.addEventListener("click", (ev) => {
+    if (ev.target === profileModalEl) closeProfileModal();
+  });
+}
+
+profileModalForm?.addEventListener("submit", async (e) => {
   e.preventDefault();
   let customFormats = [];
   try {
-    customFormats = JSON.parse(document.getElementById("np-custom-formats").value || "[]");
+    customFormats = JSON.parse(document.getElementById("pm-custom-formats").value || "[]");
     if (!Array.isArray(customFormats)) throw new Error("Custom formats must be a JSON array.");
   } catch (err) {
     showToast(`Invalid custom formats JSON: ${err.message}`, "error");
     return;
   }
-  const submitBtn = newProfileForm.querySelector('button[type="submit"]');
+  const submitBtn = document.getElementById("profile-modal-save");
   if (submitBtn) submitBtn.disabled = true;
+  const isEdit = profileModalState.mode === "edit" && profileModalState.id;
   try {
-    await api("/api/v1/profiles", {
-      method: "POST",
-      body: JSON.stringify({
-        id: document.getElementById("np-id").value.trim(),
-        name: document.getElementById("np-name").value.trim(),
-        media_type: document.getElementById("np-type").value,
-        upgrade_mode: document.getElementById("np-upgrade").value,
-        preferred_language: document.getElementById("np-lang").value.trim() || "en",
-        min_size_bytes: Math.round((Number(document.getElementById("np-min-size-mb").value) || 0) * 1e6),
-        min_seeders: Number(document.getElementById("np-seeders").value) || 0,
-        usenet_bonus: Number(document.getElementById("np-usenet").value) || 0,
-        digital_bonus: Number(document.getElementById("np-digital").value) || 0,
-        singles_policy: document.getElementById("np-singles-policy").value,
-        custom_formats: customFormats,
-      }),
-    });
-    e.target.reset();
-    hideNewProfileHelp();
-    newProfileForm.classList.add("hidden");
-    toggleProfileBtn.setAttribute("aria-expanded", "false");
-    showToast("Created quality profile.", "success");
+    const common = {
+      name: document.getElementById("pm-name").value.trim(),
+      upgrade_mode: document.getElementById("pm-upgrade").value,
+      preferred_language: document.getElementById("pm-lang").value.trim() || "en",
+      min_size_bytes: Math.round((Number(document.getElementById("pm-min-size-mb").value) || 0) * 1e6),
+      min_seeders: Number(document.getElementById("pm-seeders").value) || 0,
+      usenet_bonus: Number(document.getElementById("pm-usenet").value) || 0,
+      digital_bonus: Number(document.getElementById("pm-digital").value) || 0,
+      singles_policy: document.getElementById("pm-singles-policy").value,
+      custom_formats: customFormats,
+    };
+    if (isEdit) {
+      await api(`/api/v1/profiles/${encodeURIComponent(profileModalState.id)}`, {
+        method: "PUT",
+        body: JSON.stringify(common),
+      });
+      showToast(`Updated profile "${profileModalState.id}".`, "success");
+    } else {
+      await api("/api/v1/profiles", {
+        method: "POST",
+        body: JSON.stringify({
+          id: document.getElementById("pm-id").value.trim(),
+          media_type: document.getElementById("pm-type").value,
+          ...common,
+        }),
+      });
+      showToast("Created quality profile.", "success");
+    }
+    closeProfileModal();
     await loadProfiles();
   } catch (err) {
-    showToast(`Create profile failed: ${err.message}`, "error");
+    showToast(`${isEdit ? "Update" : "Create"} profile failed: ${err.message}`, "error");
   } finally {
     if (submitBtn) submitBtn.disabled = false;
   }
 });
+
 document.getElementById("profiles-list").addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-profile-action]");
   if (!btn) return;
   const action = btn.dataset.profileAction;
   const pid = btn.dataset.id;
-  const form = document.querySelector(`form[data-profile-form="${CSS.escape(pid)}"]`);
-  if (action === "edit" && form) {
-    const hidden = form.classList.toggle("hidden");
-    btn.setAttribute("aria-expanded", String(!hidden));
-    return;
-  }
-  if (action === "cancel-edit" && form) {
-    form.classList.add("hidden");
-    const editBtn = document.querySelector(`button[data-profile-action="edit"][data-id="${CSS.escape(pid)}"]`);
-    if (editBtn) editBtn.setAttribute("aria-expanded", "false");
+  if (action === "edit") {
+    const profile = profilesCache.find((p) => p.id === pid);
+    if (profile) openProfileModal(profile, btn);
     return;
   }
   if (action === "delete") {
@@ -2957,44 +2858,6 @@ document.getElementById("profiles-list").addEventListener("click", async (e) => 
       showToast(`Delete failed: ${err.message}`, "error");
       btn.disabled = false;
     }
-  }
-});
-document.getElementById("profiles-list").addEventListener("submit", async (e) => {
-  const form = e.target.closest("form[data-profile-form]");
-  if (!form) return;
-  e.preventDefault();
-  let customFormats = [];
-  try {
-    customFormats = JSON.parse(form.elements.custom_formats_json.value || "[]");
-    if (!Array.isArray(customFormats)) throw new Error("Custom formats must be a JSON array.");
-  } catch (err) {
-    showToast(`Invalid custom formats JSON: ${err.message}`, "error");
-    return;
-  }
-  const pid = form.dataset.profileForm;
-  const submitBtn = form.querySelector('button[type="submit"]');
-  if (submitBtn) submitBtn.disabled = true;
-  try {
-    await api(`/api/v1/profiles/${encodeURIComponent(pid)}`, {
-      method: "PUT",
-      body: JSON.stringify({
-        name: form.elements.name.value.trim(),
-        upgrade_mode: form.elements.upgrade_mode.value,
-        preferred_language: form.elements.preferred_language.value.trim() || "en",
-        min_size_bytes: Math.round((Number(form.elements.min_size_mb.value) || 0) * 1e6),
-        min_seeders: Number(form.elements.min_seeders.value) || 0,
-        usenet_bonus: Number(form.elements.usenet_bonus.value) || 0,
-        digital_bonus: Number(form.elements.digital_bonus.value) || 0,
-        singles_policy: form.elements.singles_policy.value,
-        custom_formats: customFormats,
-      }),
-    });
-    showToast(`Updated profile "${pid}".`, "success");
-    await loadProfiles();
-  } catch (err) {
-    showToast(`Update failed: ${err.message}`, "error");
-  } finally {
-    if (submitBtn) submitBtn.disabled = false;
   }
 });
 

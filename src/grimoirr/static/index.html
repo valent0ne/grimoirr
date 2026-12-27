@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Grimoirr — Volume-First Comics &amp; Manga</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔮</text></svg>" />
-    <link rel="stylesheet" href="/static/styles.css?v=0.24.3" />
+    <link rel="stylesheet" href="/static/styles.css?v=0.25.0" />
   </head>
   <body>
     <header class="topbar">
@@ -274,73 +274,8 @@
       <section id="tab-profiles" class="panel" role="tabpanel" aria-labelledby="tab-btn-profiles">
         <div class="panel-head">
           <h2 class="section-title">Quality Profiles</h2>
-          <button type="button" id="toggle-profile-btn" class="btn primary" aria-expanded="false" aria-controls="new-profile-form"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>New Profile</span></button>
+          <button type="button" id="toggle-profile-btn" class="btn primary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>New Profile</span></button>
         </div>
-        <form id="new-profile-form" class="card hidden">
-          <h3>Create Quality Profile</h3>
-          <div class="form-grid">
-            <label>Profile ID <input id="np-id" required pattern="[A-Za-z0-9_-]+" title="Letters, numbers, hyphens, and underscores only" placeholder="e.g. manga-hd-custom" /></label>
-            <label>Name <input id="np-name" required placeholder="e.g. Manga HD Custom" /></label>
-            <label>Media Type
-              <select id="np-type">
-                <option value="comics">Comics</option>
-                <option value="manga">Manga</option>
-              </select>
-            </label>
-            <label>Upgrade Mode
-              <select id="np-upgrade">
-                <option value="auto">Auto</option>
-                <option value="notify">Notify</option>
-                <option value="off">Off</option>
-              </select>
-            </label>
-            <div class="field-group">
-              <div class="label-with-help">
-                <label for="np-lang">Languages (priority)</label>
-                <button type="button" class="help-toggle-btn" data-help-toggle="np-lang-help" aria-expanded="false" aria-controls="np-lang-help" title="Explain language priority" aria-label="Explain language priority">i</button>
-              </div>
-              <input id="np-lang" value="en" maxlength="64" placeholder="e.g. en, it" />
-            </div>
-            <label>Min Size (MB) <input id="np-min-size-mb" type="number" min="0" value="1" /></label>
-            <label>Min Seeders <input id="np-seeders" type="number" min="0" value="1" /></label>
-            <label>Usenet Bonus <input id="np-usenet" type="number" value="200" /></label>
-            <label>Digital Bonus <input id="np-digital" type="number" value="150" /></label>
-            <div class="field-group">
-              <div class="label-with-help">
-                <label for="np-singles-policy">Singles Policy</label>
-                <button type="button" class="help-toggle-btn" data-help-toggle="np-singles-help" aria-expanded="false" aria-controls="np-singles-help" title="Explain Singles Policy options" aria-label="Explain Singles Policy options">i</button>
-              </div>
-              <select id="np-singles-policy">
-                <option value="off" selected>Volumes Only</option>
-                <option value="manual">Manual Only</option>
-                <option value="auto">Auto (Volume-First)</option>
-              </select>
-            </div>
-          </div>
-          <div id="np-lang-help" class="field-help-box hidden" role="note">
-            <strong>Language Priority</strong>
-            <ul>
-              <li>Comma-separated ISO codes in preference order (e.g. <code>en, it</code> allows English and Italian, preferring English by +150 score).</li>
-              <li>Unlisted languages are rejected in auto-search (manual override grab still works).</li>
-              <li>Use <code>*</code> to allow any language without penalty.</li>
-            </ul>
-          </div>
-          <div id="np-singles-help" class="field-help-box hidden" role="note">
-            <strong>Singles Policy</strong>
-            <ul>
-              <li><strong>Volumes Only:</strong> Rejects single issues/chapters everywhere.</li>
-              <li><strong>Manual Only:</strong> Shows singles in manual search/grab; auto-search fetches volumes only.</li>
-              <li><strong>Auto (Volume-First):</strong> Prefers missing volumes first. If none match, grabs unowned singles (when volumes are owned, only issues newer than your highest owned single are fetched to prevent backfilling).</li>
-            </ul>
-          </div>
-          <label><span>Custom Format Rules (JSON array: <code>[{"name":"hq","pattern":"remastered","score":100}]</code>)</span>
-            <textarea id="np-custom-formats" rows="2" placeholder="[]">[]</textarea>
-          </label>
-          <div class="form-actions">
-            <button type="button" id="cancel-profile-btn" class="btn">Cancel</button>
-            <button type="submit" class="btn primary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>Create Profile</span></button>
-          </div>
-        </form>
         <div id="profiles-list" class="grid"></div>
       </section>
       </main>
@@ -388,6 +323,100 @@
       </form>
     </dialog>
 
-    <script src="/static/app.js?v=0.24.3"></script>
+    <dialog id="profile-modal" class="settings-modal profile-modal" aria-labelledby="profile-modal-title">
+      <form id="profile-modal-form" class="settings-modal-form">
+        <div class="search-modal-head">
+          <h3 id="profile-modal-title">Create Quality Profile</h3>
+        </div>
+        <div class="settings-modal-body">
+          <div class="form-grid modal-two-col">
+            <label id="pm-id-wrap">Profile ID <input id="pm-id" required pattern="[A-Za-z0-9_-]+" title="Letters, numbers, hyphens, and underscores only" placeholder="e.g. manga-hd-custom" /></label>
+            <label>Name <input id="pm-name" required placeholder="e.g. Manga HD Custom" /></label>
+            <label id="pm-type-wrap">Media Type
+              <select id="pm-type">
+                <option value="comics">Comics</option>
+                <option value="manga">Manga</option>
+              </select>
+            </label>
+            <label>Upgrade Mode
+              <select id="pm-upgrade">
+                <option value="auto">Auto</option>
+                <option value="notify">Notify</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            <div class="field-group">
+              <div class="label-with-help">
+                <label for="pm-lang">Languages (priority)</label>
+                <button type="button" class="help-toggle-btn" data-help-toggle="pm-lang-help" aria-expanded="false" aria-controls="pm-lang-help" title="Explain language priority" aria-label="Explain language priority">i</button>
+              </div>
+              <input id="pm-lang" value="en" maxlength="64" placeholder="e.g. en, it" />
+            </div>
+            <label>Min Size (MB) <input id="pm-min-size-mb" type="number" min="0" value="1" /></label>
+            <label>Min Seeders <input id="pm-seeders" type="number" min="0" value="1" /></label>
+            <label>Usenet Bonus <input id="pm-usenet" type="number" value="200" /></label>
+            <label>Digital Bonus <input id="pm-digital" type="number" value="150" /></label>
+            <div class="field-group">
+              <div class="label-with-help">
+                <label for="pm-singles-policy">Singles Policy</label>
+                <button type="button" class="help-toggle-btn" data-help-toggle="pm-singles-help" aria-expanded="false" aria-controls="pm-singles-help" title="Explain Singles Policy options" aria-label="Explain Singles Policy options">i</button>
+              </div>
+              <select id="pm-singles-policy">
+                <option value="off" selected>Volumes Only</option>
+                <option value="manual">Manual Only</option>
+                <option value="auto">Auto (Volume-First)</option>
+              </select>
+            </div>
+          </div>
+          <div id="pm-lang-help" class="field-help-box hidden" role="note">
+            <strong>Language Priority</strong>
+            <ul>
+              <li>Comma-separated ISO codes in preference order (e.g. <code>en, it</code> allows English and Italian, preferring English by +150 score).</li>
+              <li>Unlisted languages are rejected in auto-search (manual override grab still works).</li>
+              <li>Use <code>*</code> to allow any language without penalty.</li>
+            </ul>
+          </div>
+          <div id="pm-singles-help" class="field-help-box hidden" role="note">
+            <strong>Singles Policy</strong>
+            <ul>
+              <li><strong>Volumes Only:</strong> Rejects single issues/chapters everywhere.</li>
+              <li><strong>Manual Only:</strong> Shows singles in manual search/grab; auto-search fetches volumes only.</li>
+              <li><strong>Auto (Volume-First):</strong> Prefers missing volumes first. If none match, grabs unowned singles (when volumes are owned, only issues newer than your highest owned single are fetched to prevent backfilling).</li>
+            </ul>
+          </div>
+          <label><span>Custom Formats JSON (<code>[{"name":"hq","pattern":"remastered","score":100}]</code>)</span>
+            <textarea id="pm-custom-formats" rows="3" placeholder="[]">[]</textarea>
+          </label>
+        </div>
+        <div class="settings-modal-actions">
+          <button type="button" id="profile-modal-cancel" class="btn">Cancel</button>
+          <button type="submit" id="profile-modal-save" class="btn primary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>Create Profile</span></button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="series-edit-modal" class="settings-modal" aria-labelledby="series-edit-modal-title">
+      <form id="series-edit-modal-form" class="settings-modal-form">
+        <div class="search-modal-head">
+          <h3 id="series-edit-modal-title">Edit Series</h3>
+        </div>
+        <div class="settings-modal-body">
+          <div class="form-grid" style="grid-template-columns: 1fr;">
+            <label>Profile
+              <select id="sem-profile"></select>
+            </label>
+            <label>Folder Name
+              <input id="sem-folder" />
+            </label>
+          </div>
+        </div>
+        <div class="settings-modal-actions">
+          <button type="button" id="series-edit-modal-cancel" class="btn">Cancel</button>
+          <button type="submit" id="series-edit-modal-save" class="btn primary"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>Save</span></button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="/static/app.js?v=0.25.0"></script>
   </body>
 </html>
