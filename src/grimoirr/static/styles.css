@@ -849,7 +849,8 @@ dialog.settings-modal::backdrop {
 .detail-tab-btn:hover { color: var(--text); border-color: var(--muted); }
 .tab-compact { display: none; }
 .mobile-select-all-label { display: none; }
-.field-group { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
+.confirm-modal-check { margin: 0.75rem 0 0.25rem; color: var(--text); font-size: 0.88rem; }
+.field-group { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; min-width: 0; }
 .label-with-help {
   display: inline-flex;
   align-items: center;

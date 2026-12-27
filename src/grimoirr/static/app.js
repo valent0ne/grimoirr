@@ -273,14 +273,18 @@ function summarizeJobResult(job, res) {
   return "Done";
 }
 
-function showConfirmModal({ title = "Confirm action", message = "", confirmText = "Confirm", danger = false } = {}) {
+function showConfirmModal({ title = "Confirm action", message = "", confirmText = "Confirm", danger = false, checkboxLabel = "" } = {}) {
   const dialog = document.getElementById("confirm-modal");
   if (!dialog || typeof dialog.showModal !== "function") {
-    return Promise.resolve(window.confirm(message || title));
+    const confirmed = window.confirm(message || title);
+    return Promise.resolve(checkboxLabel ? { confirmed, checked: false } : confirmed);
   }
-  if (dialog.open) return Promise.resolve(false);
+  if (dialog.open) return Promise.resolve(checkboxLabel ? { confirmed: false, checked: false } : false);
   const titleEl = document.getElementById("confirm-modal-title");
   const msgEl = document.getElementById("confirm-modal-message");
+  const checkWrap = document.getElementById("confirm-modal-check-wrap");
+  const checkEl = document.getElementById("confirm-modal-check");
+  const checkLabelEl = document.getElementById("confirm-modal-check-label");
   const okBtn = document.getElementById("confirm-modal-ok");
   const cancelBtn = document.getElementById("confirm-modal-cancel");
 
@@ -289,6 +293,16 @@ function showConfirmModal({ title = "Confirm action", message = "", confirmText 
   okBtn.textContent = confirmText;
   okBtn.classList.toggle("danger", danger);
   okBtn.classList.toggle("primary", !danger);
+  if (checkWrap && checkEl && checkLabelEl) {
+    checkEl.checked = false;
+    if (checkboxLabel) {
+      checkLabelEl.textContent = checkboxLabel;
+      checkWrap.classList.remove("hidden");
+    } else {
+      checkLabelEl.textContent = "";
+      checkWrap.classList.add("hidden");
+    }
+  }
 
   return new Promise((resolve) => {
     const prevFocus = document.activeElement;
@@ -296,6 +310,7 @@ function showConfirmModal({ title = "Confirm action", message = "", confirmText 
     const finish = (value) => {
       if (settled) return;
       settled = true;
+      const checked = Boolean(checkEl && checkEl.checked);
       okBtn.removeEventListener("click", onOk);
       cancelBtn.removeEventListener("click", onCancel);
       dialog.removeEventListener("cancel", onDialogCancel);
@@ -304,7 +319,7 @@ function showConfirmModal({ title = "Confirm action", message = "", confirmText 
       if (prevFocus && typeof prevFocus.focus === "function" && prevFocus.isConnected) {
         prevFocus.focus();
       }
-      resolve(value);
+      resolve(checkboxLabel ? { confirmed: value, checked: value && checked } : value);
     };
     const onOk = () => finish(true);
     const onCancel = () => finish(false);
@@ -607,7 +622,7 @@ function renderSeriesList() {
           <button type="button" class="btn icon-btn" data-action="search" data-id="${s.id}" title="Search releases" aria-label="Search releases">${ICONS.search}</button>
           <button type="button" class="btn icon-btn" data-action="scan" data-id="${s.id}" title="Scan folder" aria-label="Scan folder">${ICONS.scan}</button>
           <button type="button" class="btn icon-btn" data-action="edit" data-id="${s.id}" title="Edit series" aria-label="Edit series">${ICONS.edit}</button>
-          <button type="button" class="btn icon-btn danger" data-action="remove" data-id="${s.id}" data-title="${escapeHtml(s.title)}" title="Remove series" aria-label="Remove series">${ICONS.remove}</button>
+          <button type="button" class="btn icon-btn danger" data-action="remove" data-id="${s.id}" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}" title="Remove series" aria-label="Remove series">${ICONS.remove}</button>
         </div>
         <form class="card-drawer hidden" id="edit-${s.id}" data-series-edit="${s.id}">
           <div class="form-grid">
@@ -1026,7 +1041,7 @@ function renderSeriesDetail(detail) {
         <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Refresh Metadata</span></button>
         <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan Folder</span></button>
         <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit Series</span></button>
-        <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove Series</span></button>
+        <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove Series</span></button>
       </div>
       <form class="card-drawer hidden" id="detail-edit-form">
         <div class="form-grid">
@@ -1465,17 +1480,26 @@ async function handleSeriesAction(btn) {
   }
   if (action === "remove") {
     const title = btn.dataset.title || `series #${id}`;
-    const ok = await showConfirmModal({
+    const folder = btn.dataset.folder || "";
+    const res = await showConfirmModal({
       title: "Remove series",
-      message: `Remove "${title}" from Grimoirr tracking? Files on disk will not be deleted.`,
+      message: `Remove "${title}" from Grimoirr tracking?`,
       confirmText: "Remove",
       danger: true,
+      checkboxLabel: folder
+        ? `Also permanently delete folder "${folder}" and all files on disk`
+        : "Also permanently delete series folder and all files on disk",
     });
-    if (!ok) return;
+    if (!res.confirmed) return;
     btn.disabled = true;
     try {
-      await api(`/api/v1/series/${id}`, { method: "DELETE" });
-      showToast(`Removed "${title}".`, "success");
+      await api(`/api/v1/series/${id}?delete_files=${res.checked ? "true" : "false"}`, {
+        method: "DELETE",
+      });
+      showToast(
+        res.checked ? `Removed "${title}" and deleted files on disk.` : `Removed "${title}".`,
+        "success"
+      );
       await loadSeries();
     } catch (err) {
       showToast(`Remove failed: ${err.message}`, "error");
@@ -2407,17 +2431,26 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   }
   if (action === "remove") {
     const title = btn.dataset.title || `series #${id}`;
-    const ok = await showConfirmModal({
+    const folder = btn.dataset.folder || "";
+    const res = await showConfirmModal({
       title: "Remove series",
-      message: `Remove "${title}" from Grimoirr tracking? Files on disk will not be deleted.`,
+      message: `Remove "${title}" from Grimoirr tracking?`,
       confirmText: "Remove",
       danger: true,
+      checkboxLabel: folder
+        ? `Also permanently delete folder "${folder}" and all files on disk`
+        : "Also permanently delete series folder and all files on disk",
     });
-    if (!ok) return;
+    if (!res.confirmed) return;
     btn.disabled = true;
     try {
-      await api(`/api/v1/series/${id}`, { method: "DELETE" });
-      showToast(`Removed "${title}".`, "success");
+      await api(`/api/v1/series/${id}?delete_files=${res.checked ? "true" : "false"}`, {
+        method: "DELETE",
+      });
+      showToast(
+        res.checked ? `Removed "${title}" and deleted files on disk.` : `Removed "${title}".`,
+        "success"
+      );
       closeSeriesDetail();
       await loadSeries();
     } catch (err) {

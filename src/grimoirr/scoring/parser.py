@@ -51,7 +51,7 @@ _JUNK_FILE_RE = re.compile(
     re.IGNORECASE,
 )
 _BARE_SINGLE_ISSUE_RE = re.compile(
-    r"(?:^|[\s._])(?<!of\s)(?<!of\.)(?<!of_)(?!19\d{2}\b|20\d{2}\b)"
+    r"(?:^|[\s._])(?<!of\s)(?<!of\.)(?<!of_)(?<![-–]\s)(?<![-–])(?!19\d{2}\b|20\d{2}\b)"
     r"(\d{2,4}(?:\.\d{1,2}(?!\d))?)(?!\d)"
     r"(?=(?:[\s._]+\(?of\s+\d{1,3}\)?)?[\s._]+\(?(?:19|20)\d{2}\)?(?:\b|$))",
     re.IGNORECASE,

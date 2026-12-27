@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Grimoirr — Volume-First Comics &amp; Manga</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔮</text></svg>" />
-    <link rel="stylesheet" href="/static/styles.css?v=0.22.1" />
+    <link rel="stylesheet" href="/static/styles.css?v=0.23.0" />
   </head>
   <body>
     <header class="topbar">
@@ -333,6 +333,10 @@
       <form method="dialog" class="confirm-modal-body">
         <h3 id="confirm-modal-title">Confirm action</h3>
         <p id="confirm-modal-message" class="muted"></p>
+        <label id="confirm-modal-check-wrap" class="checkbox-inline confirm-modal-check hidden">
+          <input type="checkbox" id="confirm-modal-check" />
+          <span id="confirm-modal-check-label"></span>
+        </label>
         <div class="confirm-modal-actions">
           <button type="button" id="confirm-modal-cancel" class="btn">Cancel</button>
           <button type="button" id="confirm-modal-ok" class="btn primary">Confirm</button>
@@ -367,6 +371,6 @@
       </form>
     </dialog>
 
-    <script src="/static/app.js?v=0.22.1"></script>
+    <script src="/static/app.js?v=0.23.0"></script>
   </body>
 </html>

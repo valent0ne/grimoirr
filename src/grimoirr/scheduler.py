@@ -340,7 +340,17 @@ class AutomationScheduler:
         updated = self._repo.get_series(series.id)
         if updated is None:
             return
-        if updated.total_volumes and updated.owned_volumes >= updated.total_volumes:
+        profile = self._repo.get_profile(updated.profile_id)
+        non_single_owned = sum(
+            1
+            for v in self._repo.list_owned_volumes(series.id)
+            if not self._parser.parse(v.filename).is_single_issue
+        )
+        if (
+            updated.total_volumes
+            and non_single_owned >= updated.total_volumes
+            and (profile is None or profile.singles_policy != SinglesPolicy.AUTO)
+        ):
             if updated.status != SeriesStatus.COMPLETE:
                 self._repo.update_series_status(series.id, SeriesStatus.COMPLETE)
         elif updated.status == SeriesStatus.DOWNLOADING:
@@ -621,6 +631,7 @@ class AutomationScheduler:
                     monitors = self._repo.get_volume_monitors(series.id)
                     owned_vol_nums: dict[int, int] = {}
                     owned_single_nums: set[Decimal] = set()
+                    non_single_scores: list[int] = []
                     has_non_single_owned = False
                     for vol in owned:
                         p = self._parser.parse(vol.filename)
@@ -629,6 +640,7 @@ class AutomationScheduler:
                                 owned_single_nums.add(Decimal(p.issue_number))
                             continue
                         has_non_single_owned = True
+                        non_single_scores.append(vol.score)
                         for num in p.volumes:
                             owned_vol_nums[num] = max(owned_vol_nums.get(num, 0), vol.score)
                     max_owned_single = max(owned_single_nums, default=None)
@@ -689,13 +701,13 @@ class AutomationScheduler:
                                     continue
                                 has_missing = False
                         else:
-                            has_missing = not owned
+                            has_missing = not has_non_single_owned
                         if not has_missing:
                             # All candidate volumes owned: require protocol-neutral upgrade
                             existing_scores = (
                                 [owned_vol_nums[v] for v in cand_vols if monitors.get(v, True)]
                                 if cand_vols
-                                else [v.score for v in owned]
+                                else non_single_scores
                             )
                             current_best = max(existing_scores, default=0)
                             neutral = protocol_neutral_score(item, profile)

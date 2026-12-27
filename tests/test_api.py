@@ -1622,3 +1622,118 @@ def test_singles_policy_scheduler_and_profile_update(tmp_path: Path) -> None:
         )
         assert res_omni["grabbed"] == []
 
+        # Legacy allow_singles: true without singles_policy preserves AUTO
+        resp_legacy = client.put(
+            f"/api/v1/profiles/{DEFAULT_MANGA_PROFILE_ID}",
+            json={"name": "Manga Auto Singles", "allow_singles": True},
+        )
+        assert resp_legacy.status_code == 200
+        assert resp_legacy.json()["singles_policy"] == "auto"
+
+        # _update_status_after_import ignores singles when checking total_volumes
+        s3 = client.post(
+            "/api/v1/series",
+            json={
+                "title": "StatusCheck",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "total_volumes": 2,
+            },
+        ).json()
+        for i in (1, 2):
+            client.app.state.repo.add_owned_volume(
+                OwnedVolume(
+                    series_id=s3["id"],
+                    volume_label="single",
+                    filename=f"StatusCheck 00{i} (2024).cbz",
+                    size_bytes=20_000_000,
+                )
+            )
+        client.app.state.scheduler._update_status_after_import(
+            client.app.state.repo.get_series(s3["id"])
+        )
+        assert client.app.state.repo.get_series(s3["id"]).status == "wanted"
+
+        # Unnumbered omnibus is still grabbed under UPGRADE OFF when only singles are owned
+        client.put(
+            f"/api/v1/profiles/{DEFAULT_MANGA_PROFILE_ID}",
+            json={"name": "Manga Auto Singles", "singles_policy": "auto", "upgrade_mode": "off"},
+        )
+        fake_omnibus_upgrade = _FakeProwlarr(
+            [
+                ReleaseCandidate(
+                    title="StatusCheck Omnibus (2025) (Digital).cbz",
+                    protocol=ReleaseProtocol.USENET,
+                    indexer_id=1,
+                    guid="g_status_omni",
+                    size_bytes=500_000_000,
+                )
+            ]
+        )
+        res_up = asyncio.run(
+            client.app.state.scheduler.run_wanted_search(prowlarr_client=fake_omnibus_upgrade)
+        )
+        assert res_up["grabbed"] == ["StatusCheck Omnibus (2025) (Digital).cbz"]
+
+
+def test_delete_series_optional_delete_files(tmp_path: Path) -> None:
+    comics = tmp_path / "comics"
+    manga = tmp_path / "manga"
+    outside = tmp_path / "outside"
+    comics.mkdir()
+    manga.mkdir()
+    outside.mkdir()
+    (outside / "keep.cbz").write_bytes(b"keep")
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "del_series.db",
+        comics_root=comics,
+        manga_root=manga,
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        # 1. Default delete_files=false keeps folder on disk
+        s1_dir = manga / "KeepMe"
+        s1_dir.mkdir()
+        (s1_dir / "KeepMe v01.cbz").write_bytes(b"data")
+        s1 = client.post(
+            "/api/v1/series",
+            json={
+                "title": "KeepMe",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        assert client.delete(f"/api/v1/series/{s1['id']}").status_code == 204
+        assert s1_dir.exists()
+
+        # 2. delete_files=true removes folder & files on disk
+        s2_dir = manga / "DeleteMe"
+        s2_dir.mkdir()
+        (s2_dir / "DeleteMe v01.cbz").write_bytes(b"data")
+        s2 = client.post(
+            "/api/v1/series",
+            json={
+                "title": "DeleteMe",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        assert client.delete(f"/api/v1/series/{s2['id']}?delete_files=true").status_code == 204
+        assert not s2_dir.exists()
+
+        # 3. Symlinked series dir returns 422 and preserves outside target
+        link_dir = manga / "LinkMe"
+        link_dir.symlink_to(outside)
+        s3 = client.post(
+            "/api/v1/series",
+            json={
+                "title": "LinkMe",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        resp = client.delete(f"/api/v1/series/{s3['id']}?delete_files=true")
+        assert resp.status_code == 422
+        assert (outside / "keep.cbz").exists()
+
