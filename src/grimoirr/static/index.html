@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Grimoirr — Volume-First Comics &amp; Manga</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔮</text></svg>" />
-    <link rel="stylesheet" href="/static/styles.css?v=0.22.0" />
+    <link rel="stylesheet" href="/static/styles.css?v=0.22.1" />
   </head>
   <body>
     <header class="topbar">
@@ -296,14 +296,17 @@
             <label>Min Seeders <input id="np-seeders" type="number" min="0" value="1" /></label>
             <label>Usenet Bonus <input id="np-usenet" type="number" value="200" /></label>
             <label>Digital Bonus <input id="np-digital" type="number" value="150" /></label>
-            <label>
-              <span class="label-with-help">Singles Policy <button type="button" class="help-toggle-btn" data-help-toggle="np-singles-help" aria-expanded="false" aria-controls="np-singles-help" title="Explain Singles Policy options" aria-label="Explain Singles Policy options">i</button></span>
+            <div class="field-group">
+              <div class="label-with-help">
+                <label for="np-singles-policy">Singles Policy</label>
+                <button type="button" class="help-toggle-btn" data-help-toggle="np-singles-help" aria-expanded="false" aria-controls="np-singles-help" title="Explain Singles Policy options" aria-label="Explain Singles Policy options">i</button>
+              </div>
               <select id="np-singles-policy">
                 <option value="off" selected>Volumes Only</option>
                 <option value="manual">Manual Only</option>
                 <option value="auto">Auto (Volume-First)</option>
               </select>
-            </label>
+            </div>
           </div>
           <div id="np-singles-help" class="field-help-box hidden" role="note">
             <strong>Singles Policy</strong>
@@ -364,6 +367,6 @@
       </form>
     </dialog>
 
-    <script src="/static/app.js?v=0.22.0"></script>
+    <script src="/static/app.js?v=0.22.1"></script>
   </body>
 </html>

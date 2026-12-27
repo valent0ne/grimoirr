@@ -46,6 +46,7 @@ Existing comic and manga managers are split between weekly single-issue tools an
 | **Archive Format** | `.cbz` → `.cbr` → `.pdf` | Non-archive media rejected |
 | **Protocol** | `Usenet` → `Torrent` | Torrents below `min_seeders` rejected |
 | **Upgrade Mode** | `auto` *(default)* | Configurable per profile: `auto`, `notify`, `off` |
+| **Singles Policy** | `off` *(default)* | Configurable per profile: `off` (Volumes Only), `manual` (Manual Only), `auto` (Auto, Volume-First) |
 
 ## Prerequisites & Setup
 

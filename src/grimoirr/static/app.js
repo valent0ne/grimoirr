@@ -511,14 +511,17 @@ function renderProfiles() {
             <label>Min Seeders <input name="min_seeders" type="number" min="0" value="${p.min_seeders}" /></label>
             <label>Usenet Bonus <input name="usenet_bonus" type="number" value="${p.usenet_bonus}" /></label>
             <label>Digital Bonus <input name="digital_bonus" type="number" value="${p.digital_bonus}" /></label>
-            <label>
-              <span class="label-with-help">Singles Policy <button type="button" class="help-toggle-btn" data-help-toggle="${helpId}" aria-expanded="false" aria-controls="${helpId}" title="Explain Singles Policy options" aria-label="Explain Singles Policy options">i</button></span>
-              <select name="singles_policy">
+            <div class="field-group">
+              <div class="label-with-help">
+                <label for="profile-singles-policy-${escapeHtml(p.id)}">Singles Policy</label>
+                <button type="button" class="help-toggle-btn" data-help-toggle="${helpId}" aria-expanded="false" aria-controls="${helpId}" title="Explain Singles Policy options" aria-label="Explain Singles Policy options">i</button>
+              </div>
+              <select id="profile-singles-policy-${escapeHtml(p.id)}" name="singles_policy">
                 <option value="off"${singlesPolicy === "off" ? " selected" : ""}>Volumes Only</option>
                 <option value="manual"${singlesPolicy === "manual" ? " selected" : ""}>Manual Only</option>
                 <option value="auto"${singlesPolicy === "auto" ? " selected" : ""}>Auto (Volume-First)</option>
               </select>
-            </label>
+            </div>
           </div>
           <div id="${helpId}" class="field-help-box hidden" role="note">
             <strong>Singles Policy</strong>
@@ -1076,7 +1079,9 @@ function renderSeriesDetail(detail) {
               : `<div class="drawer-head"><h3>Volumes (${ownedCount} owned · ${missingCount} missing)</h3></div>`
       }
       <div id="detail-bulk-bar" class="bulk-bar hidden"></div>
-      <div id="detail-tabpanel-volumes"${availableTabs.length > 1 ? ' role="tabpanel" aria-labelledby="detail-tab-volumes"' : ""} class="${activeDetailFilesTab === "volumes" ? "" : "hidden"}" data-detail-tabpanel="volumes">
+      ${
+        availableTabs.includes("volumes")
+          ? `<div id="detail-tabpanel-volumes"${availableTabs.length > 1 ? ' role="tabpanel" aria-labelledby="detail-tab-volumes"' : ""} class="${activeDetailFilesTab === "volumes" ? "" : "hidden"}" data-detail-tabpanel="volumes">
         ${
           vols.length
             ? `<div class="table-wrap"><table class="volumes-table"><thead><tr><th class="vol-check-cell"><label class="checkbox-inline"><input type="checkbox" id="vol-select-all" aria-label="Select all volumes"${allVolsChecked ? " checked" : ""} /><span class="mobile-select-all-label">Select all</span></label></th><th>Mon.</th><th>Volume</th><th>Status</th><th>Files</th></tr></thead><tbody>${vols
@@ -1100,7 +1105,9 @@ function renderSeriesDetail(detail) {
                 .join("")}</tbody></table></div>`
             : `<p class="muted">No numbered volumes known yet. Click <strong>Refresh Metadata</strong> or <strong>Scan Folder</strong>.</p>`
         }
-      </div>
+      </div>`
+          : ""
+      }
       ${
         singles.length
           ? `<div id="detail-tabpanel-singles"${availableTabs.length > 1 ? ' role="tabpanel" aria-labelledby="detail-tab-singles"' : ""} class="${activeDetailFilesTab === "singles" ? "" : "hidden"}" data-detail-tabpanel="singles">
@@ -2810,7 +2817,14 @@ toggleProfileBtn.addEventListener("click", () => {
   const hidden = newProfileForm.classList.toggle("hidden");
   toggleProfileBtn.setAttribute("aria-expanded", String(!hidden));
 });
+function hideNewProfileHelp() {
+  const helpBox = document.getElementById("np-singles-help");
+  if (helpBox) helpBox.classList.add("hidden");
+  const helpBtn = newProfileForm.querySelector('[data-help-toggle="np-singles-help"]');
+  if (helpBtn) helpBtn.setAttribute("aria-expanded", "false");
+}
 document.getElementById("cancel-profile-btn").addEventListener("click", () => {
+  hideNewProfileHelp();
   newProfileForm.classList.add("hidden");
   toggleProfileBtn.setAttribute("aria-expanded", "false");
 });
@@ -2844,6 +2858,7 @@ newProfileForm.addEventListener("submit", async (e) => {
       }),
     });
     e.target.reset();
+    hideNewProfileHelp();
     newProfileForm.classList.add("hidden");
     toggleProfileBtn.setAttribute("aria-expanded", "false");
     showToast("Created quality profile.", "success");

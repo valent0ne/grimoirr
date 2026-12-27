@@ -41,7 +41,6 @@ from grimoirr.config import (
 from grimoirr.db import GrimoirrRepository
 from grimoirr.models import (
     BlocklistEntry,
-    EditionTier,
     ImportHistoryEntry,
     MediaType,
     MetadataMatch,
@@ -473,9 +472,10 @@ def update_profile(request: Request, profile_id: str, payload: ProfileUpdate) ->
         )
     merged = existing.model_dump()
     updates = payload.model_dump(exclude_unset=True)
+    if updates.get("singles_policy") is None:
+        updates.pop("singles_policy", None)
     if "singles_policy" in updates and "allow_singles" not in updates:
-        if updates["singles_policy"] is not None:
-            updates["allow_singles"] = updates["singles_policy"] != SinglesPolicy.OFF
+        updates["allow_singles"] = updates["singles_policy"] != SinglesPolicy.OFF
     elif "allow_singles" in updates and "singles_policy" not in updates:
         updates["singles_policy"] = (
             SinglesPolicy.MANUAL if updates["allow_singles"] else SinglesPolicy.OFF
@@ -1593,13 +1593,10 @@ def get_series_detail(request: Request, series_id: int) -> SeriesDetailResponse:
         parsed = _scorer._parser.parse(vol.filename)
         effective_vol = (
             vol.model_copy(update={"edition_tier": parsed.edition_tier})
-            if vol.edition_tier == EditionTier.UNKNOWN
-            and parsed.edition_tier != EditionTier.UNKNOWN
+            if parsed.edition_tier != vol.edition_tier
             else vol
         )
-        if parsed.is_single_issue or (
-            not parsed.volumes and effective_vol.edition_tier == EditionTier.SINGLE_ISSUE
-        ):
+        if parsed.is_single_issue:
             singles.append(
                 SingleIssueDetailItem(issue_number=parsed.issue_number, file=effective_vol)
             )
