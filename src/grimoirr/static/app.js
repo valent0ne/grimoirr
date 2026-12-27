@@ -731,7 +731,7 @@ function renderSearchModalResults(seriesId, results, headingLabel = "Results", s
   contentEl.innerHTML = visible.length
     ? `<div class="table-wrap"><table><thead><tr><th>Score</th><th>Tier/Fmt</th><th>Proto</th><th>Size</th><th>Seed</th><th>Release</th><th>Action</th></tr></thead><tbody>${visible
         .map((r) => {
-          const canGrab = r.accepted && r.candidate.guid && r.candidate.indexer_id != null;
+          const canGrab = Boolean(r.candidate.guid && r.candidate.indexer_id != null);
           const notes = r.rejection_reasons?.length ? `<div class="status-bad">${escapeHtml(r.rejection_reasons.join("; "))}</div>` : "";
           return `<tr>
             <td class="${r.accepted ? "status-ok" : "status-bad"}">${r.score}</td>
@@ -742,8 +742,8 @@ function renderSearchModalResults(seriesId, results, headingLabel = "Results", s
             <td>${escapeHtml(r.candidate.title)}${notes}</td>
             <td>${
               canGrab
-                ? `<button type="button" class="btn small secondary" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}">${ICONS.download}<span>Grab</span></button>`
-                : `<span class="muted">${r.accepted ? "No guid" : "Rejected"}</span>`
+                ? `<button type="button" class="btn small${r.accepted ? " secondary" : ""}" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}"${r.accepted ? "" : ' title="Override rejection and grab anyway"'}>${ICONS.download}<span>Grab</span></button>`
+                : `<span class="muted">No guid</span>`
             }</td>
           </tr>`;
         })
@@ -808,7 +808,7 @@ function renderSearchDrawer(id, drawer, results, showAll = false, headingLabel =
   drawer.innerHTML = visible.length
     ? `${closeBtn}<div class="table-wrap"><table><thead><tr><th>Score</th><th>Tier/Fmt</th><th>Proto</th><th>Size</th><th>Seed</th><th>Release</th><th>Action</th></tr></thead><tbody>${visible
         .map((r) => {
-          const canGrab = r.accepted && r.candidate.guid && r.candidate.indexer_id != null;
+          const canGrab = Boolean(r.candidate.guid && r.candidate.indexer_id != null);
           const notes = r.rejection_reasons?.length ? `<div class="status-bad">${escapeHtml(r.rejection_reasons.join("; "))}</div>` : "";
           return `<tr>
             <td class="${r.accepted ? "status-ok" : "status-bad"}">${r.score}</td>
@@ -819,8 +819,8 @@ function renderSearchDrawer(id, drawer, results, showAll = false, headingLabel =
             <td>${escapeHtml(r.candidate.title)}${notes}</td>
             <td>${
               canGrab
-                ? `<button type="button" class="btn small secondary" data-action="grab" data-id="${id}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}">${ICONS.download}<span>Grab</span></button>`
-                : `<span class="muted">${r.accepted ? "No guid" : "Rejected"}</span>`
+                ? `<button type="button" class="btn small${r.accepted ? " secondary" : ""}" data-action="grab" data-id="${id}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}"${r.accepted ? "" : ' title="Override rejection and grab anyway"'}>${ICONS.download}<span>Grab</span></button>`
+                : `<span class="muted">No guid</span>`
             }</td>
           </tr>`;
         })
