@@ -214,8 +214,11 @@ def test_live_scoring_regressions_par2_scrape_and_bare_singles() -> None:
         allow_singles=False,
     )
 
-    # 1. Raw .par2 / botscrape scrape junk must be rejected
-    junk = 'botscrape scrape 2023.29.10 [2/9] - "[Homunculus] Bashful Break (x3200).cbz.vol07+08.par2"'
+    # 1. Raw .par2 / scrape junk must be rejected
+    junk = (
+        'botscrape scrape 2023.29.10 [2/9] - '
+        '"[Homunculus] Bashful Break (x3200).cbz.vol07+08.par2"'
+    )
     parsed_junk = parser.parse(junk)
     assert parsed_junk.is_non_comic_media is True
     assert parsed_junk.volumes == []
