@@ -154,14 +154,14 @@ class ReleaseParser:
         for start_s, end_s in _RANGE_RE.findall(title):
             start, end = int(start_s), int(end_s)
             if (
-                0 < start <= end <= MAX_VOLUME_NUMBER
+                0 <= start <= end <= MAX_VOLUME_NUMBER
                 and (end - start) <= 250
                 and not (1900 <= start <= 2099 or 1900 <= end <= 2099)
             ):
                 nums.update(range(start, end + 1))
         for m in _VOLUME_RE.findall(title):
             val = int(m)
-            if 0 < val <= MAX_VOLUME_NUMBER and not (1900 <= val <= 2099):
+            if 0 <= val <= MAX_VOLUME_NUMBER and not (1900 <= val <= 2099):
                 nums.add(val)
         return sorted(nums)
 

@@ -421,3 +421,23 @@ def test_language_priority_detection_and_scoring() -> None:
     assert r_en.accepted is True and r_it.accepted is True and r_fr.accepted is True
     assert r_en.score - r_it.score == 150
     assert r_en.score - r_fr.score == 300
+
+
+def test_parser_recognizes_volume_zero() -> None:
+    from grimoirr.models import format_volume_label
+
+    parser = ReleaseParser()
+
+    v00_name = "Transmetropolitan v00 - Tales of Human Waste (2004).cbz"
+    v00 = parser.parse(v00_name)
+    assert v00.volumes == [0]
+    assert v00.edition_tier == EditionTier.VOLUME
+    assert format_volume_label(v00.volumes, v00_name) == "v00"
+
+    v00_range = parser.parse("Example Series v00-v02 (2024).cbz")
+    assert v00_range.volumes == [0, 1, 2]
+    assert v00_range.edition_tier == EditionTier.VOLUME
+
+    par2 = parser.parse("Example.vol00+01.par2")
+    assert par2.volumes == []
+    assert par2.is_non_comic_media is True
