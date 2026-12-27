@@ -67,6 +67,7 @@ from grimoirr.scheduler import (
     AutomationScheduler,
     JobStatus,
     SchedulerStatus,
+    _match_series_for_download,
     _matches_komga_library,
 )
 from grimoirr.scoring import QualityScorer
@@ -1222,8 +1223,15 @@ def update_system_config(
 
 
 @router.get("/downloads", response_model=DownloadsResponse)
-async def list_downloads(request: Request) -> DownloadsResponse:
+async def list_downloads(
+    request: Request,
+    show_all: bool = Query(default=False),
+) -> DownloadsResponse:
     cfg = _settings(request)
+    series_list = [] if show_all else _repo(request).list_series()
+    allowed_labels = {
+        lbl.strip() for lbl in cfg.transmission_labels.split(",") if lbl.strip()
+    }
     items: list[DownloadQueueItem] = []
     errors: list[str] = []
 
@@ -1237,6 +1245,12 @@ async def list_downloads(request: Request) -> DownloadsResponse:
                     client=sab_http,
                 )
                 for q in await sab.get_queue():
+                    if not show_all:
+                        if cfg.sabnzbd_category:
+                            if q.category != cfg.sabnzbd_category:
+                                continue
+                        elif _match_series_for_download(q.name, series_list) is None:
+                            continue
                     items.append(
                         DownloadQueueItem(
                             client="sabnzbd",
@@ -1250,6 +1264,12 @@ async def list_downloads(request: Request) -> DownloadsResponse:
                     )
                 for h in await sab.get_history(limit=15):
                     if h.status.lower() in {"failed", "aborted"}:
+                        if not show_all:
+                            if cfg.sabnzbd_category:
+                                if h.category != cfg.sabnzbd_category:
+                                    continue
+                            elif _match_series_for_download(h.name, series_list) is None:
+                                continue
                         items.append(
                             DownloadQueueItem(
                                 client="sabnzbd",
@@ -1289,6 +1309,12 @@ async def list_downloads(request: Request) -> DownloadsResponse:
                     client=tx_http,
                 )
                 for t in await tx.list_torrents():
+                    if not show_all:
+                        if allowed_labels:
+                            if not allowed_labels.intersection(t.labels):
+                                continue
+                        elif _match_series_for_download(t.name, series_list) is None:
+                            continue
                     label = (
                         tx_status_map.get(t.status, "Unknown")
                         if t.status is not None

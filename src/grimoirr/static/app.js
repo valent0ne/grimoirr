@@ -459,7 +459,8 @@ async function loadDownloadsSection() {
     dlEl.innerHTML = `<p class="muted">Loading downloads…</p>`;
   }
   try {
-    const downloads = await api("/api/v1/downloads");
+    const showAll = Boolean(document.getElementById("downloads-show-all")?.checked);
+    const downloads = await api(`/api/v1/downloads?show_all=${showAll ? "true" : "false"}`);
     const dlRows = downloads.items || [];
     const dlErr = (downloads.errors || []).length
       ? `<p class="status-bad">${escapeHtml(downloads.errors.join(" | "))}</p>`
@@ -485,7 +486,7 @@ async function loadDownloadsSection() {
               </tr>`;
             })
             .join("")}</tbody></table>`
-        : `<p class="muted">No active or failed downloads.</p>`);
+        : `<p class="muted">${showAll ? "No active or failed downloads." : "No active or failed Grimoirr downloads."}</p>`);
   } catch (err) {
     dlEl.innerHTML = `<p class="status-bad">Could not load downloads: ${escapeHtml(err.message)}</p>`;
   }
@@ -1805,6 +1806,9 @@ document.addEventListener("click", (e) => {
 // Section refresh buttons
 document.getElementById("refresh-downloads-btn").addEventListener("click", (e) => {
   withButtonSpinner(e.currentTarget, loadDownloadsSection);
+});
+document.getElementById("downloads-show-all")?.addEventListener("change", () => {
+  loadDownloadsSection();
 });
 document.getElementById("refresh-automation-btn").addEventListener("click", (e) => {
   withButtonSpinner(e.currentTarget, loadSystemStatusSections);

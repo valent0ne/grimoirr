@@ -1745,3 +1745,62 @@ def test_delete_series_optional_delete_files(tmp_path: Path) -> None:
         assert lang_resp.status_code == 200
         assert lang_resp.json()["preferred_language"] == "en, it"
 
+
+def test_list_downloads_filters_to_grimoirr_items_by_default(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    from grimoirr.adapters.sabnzbd import SabnzbdClient, SabnzbdItem
+    from grimoirr.adapters.transmission import TransmissionClient, TransmissionTorrent
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "dl_filter.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        sabnzbd_url="http://sab.local",
+        sabnzbd_api_key="testkey",
+        transmission_url="http://tx.local/rpc",
+        scheduler_enabled=False,
+    )
+
+    async def _fake_queue(self: SabnzbdClient) -> list[SabnzbdItem]:
+        return [
+            SabnzbdItem(nzo_id="1", name="TrackedManga v01 (2024).cbz", status="Downloading"),
+            SabnzbdItem(nzo_id="2", name="Some.Movie.2024.1080p", status="Downloading"),
+        ]
+
+    async def _fake_history(self: SabnzbdClient, limit: int = 30) -> list[SabnzbdItem]:
+        return [
+            SabnzbdItem(nzo_id="3", name="Random.Show.S01E01", status="Failed"),
+        ]
+
+    async def _fake_torrents(self: TransmissionClient) -> list[TransmissionTorrent]:
+        return [
+            TransmissionTorrent(
+                id=1, name="TrackedManga v02 (2024).cbz", percent_done=0.5, labels=[]
+            ),
+            TransmissionTorrent(
+                id=2, name="Linux ISO 2024", percent_done=0.2, labels=[]
+            ),
+        ]
+
+    monkeypatch.setattr(SabnzbdClient, "get_queue", _fake_queue)
+    monkeypatch.setattr(SabnzbdClient, "get_history", _fake_history)
+    monkeypatch.setattr(TransmissionClient, "list_torrents", _fake_torrents)
+
+    with TestClient(create_app(settings)) as client:
+        client.post(
+            "/api/v1/series",
+            json={
+                "title": "TrackedManga",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        )
+        filtered = client.get("/api/v1/downloads").json()["items"]
+        assert sorted(i["name"] for i in filtered) == [
+            "TrackedManga v01 (2024).cbz",
+            "TrackedManga v02 (2024).cbz",
+        ]
+        all_items = client.get("/api/v1/downloads?show_all=true").json()["items"]
+        assert len(all_items) == 5
+
