@@ -40,7 +40,7 @@ _NON_COMIC_MEDIA_RE = re.compile(
 )
 _PAR2_BLOCK_RE = re.compile(r"\.vol\d+\+\d+\.par2\b", re.IGNORECASE)
 _JUNK_FILE_RE = re.compile(
-    r"(?:\.par2\b|\bvol\d+\+\d+\b|\bbotscrape\b|\bscrape\b|\.(?:nzb|nfo|sfv|exe|srt)\b)",
+    r"(?:\.par2\b|\bvol\d+\+\d+\b|\bscrape\b|\.(?:nzb|nfo|sfv|exe|srt)\b)",
     re.IGNORECASE,
 )
 _BARE_SINGLE_ISSUE_RE = re.compile(

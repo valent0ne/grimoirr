@@ -926,6 +926,7 @@ dialog.settings-modal::backdrop {
   font-size: 0.84rem;
 }
 .vol-file-meta { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+td .vol-file-meta { min-width: 200px; }
 .vol-file-sub { color: var(--muted); font-size: 0.78rem; }
 .vol-delete-btn {
   width: 34px;
