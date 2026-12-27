@@ -700,6 +700,50 @@ def test_api_series_detail_monitor_and_delete_volume(tmp_path: Path) -> None:
         assert after_del["volumes"][0]["files"] == []
 
 
+def test_series_detail_splits_volumes_singles_and_other(tmp_path: Path) -> None:
+    import zipfile
+
+    comics = tmp_path / "comics"
+    manga = tmp_path / "manga"
+    s_dir = manga / "DemoSplit"
+    s_dir.mkdir(parents=True)
+    files = [
+        "DemoSplit v01 (2023).cbz",
+        "DemoSplit 060 (2025) (Digital).cbz",
+        "DemoSplit 059.2 (2025) (Digital).cbz",
+        "DemoSplit 059.1 (2024) (Digital).cbz",
+        "DemoSplit Compendium (2025).cbz",
+    ]
+    for name in files:
+        with zipfile.ZipFile(s_dir / name, "w") as zf:
+            zf.writestr("001.jpg", b"\xff\xd8\xff\xe0" + b"x" * 1_050_000)
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "split.db",
+        comics_root=comics,
+        manga_root=manga,
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "DemoSplit",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        sid = s["id"]
+        assert client.post(f"/api/v1/series/{sid}/scan").status_code == 200
+
+        body = client.get(f"/api/v1/series/{sid}").json()
+        assert [v["volume_number"] for v in body["volumes"] if v["owned"]] == [1]
+        assert [it["issue_number"] for it in body["singles"]] == ["59.1", "59.2", "60"]
+        assert [f["filename"] for f in body["unnumbered_files"]] == [
+            "DemoSplit Compendium (2025).cbz"
+        ]
+
+
 def test_api_scheduler_job_and_settings_toggles_and_symlink_dir_block(tmp_path: Path) -> None:
     comics = tmp_path / "comics"
     manga = tmp_path / "manga"

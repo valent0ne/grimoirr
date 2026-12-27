@@ -19,7 +19,8 @@ _RANGE_RE = re.compile(
     re.IGNORECASE,
 )
 _SINGLE_ISSUE_RE = re.compile(
-    r"(?:(?<!\w)#\s*\d{1,4}(?!\s*[-–]\s*\d)|\b(?:issue|ch(?:apter)?\.?)\s*\d{1,4}(?!\s*[-–]\s*\d)\b)",
+    r"(?:(?<!\w)#\s*0*(\d{1,4}(?:\.\d{1,2})?)(?!\s*[-–]\s*\d)"
+    r"|\b(?:issue|ch(?:apter)?\.?)\s*0*(\d{1,4}(?:\.\d{1,2})?)(?!\s*[-–]\s*\d)\b)",
     re.IGNORECASE,
 )
 _FORMAT_CBZ_RE = re.compile(r"(?:\.cbz\b|\bcbz\b)", re.IGNORECASE)
@@ -44,7 +45,7 @@ _JUNK_FILE_RE = re.compile(
     re.IGNORECASE,
 )
 _BARE_SINGLE_ISSUE_RE = re.compile(
-    r"(?:^|[\s._])(?!19\d{2}|20\d{2})(\d{2,3})(?=[\s._]+\(?(?:19|20)\d{2}\)?(?:\b|$))"
+    r"(?:^|[\s._])(?!19\d{2}\b|20\d{2}\b)(\d{2,4}(?:\.\d{1,2})?)(?=[\s._]+\(?(?:19|20)\d{2}\)?(?:\b|$))"
 )
 _COLLECTED_KEYWORD_RE = re.compile(r"\b(tpb|hc|hardcover|trade\s+paperback)\b", re.IGNORECASE)
 _EXT_SUFFIX_RE = re.compile(r"\.(cbz|cbr|pdf|zip)$", re.IGNORECASE)
@@ -64,13 +65,26 @@ class ReleaseParser:
             or _DELUXE_RE.search(cleaned_title)
             or _COLLECTED_KEYWORD_RE.search(cleaned_title)
         )
-        has_single_marker = bool(_SINGLE_ISSUE_RE.search(cleaned_title))
-        has_bare_single = bool(
-            not volumes
-            and not has_collected
-            and _BARE_SINGLE_ISSUE_RE.search(cleaned_title)
+        single_match = _SINGLE_ISSUE_RE.search(cleaned_title)
+        bare_single_match = (
+            _BARE_SINGLE_ISSUE_RE.search(cleaned_title)
+            if not volumes and not has_collected
+            else None
         )
+        has_single_marker = bool(single_match)
+        has_bare_single = bool(bare_single_match)
         is_single_issue = (has_single_marker and not has_collected) or has_bare_single
+        issue_number: str | None = None
+        if is_single_issue:
+            raw_issue = (
+                (single_match.group(1) or single_match.group(2))
+                if single_match
+                else bare_single_match.group(1)
+                if bare_single_match
+                else None
+            )
+            if raw_issue is not None:
+                issue_number = self._normalize_issue_number(raw_issue)
         edition_tier = self._detect_edition_tier(cleaned_title, volumes, is_single_issue)
         year_match = _PAREN_YEAR_RE.search(cleaned_title) or _YEAR_RE.search(cleaned_title)
         title_no_ext = _EXT_SUFFIX_RE.sub("", cleaned_title.strip())
@@ -85,12 +99,20 @@ class ReleaseParser:
             archive_format=archive_format,
             volumes=volumes,
             is_single_issue=is_single_issue,
+            issue_number=issue_number,
             is_digital=bool(_DIGITAL_RE.search(cleaned_title)),
             is_non_english=bool(_NON_ENGLISH_RE.search(cleaned_title)),
             is_non_comic_media=bool(_NON_COMIC_MEDIA_RE.search(cleaned_title)) or is_junk,
             year=int(year_match.group(1)) if year_match else None,
             release_group=release_group,
         )
+
+    @staticmethod
+    def _normalize_issue_number(raw: str) -> str:
+        if "." in raw:
+            whole, frac = raw.split(".", 1)
+            return f"{int(whole)}.{frac}"
+        return str(int(raw))
 
     @staticmethod
     def _detect_format(title: str) -> ArchiveFormat:

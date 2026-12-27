@@ -141,6 +141,7 @@ class ParsedRelease(BaseModel):
     archive_format: ArchiveFormat = ArchiveFormat.UNKNOWN
     volumes: list[int] = Field(default_factory=list)
     is_single_issue: bool = False
+    issue_number: str | None = None
     is_digital: bool = False
     is_non_english: bool = False
     is_non_comic_media: bool = False
@@ -376,12 +377,20 @@ class VolumeDetailItem(BaseModel):
     files: list[OwnedVolume] = Field(default_factory=list)
 
 
+class SingleIssueDetailItem(BaseModel):
+    """Single issue/chapter entry with optional normalized issue number."""
+
+    issue_number: str | None = None
+    file: OwnedVolume
+
+
 class SeriesDetailResponse(BaseModel):
-    """Full series detail payload including numbered volumes and unnumbered editions."""
+    """Full series detail payload including volumes, single issues, and other editions."""
 
     series: SeriesResponse
     profile_name: str
     volumes: list[VolumeDetailItem] = Field(default_factory=list)
+    singles: list[SingleIssueDetailItem] = Field(default_factory=list)
     unnumbered_files: list[OwnedVolume] = Field(default_factory=list)
 
 
