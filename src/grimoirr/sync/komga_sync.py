@@ -76,11 +76,12 @@ class KomgaSyncService:
             discovered_names.add(entry.name)
             existing = existing_by_name.get(entry.name)
             if existing is not None:
+                disk_size = entry.stat().st_size
                 scored = self._scorer.score(
                     ReleaseCandidate(
                         title=entry.name,
                         protocol=ReleaseProtocol.DDL,
-                        size_bytes=existing.size_bytes,
+                        size_bytes=disk_size,
                     ),
                     profile,
                 )
@@ -88,6 +89,8 @@ class KomgaSyncService:
                 if (
                     scored.parsed.edition_tier != existing.edition_tier
                     or label != existing.volume_label
+                    or disk_size != existing.size_bytes
+                    or scored.score != existing.score
                 ):
                     updated_volumes.append(
                         existing.model_copy(
@@ -95,6 +98,7 @@ class KomgaSyncService:
                                 "volume_label": label,
                                 "edition_tier": scored.parsed.edition_tier,
                                 "score": scored.score,
+                                "size_bytes": disk_size,
                             }
                         )
                     )

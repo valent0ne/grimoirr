@@ -216,3 +216,40 @@ def test_anilist_sync_handles_folder_collision_and_zero_volumes(tmp_path: Path) 
     asyncio.run(run())
     fresh = repo.find_series_by_external_id("anilist", "992")
     assert fresh is not None and fresh.total_volumes is None
+
+
+def test_komga_local_scan_updates_size_bytes_when_file_replaced_in_place(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="Example Manga",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+        )
+    )
+    manga_dir = tmp_path / "manga" / "Example Manga"
+    manga_dir.mkdir(parents=True)
+    cbz_path = manga_dir / "Example Manga v01 (2024).cbz"
+    with zipfile.ZipFile(cbz_path, "w") as zf:
+        zf.writestr("001.jpg", b"a" * 200)
+
+    scanner = KomgaSyncService(
+        repo,
+        tmp_path / "comics",
+        tmp_path / "manga",
+        validator=ArchiveValidator(min_size_bytes=10),
+    )
+    first = scanner.scan_series(series.id)
+    assert first.discovered == 1 and first.added == 1
+    initial_size = cbz_path.stat().st_size
+    assert repo.list_owned_volumes(series.id)[0].size_bytes == initial_size
+
+    with zipfile.ZipFile(cbz_path, "w") as zf:
+        zf.writestr("001.jpg", b"a" * 200)
+        zf.writestr("002.jpg", b"b" * 500)
+    new_size = cbz_path.stat().st_size
+    assert new_size > initial_size
+
+    second = scanner.scan_series(series.id)
+    assert second.discovered == 1 and second.added == 0
+    assert repo.list_owned_volumes(series.id)[0].size_bytes == new_size
