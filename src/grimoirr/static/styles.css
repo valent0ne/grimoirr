@@ -305,7 +305,8 @@ textarea[name="custom_formats_json"], #np-custom-formats {
   gap: 0.8rem;
   margin-bottom: 0.8rem;
 }
-label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; color: var(--muted); }
+label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; color: var(--muted); min-width: 0; }
+label code { overflow-wrap: anywhere; word-break: break-word; }
 input, select, textarea {
   background: var(--bg);
   color: var(--text);
