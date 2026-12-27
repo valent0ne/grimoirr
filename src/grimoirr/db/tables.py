@@ -19,6 +19,7 @@ class QualityProfileTable(Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     media_type: Mapped[str] = mapped_column(String(16), nullable=False)
     allow_singles: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    singles_policy: Mapped[str] = mapped_column(String(16), default="off", nullable=False)
     upgrade_mode: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
     preferred_language: Mapped[str] = mapped_column(String(8), default="en", nullable=False)
     min_seeders: Mapped[int] = mapped_column(Integer, default=1, nullable=False)

@@ -9,6 +9,7 @@ from grimoirr.models import (
     ReleaseCandidate,
     ReleaseProtocol,
     ScoredRelease,
+    SinglesPolicy,
     UpgradeAction,
 )
 from grimoirr.scoring.parser import ReleaseParser
@@ -90,7 +91,7 @@ class QualityScorer:
             rejections.append("non-comic media detected")
         if profile.preferred_language.lower() == "en" and parsed.is_non_english:
             rejections.append("non-English release")
-        if not profile.allow_singles and parsed.is_single_issue:
+        if profile.singles_policy == SinglesPolicy.OFF and parsed.is_single_issue:
             rejections.append("single issue/chapter rejected by profile")
         if candidate.protocol == ReleaseProtocol.TORRENT:
             seeders = candidate.seeders if candidate.seeders is not None else 0

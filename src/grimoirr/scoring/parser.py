@@ -18,9 +18,15 @@ _RANGE_RE = re.compile(
     r"\bv(?:ol(?:ume)?\.?)?\s*0*(\d{1,4})\s*[-–]\s*(?:v(?:ol(?:ume)?\.?)?\s*)?0*(\d{1,4})\b",
     re.IGNORECASE,
 )
+_ISSUE_RANGE_RE = re.compile(
+    r"(?:(?<!\w)#\s*\d{1,4}(?:\.\d{1,2})?\s*[-–]\s*(?:#\s*)?\d{1,4}(?:\.\d{1,2})?"
+    r"|\b(?:issue|ch(?:apter)?\.?)\s*\d{1,4}(?:\.\d{1,2})?\s*[-–]\s*"
+    r"(?:(?:issue|ch(?:apter)?\.?|#)\s*)?\d{1,4}(?:\.\d{1,2})?\b)",
+    re.IGNORECASE,
+)
 _SINGLE_ISSUE_RE = re.compile(
-    r"(?:(?<!\w)#\s*0*(\d{1,4}(?:\.\d{1,2})?)(?!\s*[-–]\s*\d)"
-    r"|\b(?:issue|ch(?:apter)?\.?)\s*0*(\d{1,4}(?:\.\d{1,2})?)(?!\s*[-–]\s*\d)\b)",
+    r"(?:(?<!\w)#\s*0*(\d{1,4}(?:\.\d{1,2}(?!\d))?)(?!\d)"
+    r"|\b(?:issue|ch(?:apter)?\.?)\s*0*(\d{1,4}(?:\.\d{1,2}(?!\d))?)(?!\d)\b)",
     re.IGNORECASE,
 )
 _FORMAT_CBZ_RE = re.compile(r"(?:\.cbz\b|\bcbz\b)", re.IGNORECASE)
@@ -45,7 +51,10 @@ _JUNK_FILE_RE = re.compile(
     re.IGNORECASE,
 )
 _BARE_SINGLE_ISSUE_RE = re.compile(
-    r"(?:^|[\s._])(?!19\d{2}\b|20\d{2}\b)(\d{2,4}(?:\.\d{1,2})?)(?=[\s._]+\(?(?:19|20)\d{2}\)?(?:\b|$))"
+    r"(?:^|[\s._])(?<!of\s)(?<!of\.)(?<!of_)(?!19\d{2}\b|20\d{2}\b)"
+    r"(\d{2,4}(?:\.\d{1,2}(?!\d))?)(?!\d)"
+    r"(?=(?:[\s._]+\(?of\s+\d{1,3}\)?)?[\s._]+\(?(?:19|20)\d{2}\)?(?:\b|$))",
+    re.IGNORECASE,
 )
 _COLLECTED_KEYWORD_RE = re.compile(r"\b(tpb|hc|hardcover|trade\s+paperback)\b", re.IGNORECASE)
 _EXT_SUFFIX_RE = re.compile(r"\.(cbz|cbr|pdf|zip)$", re.IGNORECASE)
@@ -65,9 +74,10 @@ class ReleaseParser:
             or _DELUXE_RE.search(cleaned_title)
             or _COLLECTED_KEYWORD_RE.search(cleaned_title)
         )
-        single_match = _SINGLE_ISSUE_RE.search(cleaned_title)
+        title_no_issue_ranges = _ISSUE_RANGE_RE.sub(" ", cleaned_title)
+        single_match = _SINGLE_ISSUE_RE.search(title_no_issue_ranges)
         bare_single_match = (
-            _BARE_SINGLE_ISSUE_RE.search(cleaned_title)
+            _BARE_SINGLE_ISSUE_RE.search(title_no_issue_ranges)
             if not volumes and not has_collected
             else None
         )

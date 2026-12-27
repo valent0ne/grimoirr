@@ -6,6 +6,7 @@ import logging
 import re
 from contextlib import suppress
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -22,6 +23,7 @@ from grimoirr.models import (
     MediaType,
     SeriesResponse,
     SeriesStatus,
+    SinglesPolicy,
     UpgradeAction,
     UpgradeMode,
 )
@@ -618,14 +620,21 @@ class AutomationScheduler:
                     owned = self._repo.list_owned_volumes(series.id)
                     monitors = self._repo.get_volume_monitors(series.id)
                     owned_vol_nums: dict[int, int] = {}
+                    owned_single_nums: set[Decimal] = set()
                     for vol in owned:
                         p = self._parser.parse(vol.filename)
+                        if p.is_single_issue:
+                            if p.issue_number is not None:
+                                owned_single_nums.add(Decimal(p.issue_number))
+                            continue
                         for num in p.volumes:
                             owned_vol_nums[num] = max(owned_vol_nums.get(num, 0), vol.score)
+                    max_owned_single = max(owned_single_nums, default=None)
 
                     if (
                         series.total_volumes
                         and profile.upgrade_mode == UpgradeMode.OFF
+                        and profile.singles_policy != SinglesPolicy.AUTO
                         and all(
                             (not monitors.get(v, True)) or (v in owned_vol_nums)
                             for v in range(1, series.total_volumes + 1)
@@ -648,6 +657,21 @@ class AutomationScheduler:
                             continue
                         if self._repo.is_blocklisted(item.candidate.title, series_id=series.id):
                             continue
+                        if item.parsed.is_single_issue:
+                            if profile.singles_policy != SinglesPolicy.AUTO:
+                                continue
+                            if item.parsed.issue_number is not None:
+                                cand_issue = Decimal(item.parsed.issue_number)
+                                if cand_issue in owned_single_nums:
+                                    continue
+                                if owned_vol_nums and (
+                                    max_owned_single is None or cand_issue <= max_owned_single
+                                ):
+                                    continue
+                            elif owned:
+                                continue
+                            pick = item
+                            break
                         cand_vols = item.parsed.volumes
                         if cand_vols:
                             missing_vols = [v for v in cand_vols if v not in owned_vol_nums]
