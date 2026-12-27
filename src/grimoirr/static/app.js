@@ -467,7 +467,7 @@ async function loadDownloadsSection() {
     dlEl.innerHTML =
       dlErr +
       (dlRows.length
-        ? `<table><thead><tr><th>Name</th><th>Client</th><th>Status</th><th>Progress</th><th>Size</th><th>Speed / Peers</th><th>Action</th></tr></thead><tbody>${dlRows
+        ? `<table class="downloads-table"><thead><tr><th>Name</th><th>Client</th><th>Status</th><th>Progress</th><th>Size</th><th>Speed / Peers</th><th>Action</th></tr></thead><tbody>${dlRows
             .map((d) => {
               const pct = Math.min(100, Math.max(0, Number(d.progress_pct) || 0));
               const rateStr = d.rate_bps ? `${(d.rate_bps / 1024).toFixed(0)} KB/s` : "—";
@@ -475,13 +475,13 @@ async function loadDownloadsSection() {
               const bad = ["failed", "aborted"].includes(d.status.toLowerCase());
               const clientLabel = d.client === "sabnzbd" ? "SABnzbd" : d.client === "transmission" ? "Transmission" : d.client;
               return `<tr>
-                <td>${escapeHtml(d.name)}</td>
-                <td>${escapeHtml(clientLabel)}</td>
-                <td class="${bad ? "status-bad" : ""}">${escapeHtml(d.status)}${d.fail_message ? `<div class="muted">${escapeHtml(d.fail_message)}</div>` : ""}</td>
-                <td><span class="progress-cell"><span class="progress-track"><span class="progress-fill" style="width:${pct}%"></span></span>${Math.round(pct)}%</span></td>
-                <td>${escapeHtml(d.size)}</td>
-                <td>${escapeHtml([rateStr, peerStr].filter(Boolean).join(" · "))}</td>
-                <td><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${pct}" aria-label="Delete ${escapeHtml(d.name)}">${ICONS.remove}<span>Delete</span></button></td>
+                <td class="dl-name-cell"><strong>${escapeHtml(d.name)}</strong></td>
+                <td class="dl-client-cell"><span class="badge">${escapeHtml(clientLabel)}</span></td>
+                <td class="dl-status-cell${bad ? " status-bad" : ""}">${escapeHtml(d.status)}${d.fail_message ? `<div class="muted">${escapeHtml(d.fail_message)}</div>` : ""}</td>
+                <td class="dl-progress-cell"><span class="progress-cell"><span class="progress-track"><span class="progress-fill" style="width:${pct}%"></span></span><span class="dl-pct">${Math.round(pct)}%</span></span></td>
+                <td class="dl-size-cell">${escapeHtml(d.size)}</td>
+                <td class="dl-speed-cell">${escapeHtml([rateStr, peerStr].filter(Boolean).join(" · "))}</td>
+                <td class="dl-action-cell"><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${pct}" aria-label="Delete ${escapeHtml(d.name)}">${ICONS.remove}<span>Delete</span></button></td>
               </tr>`;
             })
             .join("")}</tbody></table>`
