@@ -45,6 +45,20 @@ _BOUNDARY_TOKEN_RE = re.compile(
 )
 
 
+_SUBTITLE_DELIM_RE = re.compile(r"^\s*(?:[-–:]|\()")
+
+
+def _has_subtitle_delimiter_after_prefix(stripped: str, expected_tokens: list[str]) -> bool:
+    """Return True if a subtitle/edition delimiter (' - ', ': ', ' (') follows expected tokens."""
+    idx = 0
+    for tok in expected_tokens:
+        match = re.search(rf"(?<![\w])(?:{re.escape(tok)})(?![\w])", stripped[idx:], re.IGNORECASE)
+        if match is None:
+            return False
+        idx += match.end()
+    return bool(_SUBTITLE_DELIM_RE.match(stripped[idx:]))
+
+
 def title_matches_expected(candidate_title: str, expected_title: str) -> bool:
     """Verify expected_title matches as a contiguous prefix outside leading bracket tags."""
     stripped = _LEADING_BRACKET_RE.sub("", candidate_title)
@@ -59,10 +73,12 @@ def title_matches_expected(candidate_title: str, expected_title: str) -> bool:
     if len(cand_tokens) < n or cand_tokens[:n] != expected_tokens:
         return False
     # For short / single-word titles (e.g. DIE, ORIGIN, Saga), require next token to be a boundary
+    # or an explicit subtitle/edition delimiter immediately after the title prefix.
     is_short = n == 1 or len("".join(expected_tokens)) <= 6
     if is_short and len(cand_tokens) > n:
         if not _BOUNDARY_TOKEN_RE.match(cand_tokens[n]):
-            return False
+            if not _has_subtitle_delimiter_after_prefix(stripped, expected_tokens):
+                return False
     return True
 
 
@@ -85,7 +101,7 @@ class QualityScorer:
         *,
         expected_title: str | None = None,
     ) -> ScoredRelease:
-        parsed = self._parser.parse(candidate.title)
+        parsed = self._parser.parse(candidate.title, expected_title=expected_title)
         rejections: list[str] = []
 
         if expected_title and not title_matches_expected(candidate.title, expected_title):

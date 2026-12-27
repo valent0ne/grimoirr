@@ -53,12 +53,16 @@ class AniListSyncService:
                     "authors",
                     "start_year",
                     "end_year",
-                    "publication_status",
                     "genres",
                 ):
                     val = getattr(match, field)
                     if getattr(found, field) is None and val is not None:
                         patch[field] = val
+                if (
+                    match.publication_status is not None
+                    and match.publication_status != found.publication_status
+                ):
+                    patch["publication_status"] = match.publication_status
                 if patch:
                     self._repo.update_series(found.id, SeriesUpdate.model_validate(patch))
                 result.existing.append(title)

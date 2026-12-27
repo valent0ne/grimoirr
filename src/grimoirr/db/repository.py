@@ -124,6 +124,29 @@ class GrimoirrRepository:
             row = session.get(QualityProfileTable, profile_id)
             return _row_to_profile(row) if row is not None else None
 
+    def create_profile(self, profile: QualityProfile) -> QualityProfile:
+        """Insert a new quality profile, raising IntegrityError if the id already exists."""
+        formats_json = json.dumps([rule.model_dump() for rule in profile.custom_formats])
+        with self._session_factory() as session:
+            row = QualityProfileTable(
+                id=profile.id,
+                name=profile.name,
+                media_type=profile.media_type.value,
+                allow_singles=profile.singles_policy != SinglesPolicy.OFF,
+                singles_policy=profile.singles_policy.value,
+                upgrade_mode=profile.upgrade_mode.value,
+                preferred_language=profile.preferred_language,
+                min_seeders=profile.min_seeders,
+                usenet_bonus=profile.usenet_bonus,
+                digital_bonus=profile.digital_bonus,
+                min_size_bytes=profile.min_size_bytes,
+                custom_formats_json=formats_json,
+            )
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return _row_to_profile(row)
+
     def upsert_profile(self, profile: QualityProfile) -> QualityProfile:
         formats_json = json.dumps([rule.model_dump() for rule in profile.custom_formats])
         with self._session_factory() as session:
@@ -537,7 +560,7 @@ class GrimoirrRepository:
         with self._session_factory() as session:
             stmt = select(AppSettingTable.key, AppSettingTable.value)
             if prefix:
-                stmt = stmt.where(AppSettingTable.key.startswith(prefix))
+                stmt = stmt.where(AppSettingTable.key.startswith(prefix, autoescape=True))
             return {str(k): str(v) for k, v in session.execute(stmt).all()}
 
     def list_blocklist(self, limit: int = 200, offset: int = 0) -> list[BlocklistEntry]:

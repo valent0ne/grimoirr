@@ -15,7 +15,12 @@ _VOLUME_RE = re.compile(
     re.IGNORECASE,
 )
 _RANGE_RE = re.compile(
-    r"\bv(?:ol(?:ume)?\.?)?\s*0*(\d{1,4})\s*[-–]\s*(?:v(?:ol(?:ume)?\.?)?\s*)?0*(\d{1,4})\b",
+    r"\b(?:vol(?:ume)?\.?|v|tpb|book|collection|tome)\s*0*(\d{1,4})\s*[-–]\s*"
+    r"(?:(?:vol(?:ume)?\.?|v|tpb|book|collection|tome)\s*)?0*(\d{1,4})\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_VOL_PREFIX_RE = re.compile(
+    r"\b(?:vol(?:ume)?\.?|tpb|book|collection|tome)\s*0*\d{1,4}\b",
     re.IGNORECASE,
 )
 _ISSUE_RANGE_RE = re.compile(
@@ -37,13 +42,13 @@ _PAREN_YEAR_RE = re.compile(r"\(((?:19|20)\d{2})\)")
 _YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
 _LANGUAGE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("fr", re.compile(r"\b(french|fr|int[eé]grale)\b", re.IGNORECASE)),
-    ("es", re.compile(r"\b(spanish|esp|espa[ñn]ol)\b", re.IGNORECASE)),
-    ("de", re.compile(r"\b(german|deu|deutsch)\b", re.IGNORECASE)),
-    ("it", re.compile(r"\b(italian|ita|italiano)\b", re.IGNORECASE)),
-    ("pt", re.compile(r"\b(portuguese|por)\b", re.IGNORECASE)),
-    ("ru", re.compile(r"\b(russian|rus)\b", re.IGNORECASE)),
-    ("pl", re.compile(r"\b(polish|pol)\b", re.IGNORECASE)),
-    ("ja", re.compile(r"\b(raw|jpn|japanese)\b", re.IGNORECASE)),
+    ("es", re.compile(r"\b(?:spanish|esp|espa[ñn]ol)\b|(?<=[\[\(])es(?=[\]\)])", re.IGNORECASE)),
+    ("de", re.compile(r"\b(?:german|deu|deutsch)\b|(?<=[\[\(])de(?=[\]\)])", re.IGNORECASE)),
+    ("it", re.compile(r"\b(?:italian|ita|italiano)\b|(?<=[\[\(])it(?=[\]\)])", re.IGNORECASE)),
+    ("pt", re.compile(r"\b(?:portuguese|por)\b|(?<=[\[\(])pt(?=[\]\)])", re.IGNORECASE)),
+    ("ru", re.compile(r"\b(?:russian|rus)\b|(?<=[\[\(])ru(?=[\]\)])", re.IGNORECASE)),
+    ("pl", re.compile(r"\b(?:polish|pol)\b|(?<=[\[\(])pl(?=[\]\)])", re.IGNORECASE)),
+    ("ja", re.compile(r"\b(?:raw|jpn|japanese)\b|(?<=[\[\(])(?:jp|ja)(?=[\]\)])", re.IGNORECASE)),
 )
 _NON_COMIC_MEDIA_RE = re.compile(
     r"\b(1080p|2160p|720p|480p|bluray|bdrip|web-dl|webrip|hdtv|remux|x264|x265|hevc|flac|mp3|"
@@ -56,11 +61,17 @@ _JUNK_FILE_RE = re.compile(
     re.IGNORECASE,
 )
 _BARE_SINGLE_ISSUE_RE = re.compile(
-    r"(?:^|[\s._])(?<!of\s)(?<!of\.)(?<!of_)(?<![-–]\s)(?<![-–])(?!19\d{2}\b|20\d{2}\b)"
+    r"(?<=\S)[\s._]+(?<!of\s)(?<!of\.)(?<!of_)(?<![-–]\s)(?<![-–])(?!19\d{2}\b|20\d{2}\b)"
     r"(\d{2,4}(?:\.\d{1,2}(?!\d))?)(?!\d)"
     r"(?=(?:[\s._]+\(?of\s+\d{1,3}\)?)?[\s._]+\(?(?:19|20)\d{2}\)?(?:\b|$))",
     re.IGNORECASE,
 )
+_RUN_VOL_BARE_ISSUE_RE = re.compile(
+    r"\bv0*\d{1,3}[\s._]+(\d{2,4}(?:\.\d{1,2}(?!\d))?)(?!\d)"
+    r"(?=(?:[\s._]+\(?of\s+\d{1,3}\)?)?[\s._]+\(?(?:19|20)\d{2}\)?(?:\b|$))",
+    re.IGNORECASE,
+)
+_LEADING_BRACKET_TAG_RE = re.compile(r"^(?:\s*\[[^\]]*\])+\s*")
 _COLLECTED_KEYWORD_RE = re.compile(r"\b(tpb|hc|hardcover|trade\s+paperback)\b", re.IGNORECASE)
 _EXT_SUFFIX_RE = re.compile(r"\.(cbz|cbr|pdf|zip)$", re.IGNORECASE)
 _GROUP_TAG_RE = re.compile(r"(?:\(([^()]*-[^()]*)\)|-([A-Za-z0-9]{2,20}))$")
@@ -69,7 +80,7 @@ _GROUP_TAG_RE = re.compile(r"(?:\(([^()]*-[^()]*)\)|-([A-Za-z0-9]{2,20}))$")
 class ReleaseParser:
     """Parses raw indexer release names into typed ParsedRelease records."""
 
-    def parse(self, raw_title: str) -> ParsedRelease:
+    def parse(self, raw_title: str, *, expected_title: str | None = None) -> ParsedRelease:
         is_junk = bool(_JUNK_FILE_RE.search(raw_title))
         cleaned_title = _PAR2_BLOCK_RE.sub("", raw_title)
         archive_format = ArchiveFormat.UNKNOWN if is_junk else self._detect_format(cleaned_title)
@@ -81,11 +92,24 @@ class ReleaseParser:
         )
         title_no_issue_ranges = _ISSUE_RANGE_RE.sub(" ", cleaned_title)
         single_match = _SINGLE_ISSUE_RE.search(title_no_issue_ranges)
-        bare_single_match = (
-            _BARE_SINGLE_ISSUE_RE.search(title_no_issue_ranges)
-            if not volumes and not has_collected
+        run_vol_bare_match = (
+            _RUN_VOL_BARE_ISSUE_RE.search(title_no_issue_ranges)
+            if (
+                not is_junk
+                and not has_collected
+                and not _RANGE_RE.search(cleaned_title)
+                and not _EXPLICIT_VOL_PREFIX_RE.search(cleaned_title)
+            )
             else None
         )
+        if run_vol_bare_match is not None:
+            volumes = []
+            bare_single_match = run_vol_bare_match
+        elif not volumes and not has_collected:
+            bare_title = self._strip_expected_title_prefix(title_no_issue_ranges, expected_title)
+            bare_single_match = _BARE_SINGLE_ISSUE_RE.search(bare_title)
+        else:
+            bare_single_match = None
         has_single_marker = bool(single_match)
         has_bare_single = bool(bare_single_match)
         is_single_issue = (has_single_marker and not has_collected) or has_bare_single
@@ -123,6 +147,20 @@ class ReleaseParser:
             year=int(year_match.group(1)) if year_match else None,
             release_group=release_group,
         )
+
+    @staticmethod
+    def _strip_expected_title_prefix(title: str, expected_title: str | None) -> str:
+        if not expected_title:
+            return title
+        tokens = re.findall(r"[^\W_]+", expected_title, re.UNICODE)
+        if not tokens:
+            return title
+        stripped = _LEADING_BRACKET_TAG_RE.sub("", title)
+        pattern = r"^" + r"[\s._-]+".join(re.escape(tok) for tok in tokens) + r"(?=$|[^\w])"
+        match = re.match(pattern, stripped, re.IGNORECASE)
+        if match is not None:
+            return f"_{stripped[match.end():]}"
+        return title
 
     @staticmethod
     def _detect_language(title: str) -> str | None:

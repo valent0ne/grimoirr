@@ -23,6 +23,10 @@ def _scrub_secret(text: str, secret: str) -> str:
     return out
 
 
+class _ComicVineNotFoundError(RuntimeError):
+    """Raised when ComicVine returns HTTP 404 or status_code=101 (object not found)."""
+
+
 class ComicVineClient:
     """Async client for ComicVine volume search."""
 
@@ -56,12 +60,16 @@ class ComicVineClient:
                 async with httpx.AsyncClient(timeout=20.0) as client:
                     data = await _send(client)
         except httpx.HTTPError as exc:
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
+                raise _ComicVineNotFoundError("ComicVine object not found") from None
             sanitized = _scrub_secret(str(exc), self._api_key)
             raise RuntimeError(f"ComicVine request failed: {sanitized}") from None
 
         status_code = data.get("status_code")
         if status_code == 107:
             raise MetadataRateLimitError("ComicVine", retry_after=60.0)
+        if status_code == 101:
+            raise _ComicVineNotFoundError("ComicVine object not found")
         if status_code != 1:
             raise RuntimeError(
                 f"ComicVine API error (status_code={status_code}): "
@@ -115,11 +123,8 @@ class ComicVineClient:
         }
         try:
             data = await self._get_json(f"{COMICVINE_BASE_URL}/volume/4050-{vid}/", params)
-        except RuntimeError as exc:
-            msg = str(exc)
-            if "status_code=101" in msg or "404" in msg:
-                return None
-            raise
+        except _ComicVineNotFoundError:
+            return None
         item = data.get("results")
         if not isinstance(item, dict):
             return None

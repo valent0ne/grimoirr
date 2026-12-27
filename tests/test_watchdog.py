@@ -255,3 +255,84 @@ def test_watchdog_handles_naive_datetimes_and_delete_failure(tmp_path: Path) -> 
 
     asyncio.run(run())
     assert removed_ids == [2]
+
+
+def test_watchdog_case_insensitive_filters_and_already_blocklisted_nzb(tmp_path: Path) -> None:
+    from grimoirr.models import ReleaseProtocol
+
+    repo = _make_repo(tmp_path)
+    repo.add_blocklist_entry("AlreadyBad.cbz", ReleaseProtocol.USENET, "prior failure")
+    deleted: list[str] = []
+
+    def sab_handler(request: httpx.Request) -> httpx.Response:
+        if "name" not in request.url.params:
+            return httpx.Response(
+                200,
+                json={
+                    "history": {
+                        "slots": [
+                            {
+                                "nzo_id": "dup1",
+                                "name": "AlreadyBad.cbz",
+                                "status": "Failed",
+                                "category": "Comics",
+                            }
+                        ]
+                    }
+                },
+            )
+        deleted.append(request.url.params["value"])
+        return httpx.Response(200, json={"status": True})
+
+    removed_ids: list[int] = []
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+    old_epoch = int((now - timedelta(hours=5)).timestamp())
+
+    def tx_handler(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("X-Transmission-Session-Id") != "s1":
+            return httpx.Response(409, headers={"X-Transmission-Session-Id": "s1"})
+        import json
+
+        body = json.loads(request.content)
+        if body["method"] == "torrent-get":
+            return httpx.Response(
+                200,
+                json={
+                    "result": "success",
+                    "arguments": {
+                        "torrents": [
+                            {
+                                "id": 7,
+                                "name": "CaseTorrent",
+                                "percentDone": 0.0,
+                                "peersSendingToUs": 0,
+                                "addedDate": old_epoch,
+                                "status": 4,
+                                "labels": ["  GRIMOIRR "],
+                            }
+                        ]
+                    },
+                },
+            )
+        removed_ids.extend(body["arguments"]["ids"])
+        return httpx.Response(200, json={"result": "success"})
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(sab_handler)) as http:
+            wd = QueueWatchdog(repo, sabnzbd_category="  comics ")
+            rep = await wd.sweep_sabnzbd(
+                SabnzbdClient("https://sab.example.local", "k", client=http)
+            )
+            assert rep.blocklisted_nzbs == ["AlreadyBad.cbz"]
+            assert rep.needs_fallback == []
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(tx_handler)) as http:
+            wd = QueueWatchdog(repo, stalled_timeout_minutes=120, transmission_labels={"grimoirr"})
+            rep = await wd.sweep_transmission(
+                TransmissionClient("http://tx.example.local/rpc", client=http), now=now
+            )
+            assert rep.removed_torrents == ["CaseTorrent"]
+
+    asyncio.run(run())
+    assert deleted == ["dup1"]
+    assert removed_ids == [7]

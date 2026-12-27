@@ -1884,3 +1884,60 @@ def test_list_downloads_filters_to_grimoirr_items_by_default(
         )
         assert client.app.state.repo.get_series(s_dup["id"]).status == "wanted"
 
+
+def test_ssrf_bypass_blocked_and_basic_auth_case_insensitive(tmp_path: Path) -> None:
+    import base64
+
+    from grimoirr.auth import LoginRateLimiter, is_basic_auth
+
+    assert is_basic_auth("Basic abc") is True
+    assert is_basic_auth("basic abc") is True
+    assert is_basic_auth("BASIC abc") is True
+    assert is_basic_auth("Bearer abc") is False
+
+    # LoginRateLimiter max-keys eviction and reset under concurrent-like calls
+    limiter = LoginRateLimiter(max_attempts=2, window_seconds=60, max_keys=2)
+    limiter.record_failure("ip1")
+    limiter.record_failure("ip1")
+    assert limiter.retry_after_seconds("ip1") > 0
+    limiter.record_failure("ip2")
+    limiter.record_failure("ip3")
+    limiter.reset("ip1")
+    assert limiter.retry_after_seconds("ip1") == 0
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "sec.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        scheduler_enabled=False,
+        auth_username="admin",
+        auth_password="secret",
+    )
+    with TestClient(create_app(settings)) as client:
+        token = base64.b64encode(b"admin:secret").decode("ascii")
+        headers = {"Authorization": f"basic {token}"}
+        ok = client.get("/api/v1/series", headers=headers)
+        assert ok.status_code == 200
+
+        for bad_url in (
+            "http://metadata.google.internal./computeMetadata/v1/",
+            "http://2852039166/",
+            "http://0xa9fea9fe/",
+            "http://0/",
+        ):
+            r = client.patch(
+                "/api/v1/system/config",
+                json={"prowlarr_url": bad_url},
+                headers=headers,
+            )
+            assert r.status_code == 422, bad_url
+
+        # Duplicate profile creation returns 409
+        p_body = {
+            "id": "dup-prof",
+            "name": "Dup Profile",
+            "media_type": "comics",
+        }
+        assert client.post("/api/v1/profiles", json=p_body, headers=headers).status_code == 201
+        assert client.post("/api/v1/profiles", json=p_body, headers=headers).status_code == 409
+

@@ -59,6 +59,8 @@ class KomgaSyncService:
             raise ValueError(f"Series folder escapes media root: {series.folder_name!r}")
         result = LibraryScanResult(series_id=series_id)
         if not series_dir.is_dir():
+            if root_resolved.is_dir():
+                self._repo.prune_owned_volumes(series_id, set())
             return result
 
         existing_by_name = {vol.filename: vol for vol in self._repo.list_owned_volumes(series_id)}

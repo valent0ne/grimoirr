@@ -12,6 +12,8 @@ _ZIP_MAGIC = b"PK\x03\x04"
 _RAR4_MAGIC = b"Rar!\x1a\x07\x00"
 _RAR5_MAGIC = b"Rar!\x1a\x07\x01\x00"
 _PDF_MAGIC = b"%PDF-"
+_CRC_CHUNK_SIZE = 65_536
+_DEFAULT_MAX_UNCOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB
 
 
 class ValidationResult(BaseModel):
@@ -27,9 +29,16 @@ class ValidationResult(BaseModel):
 class ArchiveValidator:
     """Validates archive magic bytes, minimum file size, and ZIP integrity."""
 
-    def __init__(self, min_size_bytes: int = 1_000_000, *, verify_zip_crc: bool = False) -> None:
+    def __init__(
+        self,
+        min_size_bytes: int = 1_000_000,
+        *,
+        verify_zip_crc: bool = False,
+        max_uncompressed_bytes: int = _DEFAULT_MAX_UNCOMPRESSED_BYTES,
+    ) -> None:
         self._min_size_bytes = min_size_bytes
         self._verify_zip_crc = verify_zip_crc
+        self._max_uncompressed_bytes = max_uncompressed_bytes
 
     def validate(self, path: Path) -> ValidationResult:
         try:
@@ -72,15 +81,36 @@ class ArchiveValidator:
                                 reason=f"encrypted zip member: {info.filename}",
                             )
                     if self._verify_zip_crc:
-                        bad = zf.testzip()
-                        if bad is not None:
-                            return ValidationResult(
-                                path=path,
-                                valid=False,
-                                archive_format=ArchiveFormat.CBZ,
-                                size_bytes=size_bytes,
-                                reason=f"corrupt zip member: {bad}",
-                            )
+                        total_uncompressed = 0
+                        for info in infos:
+                            if info.is_dir():
+                                continue
+                            try:
+                                with zf.open(info) as member_fh:
+                                    while chunk := member_fh.read(_CRC_CHUNK_SIZE):
+                                        total_uncompressed += len(chunk)
+                                        if total_uncompressed > self._max_uncompressed_bytes:
+                                            return ValidationResult(
+                                                path=path,
+                                                valid=False,
+                                                archive_format=ArchiveFormat.CBZ,
+                                                size_bytes=size_bytes,
+                                                reason="zip uncompressed size exceeds limit",
+                                            )
+                            except (
+                                zipfile.BadZipFile,
+                                zipfile.LargeZipFile,
+                                RuntimeError,
+                                zlib.error,
+                                EOFError,
+                            ):
+                                return ValidationResult(
+                                    path=path,
+                                    valid=False,
+                                    archive_format=ArchiveFormat.CBZ,
+                                    size_bytes=size_bytes,
+                                    reason=f"corrupt zip member: {info.filename}",
+                                )
             except (
                 zipfile.BadZipFile,
                 zipfile.LargeZipFile,

@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from sqlalchemy.exc import SQLAlchemyError
 
 from grimoirr import __version__
 from grimoirr.api import router as api_router
@@ -25,6 +26,7 @@ from grimoirr.auth import (
     authenticated_user,
     client_ip,
     create_session_token,
+    is_basic_auth,
     verify_credentials,
 )
 from grimoirr.config import GrimoirrSettings, apply_persisted_settings
@@ -104,7 +106,7 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         if authenticated_user(request, cfg, login_limiter) is not None:
             if (
                 request.method in {"POST", "PUT", "PATCH", "DELETE"}
-                and not request.headers.get("Authorization", "").startswith("Basic ")
+                and not is_basic_auth(request.headers.get("Authorization", ""))
                 and request.headers.get("X-Requested-With") != "fetch"
             ):
                 return JSONResponse(
@@ -112,7 +114,7 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
                     content={"detail": "Missing CSRF header."},
                 )
             return await call_next(request)
-        if request.headers.get("Authorization", "").startswith("Basic "):
+        if is_basic_auth(request.headers.get("Authorization", "")):
             retry_after = login_limiter.retry_after_seconds(
                 client_ip(request, cfg.trusted_proxies)
             )
@@ -227,6 +229,14 @@ def version() -> None:
 def doctor() -> None:
     """Print configured paths and integration readiness (never prints secrets)."""
     cfg = GrimoirrSettings()
+    if cfg.db_path.is_file():
+        engine = create_sqlite_engine(cfg.db_path)
+        try:
+            repo = GrimoirrRepository(create_session_factory(engine))
+            with suppress(SQLAlchemyError):
+                apply_persisted_settings(cfg, repo)
+        finally:
+            engine.dispose()
     checks = {
         "db_path": str(cfg.db_path),
         "comics_root": str(cfg.comics_root),

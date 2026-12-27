@@ -35,8 +35,13 @@ class QueueWatchdog:
     ) -> None:
         self._repo = repo
         self._stalled_timeout_minutes = stalled_timeout_minutes
-        self._sabnzbd_category = sabnzbd_category or None
-        self._transmission_labels = transmission_labels
+        norm_cat = (sabnzbd_category or "").strip().casefold()
+        self._sabnzbd_category: str | None = norm_cat or None
+        self._transmission_labels: set[str] | None = (
+            {lbl.strip().casefold() for lbl in transmission_labels if lbl.strip()}
+            if transmission_labels is not None
+            else None
+        )
 
     async def sweep_sabnzbd(self, client: SabnzbdClient) -> WatchdogReport:
         report = WatchdogReport()
@@ -44,19 +49,20 @@ class QueueWatchdog:
         for item in history:
             if item.status.lower() not in {"failed", "aborted"}:
                 continue
-            if self._sabnzbd_category is not None and item.category != self._sabnzbd_category:
+            item_cat = (item.category or "").strip().casefold()
+            if self._sabnzbd_category is not None and item_cat != self._sabnzbd_category:
                 continue
             reason = item.fail_message or "SABnzbd failure"
             deleted = await client.delete_item(item.nzo_id, history=True)
             if not deleted:
                 continue
+            report.blocklisted_nzbs.append(item.name)
             if not self._repo.is_blocklisted(item.name):
                 self._repo.add_blocklist_entry(
                     item.name,
                     ReleaseProtocol.USENET,
                     reason,
                 )
-                report.blocklisted_nzbs.append(item.name)
                 report.needs_fallback.append(item.name)
         return report
 
@@ -72,8 +78,9 @@ class QueueWatchdog:
         torrents = await client.list_torrents()
         stale_torrents = []
         for torrent in torrents:
+            norm_labels = {lbl.strip().casefold() for lbl in torrent.labels}
             if self._transmission_labels is not None and not (
-                self._transmission_labels.intersection(torrent.labels)
+                self._transmission_labels.intersection(norm_labels)
             ):
                 continue
             # Only actively downloading torrents (TR_STATUS_DOWNLOAD == 4) can stall.

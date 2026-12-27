@@ -441,3 +441,61 @@ def test_parser_recognizes_volume_zero() -> None:
     par2 = parser.parse("Example.vol00+01.par2")
     assert par2.volumes == []
     assert par2.is_non_comic_media is True
+
+
+def test_parser_and_scorer_swarm_review_regressions() -> None:
+    from grimoirr.scoring.engine import title_matches_expected
+
+    parser = ReleaseParser()
+    scorer = QualityScorer(parser)
+
+    # Run-volume + bare issue is a single issue, not a collected volume
+    run_single = parser.parse("Amazing Spider-Man v5 001 (2018) (Digital).cbz")
+    assert run_single.is_single_issue is True
+    assert run_single.issue_number == "1"
+    assert run_single.edition_tier == EditionTier.SINGLE_ISSUE
+    assert run_single.volumes == []
+
+    # Book / TPB multi-volume ranges preserve all covered volumes
+    assert parser.parse("Saga Book 01-03 (Digital).cbz").volumes == [1, 2, 3]
+    assert parser.parse("Saga TPB 01-03.cbz").volumes == [1, 2, 3]
+
+    # Numeric series titles before (Year) are not misclassified as single issues
+    assert parser.parse("300 (1998) (Digital).cbz").is_single_issue is False
+    assert (
+        parser.parse("Mob Psycho 100 (2018) (Digital).cbz", expected_title="Mob Psycho 100")
+        .is_single_issue
+        is False
+    )
+    assert (
+        parser.parse("Mob.Psycho.100.(2018).(Digital).cbz", expected_title="Mob Psycho 100")
+        .is_single_issue
+        is False
+    )
+
+    # Bracketed / parenthesized 2-letter language codes detected (without bare-word false hits)
+    assert parser.parse("Berserk v01 [IT].cbz").detected_language == "it"
+    assert parser.parse("One Piece v01 [JP].cbz").detected_language == "ja"
+    assert parser.parse("Batman v01 (DE).cbz").detected_language == "de"
+    assert parser.parse("Bring It On v01.cbz").detected_language is None
+
+    # Short/single-word titles allow explicit subtitle/edition delimiters
+    assert title_matches_expected("Hellboy - Seed of Destruction (TPB).cbz", "Hellboy") is True
+    assert (
+        title_matches_expected("The Sandman - Preludes and Nocturnes v01.cbz", "The Sandman")
+        is True
+    )
+    assert title_matches_expected("Vagabond (VIZBIG Edition) v01.cbz", "Vagabond") is True
+    assert title_matches_expected("Die Hard Year One (2010).cbz", "DIE") is False
+
+    # Scoring with expected_title still rejects numeric title as non-single
+    res = scorer.score(
+        ReleaseCandidate(
+            title="Mob Psycho 100 (2018) (Digital).cbz",
+            protocol=ReleaseProtocol.USENET,
+            size_bytes=200_000_000,
+        ),
+        _default_profile(allow_singles=False),
+        expected_title="Mob Psycho 100",
+    )
+    assert res.accepted is True

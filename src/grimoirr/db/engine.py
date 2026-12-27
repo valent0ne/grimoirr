@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 
@@ -15,7 +16,7 @@ def create_sqlite_engine(db_path: Path) -> Engine:
     """Create a SQLite engine configured with WAL mode and foreign keys."""
     if str(db_path) != ":memory:":
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        url = f"sqlite:///{db_path.as_posix()}"
+        url: str | URL = URL.create("sqlite", database=str(db_path))
     else:
         url = "sqlite:///:memory:"
 

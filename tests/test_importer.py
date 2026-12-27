@@ -292,3 +292,50 @@ def test_importer_skips_dest_mkdir_when_nothing_imported(tmp_path: Path) -> None
     report = importer.import_path(series.id, empty_src, mode=ImportMode.COPY)
     assert report.imported_files == []
     assert not (comics_root / "EmptyImport").exists()
+
+
+def test_importer_disambiguates_colliding_basenames_and_caps_validator_crc(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="CollisionTest",
+            media_type=MediaType.COMICS,
+            profile_id=DEFAULT_COMICS_PROFILE_ID,
+        )
+    )
+    comics_root = tmp_path / "media" / "comics"
+    src_root = tmp_path / "src"
+    (src_root / "Vol 01").mkdir(parents=True)
+    (src_root / "Vol 02").mkdir(parents=True)
+    _write_fake_cbz(src_root / "Vol 01" / "01.cbz", b"a" * 120)
+    _write_fake_cbz(src_root / "Vol 02" / "01.cbz", b"b" * 120)
+
+    importer = ArchiveImporter(
+        repo,
+        comics_root,
+        tmp_path / "media" / "manga",
+        validator=ArchiveValidator(min_size_bytes=50),
+    )
+    report = importer.import_path(series.id, src_root, mode=ImportMode.MOVE)
+    assert len(report.imported_files) == 2
+    assert len(set(report.imported_files)) == 2
+    assert len(list((comics_root / "CollisionTest").glob("*.cbz"))) == 2
+
+    # ArchiveValidator with verify_zip_crc enforces max_uncompressed_bytes
+    big_cbz = tmp_path / "big_crc.cbz"
+    _write_fake_cbz(big_cbz, b"z" * 2048)
+    strict_val = ArchiveValidator(
+        min_size_bytes=10, verify_zip_crc=True, max_uncompressed_bytes=512
+    )
+    res = strict_val.validate(big_cbz)
+    assert res.valid is False
+    assert "exceeds limit" in (res.reason or "")
+
+    # Rejects Windows drive-relative member names inside wrapper zip
+    drive_zip = tmp_path / "drive.zip"
+    inner = tmp_path / "evil.cbz"
+    _write_fake_cbz(inner, b"x" * 100)
+    with zipfile.ZipFile(drive_zip, "w") as zf:
+        zf.write(inner, arcname="C:evil.cbz")
+    r_drive = importer.import_path(series.id, drive_zip, mode=ImportMode.COPY)
+    assert any("invalid member filename" in reason for _, reason in r_drive.rejected_files)

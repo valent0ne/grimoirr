@@ -253,3 +253,35 @@ def test_komga_local_scan_updates_size_bytes_when_file_replaced_in_place(tmp_pat
     second = scanner.scan_series(series.id)
     assert second.discovered == 1 and second.added == 0
     assert repo.list_owned_volumes(series.id)[0].size_bytes == new_size
+
+
+def test_komga_scan_prunes_when_series_folder_deleted_under_existing_root(tmp_path: Path) -> None:
+    import shutil
+
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="Vanished Manga",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+        )
+    )
+    manga_root = tmp_path / "manga"
+    manga_dir = manga_root / "Vanished Manga"
+    manga_dir.mkdir(parents=True)
+    with zipfile.ZipFile(manga_dir / "Vanished Manga v01 (2024).cbz", "w") as zf:
+        zf.writestr("001.jpg", b"a" * 200)
+
+    scanner = KomgaSyncService(
+        repo,
+        tmp_path / "comics",
+        manga_root,
+        validator=ArchiveValidator(min_size_bytes=10),
+    )
+    scanner.scan_series(series.id)
+    assert len(repo.list_owned_volumes(series.id)) == 1
+
+    shutil.rmtree(manga_dir)
+    assert manga_root.is_dir()
+    scanner.scan_series(series.id)
+    assert repo.list_owned_volumes(series.id) == []
