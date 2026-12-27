@@ -297,3 +297,24 @@ def test_parser_high_volume_leading_zeros_and_year_guard() -> None:
     assert parser.parse("Golgo 13 Vol. 200 (2022).cbz").volumes == [200]
     assert parser.parse("Series v0001 (2024).cbz").volumes == [1]
     assert parser.parse("Example Collection 1998 (2024).cbz").volumes == []
+
+
+def test_parser_extracts_single_issue_numbers_and_decimals() -> None:
+    parser = ReleaseParser()
+
+    dec = parser.parse("Choujin X 059.1 (2024) (Digital) (Group).cbz")
+    assert dec.is_single_issue is True
+    assert dec.issue_number == "59.1"
+    assert dec.edition_tier == EditionTier.SINGLE_ISSUE
+
+    hash_dec = parser.parse("Example Comic #012.5 (2024).cbz")
+    assert hash_dec.is_single_issue is True
+    assert hash_dec.issue_number == "12.5"
+
+    ch = parser.parse("Example Manga Ch. 138 (2024).cbz")
+    assert ch.is_single_issue is True
+    assert ch.issue_number == "138"
+
+    year_title = parser.parse("Blade Runner 2039 (2025).cbz")
+    assert year_title.is_single_issue is False
+    assert year_title.issue_number is None

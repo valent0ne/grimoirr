@@ -40,6 +40,7 @@ from grimoirr.config import (
 from grimoirr.db import GrimoirrRepository
 from grimoirr.models import (
     BlocklistEntry,
+    EditionTier,
     ImportHistoryEntry,
     MediaType,
     MetadataMatch,
@@ -55,6 +56,7 @@ from grimoirr.models import (
     SeriesResponse,
     SeriesStatus,
     SeriesUpdate,
+    SingleIssueDetailItem,
     VolumeDetailItem,
     VolumeMonitorUpdate,
 )
@@ -1550,6 +1552,15 @@ async def refresh_series_metadata(request: Request, series_id: int) -> SeriesRes
     return _apply_metadata_match(repo, series_id, matches)
 
 
+def _issue_sort_key(item: SingleIssueDetailItem) -> tuple[int, int, int, str]:
+    if item.issue_number is not None:
+        parts = item.issue_number.split(".", 1)
+        whole = int(parts[0])
+        frac = int(parts[1]) if len(parts) > 1 else 0
+        return (0, whole, frac, item.file.filename.lower())
+    return (1, 0, 0, item.file.filename.lower())
+
+
 @router.get("/series/{series_id}", response_model=SeriesDetailResponse)
 def get_series_detail(request: Request, series_id: int) -> SeriesDetailResponse:
     repo = _repo(request)
@@ -1564,15 +1575,21 @@ def get_series_detail(request: Request, series_id: int) -> SeriesDetailResponse:
     monitors = repo.get_volume_monitors(series_id)
 
     by_vol: dict[int, list[OwnedVolume]] = {}
+    singles: list[SingleIssueDetailItem] = []
     unnumbered_files: list[OwnedVolume] = []
     for vol in owned:
         parsed = _scorer._parser.parse(vol.filename)
         if not parsed.volumes:
-            unnumbered_files.append(vol)
+            if parsed.is_single_issue or vol.edition_tier == EditionTier.SINGLE_ISSUE:
+                singles.append(SingleIssueDetailItem(issue_number=parsed.issue_number, file=vol))
+            else:
+                unnumbered_files.append(vol)
             continue
         for num in parsed.volumes:
             if 1 <= num <= 2000:
                 by_vol.setdefault(num, []).append(vol)
+
+    singles.sort(key=_issue_sort_key)
 
     max_vol = min(
         2000,
@@ -1594,6 +1611,7 @@ def get_series_detail(request: Request, series_id: int) -> SeriesDetailResponse:
         series=series,
         profile_name=profile.name if profile else series.profile_id,
         volumes=volumes,
+        singles=singles,
         unnumbered_files=unnumbered_files,
     )
 

@@ -18,6 +18,7 @@ let settingsPrevFocus = null;
 let activeDetailFilesTab = "volumes";
 let currentDetailData = null;
 const selectedVolumeNumbers = new Set();
+const selectedSingleIds = new Set();
 const selectedUnnumberedIds = new Set();
 const DEFAULT_PROFILE_IDS = new Set(["comics-collected-default", "manga-tankobon-default"]);
 const ICONS = {
@@ -851,6 +852,20 @@ function renderDetailBulkBar(detail) {
         ${ownedIds.length ? `<button type="button" class="btn small danger" data-detail-action="bulk-delete-volumes">${ICONS.remove}<span>Delete Files (${ownedIds.length})</span></button>` : ""}
         <button type="button" class="btn small" data-detail-action="bulk-clear">Clear</button>
       </div>`;
+  } else if (activeDetailFilesTab === "singles") {
+    const count = selectedSingleIds.size;
+    if (count === 0) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+    bar.classList.remove("hidden");
+    bar.innerHTML = `
+      <span><strong>${count}</strong> single(s) selected</span>
+      <div class="bulk-bar-actions">
+        <button type="button" class="btn small danger" data-detail-action="bulk-delete-singles">${ICONS.remove}<span>Delete Selected (${count})</span></button>
+        <button type="button" class="btn small" data-detail-action="bulk-clear">Clear</button>
+      </div>`;
   } else {
     const count = selectedUnnumberedIds.size;
     if (count === 0) {
@@ -880,22 +895,39 @@ function renderSeriesDetail(detail) {
   const safeFallback =
     s.cover_url && s.cover_url.startsWith("https://") ? s.cover_url : "";
   const vols = detail.volumes || [];
+  const singles = detail.singles || [];
   const unnumbered = detail.unnumbered_files || [];
   const ownedCount = vols.filter((v) => v.owned).length;
   const missingCount = vols.length - ownedCount;
-  if (activeDetailFilesTab === "unnumbered" && !unnumbered.length) {
-    activeDetailFilesTab = "volumes";
+  const availableTabs = [];
+  if (vols.length > 0 || (singles.length === 0 && unnumbered.length === 0)) {
+    availableTabs.push("volumes");
+  }
+  if (singles.length > 0) availableTabs.push("singles");
+  if (unnumbered.length > 0) availableTabs.push("unnumbered");
+  if (!availableTabs.includes(activeDetailFilesTab)) {
+    activeDetailFilesTab = availableTabs[0];
   }
   const validVolNums = new Set(vols.map((v) => v.volume_number));
   for (const n of [...selectedVolumeNumbers]) {
     if (!validVolNums.has(n)) selectedVolumeNumbers.delete(n);
+  }
+  const validSingleIds = new Set(singles.map((it) => it.file.id));
+  for (const fid of [...selectedSingleIds]) {
+    if (!validSingleIds.has(fid)) selectedSingleIds.delete(fid);
   }
   const validUnnumIds = new Set(unnumbered.map((f) => f.id));
   for (const fid of [...selectedUnnumberedIds]) {
     if (!validUnnumIds.has(fid)) selectedUnnumberedIds.delete(fid);
   }
   const allVolsChecked = vols.length > 0 && vols.every((v) => selectedVolumeNumbers.has(v.volume_number));
+  const allSinglesChecked = singles.length > 0 && singles.every((it) => selectedSingleIds.has(it.file.id));
   const allUnnumChecked = unnumbered.length > 0 && unnumbered.every((f) => selectedUnnumberedIds.has(f.id));
+  const singleHeading = s.media_type === "manga" ? "Chapter" : "Issue";
+  const formatSingleLabel = (it) => {
+    if (!it.issue_number) return "Single";
+    return s.media_type === "manga" ? `Ch. ${it.issue_number}` : `#${it.issue_number}`;
+  };
 
   container.innerHTML = `
     <div class="detail-topbar">
@@ -977,12 +1009,29 @@ function renderSeriesDetail(detail) {
 
     <div class="card">
       ${
-        unnumbered.length
+        availableTabs.length > 1
           ? `<div class="detail-tabs" role="tablist" aria-label="Series files view">
-              <button type="button" class="detail-tab-btn${activeDetailFilesTab === "volumes" ? " active" : ""}" role="tab" aria-selected="${activeDetailFilesTab === "volumes"}" data-detail-tab="volumes">Volumes (${ownedCount} owned · ${missingCount} missing)</button>
-              <button type="button" class="detail-tab-btn${activeDetailFilesTab === "unnumbered" ? " active" : ""}" role="tab" aria-selected="${activeDetailFilesTab === "unnumbered"}" data-detail-tab="unnumbered">Collected / Unnumbered (${unnumbered.length})</button>
+              ${
+                availableTabs.includes("volumes")
+                  ? `<button type="button" class="detail-tab-btn${activeDetailFilesTab === "volumes" ? " active" : ""}" role="tab" aria-selected="${activeDetailFilesTab === "volumes"}" data-detail-tab="volumes">Volumes <span class="tab-verbose">(${ownedCount} owned · ${missingCount} missing)</span><span class="tab-compact">(${missingCount > 0 ? `${ownedCount}/${vols.length}` : ownedCount})</span></button>`
+                  : ""
+              }
+              ${
+                availableTabs.includes("singles")
+                  ? `<button type="button" class="detail-tab-btn${activeDetailFilesTab === "singles" ? " active" : ""}" role="tab" aria-selected="${activeDetailFilesTab === "singles"}" data-detail-tab="singles">Singles <span class="tab-count">(${singles.length})</span></button>`
+                  : ""
+              }
+              ${
+                availableTabs.includes("unnumbered")
+                  ? `<button type="button" class="detail-tab-btn${activeDetailFilesTab === "unnumbered" ? " active" : ""}" role="tab" aria-selected="${activeDetailFilesTab === "unnumbered"}" data-detail-tab="unnumbered">Other <span class="tab-count">(${unnumbered.length})</span></button>`
+                  : ""
+              }
             </div>`
-          : `<div class="drawer-head"><h3>Volumes (${ownedCount} owned · ${missingCount} missing)</h3></div>`
+          : availableTabs[0] === "singles"
+            ? `<div class="drawer-head"><h3>Singles (${singles.length})</h3></div>`
+            : availableTabs[0] === "unnumbered"
+              ? `<div class="drawer-head"><h3>Other (${unnumbered.length})</h3></div>`
+              : `<div class="drawer-head"><h3>Volumes (${ownedCount} owned · ${missingCount} missing)</h3></div>`
       }
       <div id="detail-bulk-bar" class="bulk-bar hidden"></div>
       <div class="${activeDetailFilesTab === "volumes" ? "" : "hidden"}" data-detail-tabpanel="volumes">
@@ -1011,10 +1060,25 @@ function renderSeriesDetail(detail) {
         }
       </div>
       ${
+        singles.length
+          ? `<div class="${activeDetailFilesTab === "singles" ? "" : "hidden"}" data-detail-tabpanel="singles">
+              <div class="table-wrap"><table class="volumes-table singles-table"><thead><tr><th class="vol-check-cell"><input type="checkbox" id="singles-select-all" aria-label="Select all singles"${allSinglesChecked ? " checked" : ""} /></th><th>${singleHeading}</th><th>File</th></tr></thead><tbody>${singles
+                .map(
+                  (it) => `<tr>
+                  <td class="vol-check-cell"><input type="checkbox" data-select-single="${it.file.id}" aria-label="Select ${escapeHtml(it.file.filename)}"${selectedSingleIds.has(it.file.id) ? " checked" : ""} /></td>
+                  <td class="vol-label-cell"><strong>${escapeHtml(formatSingleLabel(it))}</strong></td>
+                  <td class="vol-files-cell"><div class="vol-file-list">${renderVolumeFileRow(s.id, it.file)}</div></td>
+                </tr>`
+                )
+                .join("")}</tbody></table></div>
+            </div>`
+          : ""
+      }
+      ${
         unnumbered.length
           ? `<div class="${activeDetailFilesTab === "unnumbered" ? "" : "hidden"}" data-detail-tabpanel="unnumbered">
               <div class="unnumbered-head">
-                <label class="checkbox-inline"><input type="checkbox" id="unnumbered-select-all" aria-label="Select all collected files"${allUnnumChecked ? " checked" : ""} /><span>Select all</span></label>
+                <label class="checkbox-inline"><input type="checkbox" id="unnumbered-select-all" aria-label="Select all other files"${allUnnumChecked ? " checked" : ""} /><span>Select all</span></label>
               </div>
               <div class="vol-file-list">${unnumbered
                 .map(
@@ -1040,6 +1104,7 @@ async function openSeriesDetail(seriesId, { updateHash = true, preserveScroll = 
   if (currentDetailSeriesId !== id) {
     activeDetailFilesTab = "volumes";
     selectedVolumeNumbers.clear();
+    selectedSingleIds.clear();
     selectedUnnumberedIds.clear();
   }
   currentDetailSeriesId = id;
@@ -2100,6 +2165,30 @@ document.getElementById("series-detail-view").addEventListener("change", (e) => 
     renderDetailBulkBar(currentDetailData);
     return;
   }
+  if (e.target.id === "singles-select-all") {
+    const checked = e.target.checked;
+    selectedSingleIds.clear();
+    if (checked) {
+      for (const it of currentDetailData.singles || []) selectedSingleIds.add(it.file.id);
+    }
+    e.currentTarget.querySelectorAll("input[data-select-single]").forEach((cb) => {
+      cb.checked = checked;
+    });
+    renderDetailBulkBar(currentDetailData);
+    return;
+  }
+  if (e.target.matches("input[data-select-single]")) {
+    const fid = Number(e.target.dataset.selectSingle);
+    if (e.target.checked) selectedSingleIds.add(fid);
+    else selectedSingleIds.delete(fid);
+    const allCb = document.getElementById("singles-select-all");
+    if (allCb) {
+      const list = currentDetailData.singles || [];
+      allCb.checked = list.length > 0 && list.every((it) => selectedSingleIds.has(it.file.id));
+    }
+    renderDetailBulkBar(currentDetailData);
+    return;
+  }
   if (e.target.id === "unnumbered-select-all") {
     const checked = e.target.checked;
     selectedUnnumberedIds.clear();
@@ -2360,6 +2449,11 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
       document.querySelectorAll("input[data-select-vol], #vol-select-all").forEach((cb) => {
         cb.checked = false;
       });
+    } else if (activeDetailFilesTab === "singles") {
+      selectedSingleIds.clear();
+      document.querySelectorAll("input[data-select-single], #singles-select-all").forEach((cb) => {
+        cb.checked = false;
+      });
     } else {
       selectedUnnumberedIds.clear();
       document.querySelectorAll("input[data-select-unnumbered], #unnumbered-select-all").forEach((cb) => {
@@ -2391,7 +2485,7 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     });
     return;
   }
-  if (action === "bulk-delete-volumes" || action === "bulk-delete-unnumbered") {
+  if (action === "bulk-delete-volumes" || action === "bulk-delete-singles" || action === "bulk-delete-unnumbered") {
     let ids = [];
     if (action === "bulk-delete-volumes" && currentDetailData) {
       for (const v of currentDetailData.volumes || []) {
@@ -2399,6 +2493,8 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
           for (const f of v.files) ids.push(f.id);
         }
       }
+    } else if (action === "bulk-delete-singles") {
+      ids = [...selectedSingleIds];
     } else {
       ids = [...selectedUnnumberedIds];
     }
@@ -2417,6 +2513,7 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
           body: JSON.stringify({ volume_ids: ids, delete_file: true }),
         });
         selectedVolumeNumbers.clear();
+        selectedSingleIds.clear();
         selectedUnnumberedIds.clear();
         showToast(`Deleted ${res.deleted} file(s).`, "success");
         await Promise.all([
