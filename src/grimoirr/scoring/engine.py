@@ -95,17 +95,20 @@ class QualityScorer:
         allowed_langs = parse_preferred_languages(profile.preferred_language)
         rel_lang = parsed.detected_language or "en"
         lang_penalty = 0
-        if "*" not in allowed_langs:
-            if rel_lang not in allowed_langs:
-                if allowed_langs == ["en"]:
-                    rejections.append("non-English release")
-                else:
-                    rejections.append(
-                        f"language '{rel_lang}' not allowed ({', '.join(allowed_langs)})"
-                    )
+        if rel_lang in allowed_langs:
+            rank = allowed_langs.index(rel_lang)
+            if "*" in allowed_langs:
+                rank = min(rank, allowed_langs.index("*"))
+            lang_penalty = min(rank * LANGUAGE_PRIORITY_STEP, 450)
+        elif "*" in allowed_langs:
+            lang_penalty = min(allowed_langs.index("*") * LANGUAGE_PRIORITY_STEP, 450)
+        else:
+            if allowed_langs == ["en"]:
+                rejections.append("non-English release")
             else:
-                lang_rank = allowed_langs.index(rel_lang)
-                lang_penalty = min(lang_rank * LANGUAGE_PRIORITY_STEP, 450)
+                rejections.append(
+                    f"language '{rel_lang}' not allowed ({', '.join(allowed_langs)})"
+                )
         if profile.singles_policy == SinglesPolicy.OFF and parsed.is_single_issue:
             rejections.append("single issue/chapter rejected by profile")
         if candidate.protocol == ReleaseProtocol.TORRENT:
