@@ -47,6 +47,7 @@ Existing comic and manga managers are split between weekly single-issue tools an
 | **Protocol** | `Usenet` → `Torrent` | Torrents below `min_seeders` rejected |
 | **Upgrade Mode** | `auto` *(default)* | Configurable per profile: `auto`, `notify`, `off` |
 | **Singles Policy** | `off` *(default)* | Configurable per profile: `off` (Volumes Only), `manual` (Manual Only), `auto` (Auto, Volume-First) |
+| **Languages** | `en` *(default)* | Ordered comma-separated priority list (e.g. `en, it` prefers English over Italian); `*` allows any |
 
 ## Prerequisites & Setup
 

@@ -21,7 +21,7 @@ class QualityProfileTable(Base):
     allow_singles: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     singles_policy: Mapped[str] = mapped_column(String(16), default="off", nullable=False)
     upgrade_mode: Mapped[str] = mapped_column(String(16), default="auto", nullable=False)
-    preferred_language: Mapped[str] = mapped_column(String(8), default="en", nullable=False)
+    preferred_language: Mapped[str] = mapped_column(String(64), default="en", nullable=False)
     min_seeders: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     usenet_bonus: Mapped[int] = mapped_column(Integer, default=200, nullable=False)
     digital_bonus: Mapped[int] = mapped_column(Integer, default=150, nullable=False)

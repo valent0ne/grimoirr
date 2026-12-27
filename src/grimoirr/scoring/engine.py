@@ -11,6 +11,7 @@ from grimoirr.models import (
     ScoredRelease,
     SinglesPolicy,
     UpgradeAction,
+    parse_preferred_languages,
 )
 from grimoirr.scoring.parser import ReleaseParser
 
@@ -28,6 +29,8 @@ FORMAT_SCORES: dict[ArchiveFormat, int] = {
     ArchiveFormat.UNKNOWN: 100,
     ArchiveFormat.PDF: 50,
 }
+
+LANGUAGE_PRIORITY_STEP = 150
 
 
 _BRACKET_TAG_RE = re.compile(r"\[[^\]]*\]")
@@ -89,8 +92,20 @@ class QualityScorer:
             rejections.append("title does not match series")
         if parsed.is_non_comic_media:
             rejections.append("non-comic media detected")
-        if profile.preferred_language.lower() == "en" and parsed.is_non_english:
-            rejections.append("non-English release")
+        allowed_langs = parse_preferred_languages(profile.preferred_language)
+        rel_lang = parsed.detected_language or "en"
+        lang_penalty = 0
+        if "*" not in allowed_langs:
+            if rel_lang not in allowed_langs:
+                if allowed_langs == ["en"]:
+                    rejections.append("non-English release")
+                else:
+                    rejections.append(
+                        f"language '{rel_lang}' not allowed ({', '.join(allowed_langs)})"
+                    )
+            else:
+                lang_rank = allowed_langs.index(rel_lang)
+                lang_penalty = min(lang_rank * LANGUAGE_PRIORITY_STEP, 450)
         if profile.singles_policy == SinglesPolicy.OFF and parsed.is_single_issue:
             rejections.append("single issue/chapter rejected by profile")
         if candidate.protocol == ReleaseProtocol.TORRENT:
@@ -100,7 +115,11 @@ class QualityScorer:
         if candidate.size_bytes > 0 and candidate.size_bytes < profile.min_size_bytes:
             rejections.append("file size below minimum threshold")
 
-        total = EDITION_SCORES[parsed.edition_tier] + FORMAT_SCORES[parsed.archive_format]
+        total = (
+            EDITION_SCORES[parsed.edition_tier]
+            + FORMAT_SCORES[parsed.archive_format]
+            - lang_penalty
+        )
         if candidate.protocol == ReleaseProtocol.USENET:
             total += profile.usenet_bonus
         if parsed.is_digital:

@@ -501,6 +501,7 @@ function renderProfiles() {
       const cfJson = JSON.stringify(p.custom_formats || [], null, 2);
       const singlesPolicy = p.singles_policy || (p.allow_singles ? "manual" : "off");
       const helpId = `profile-singles-help-${escapeHtml(p.id)}`;
+      const langHelpId = `profile-lang-help-${escapeHtml(p.id)}`;
       return `
       <div class="card" data-profile-id="${escapeHtml(p.id)}">
         <h3>${escapeHtml(p.name)}</h3>
@@ -521,7 +522,13 @@ function renderProfiles() {
                 <option value="off"${p.upgrade_mode === "off" ? " selected" : ""}>Off</option>
               </select>
             </label>
-            <label>Language <input name="preferred_language" value="${escapeHtml(p.preferred_language)}" maxlength="8" /></label>
+            <div class="field-group">
+              <div class="label-with-help">
+                <label for="profile-lang-${escapeHtml(p.id)}">Languages (priority)</label>
+                <button type="button" class="help-toggle-btn" data-help-toggle="${langHelpId}" aria-expanded="false" aria-controls="${langHelpId}" title="Explain language priority" aria-label="Explain language priority">i</button>
+              </div>
+              <input id="profile-lang-${escapeHtml(p.id)}" name="preferred_language" value="${escapeHtml(p.preferred_language)}" maxlength="64" placeholder="e.g. en, it" />
+            </div>
             <label>Min Size (MB) <input name="min_size_mb" type="number" min="0" value="${minMb}" /></label>
             <label>Min Seeders <input name="min_seeders" type="number" min="0" value="${p.min_seeders}" /></label>
             <label>Usenet Bonus <input name="usenet_bonus" type="number" value="${p.usenet_bonus}" /></label>
@@ -537,6 +544,14 @@ function renderProfiles() {
                 <option value="auto"${singlesPolicy === "auto" ? " selected" : ""}>Auto (Volume-First)</option>
               </select>
             </div>
+          </div>
+          <div id="${langHelpId}" class="field-help-box hidden" role="note">
+            <strong>Language Priority</strong>
+            <ul>
+              <li>Comma-separated ISO codes in preference order (e.g. <code>en, it</code> allows English and Italian, preferring English by +150 score).</li>
+              <li>Unlisted languages are rejected in auto-search (manual override grab still works).</li>
+              <li>Use <code>*</code> to allow any language without penalty.</li>
+            </ul>
           </div>
           <div id="${helpId}" class="field-help-box hidden" role="note">
             <strong>Singles Policy</strong>
@@ -2851,10 +2866,12 @@ toggleProfileBtn.addEventListener("click", () => {
   toggleProfileBtn.setAttribute("aria-expanded", String(!hidden));
 });
 function hideNewProfileHelp() {
-  const helpBox = document.getElementById("np-singles-help");
-  if (helpBox) helpBox.classList.add("hidden");
-  const helpBtn = newProfileForm.querySelector('[data-help-toggle="np-singles-help"]');
-  if (helpBtn) helpBtn.setAttribute("aria-expanded", "false");
+  for (const id of ["np-singles-help", "np-lang-help"]) {
+    const helpBox = document.getElementById(id);
+    if (helpBox) helpBox.classList.add("hidden");
+    const helpBtn = newProfileForm.querySelector(`[data-help-toggle="${id}"]`);
+    if (helpBtn) helpBtn.setAttribute("aria-expanded", "false");
+  }
 }
 document.getElementById("cancel-profile-btn").addEventListener("click", () => {
   hideNewProfileHelp();

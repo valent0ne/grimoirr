@@ -1737,3 +1737,11 @@ def test_delete_series_optional_delete_files(tmp_path: Path) -> None:
         assert resp.status_code == 422
         assert (outside / "keep.cbz").exists()
 
+        # 4. Preferred language priority list normalizes aliases and casing
+        lang_resp = client.put(
+            f"/api/v1/profiles/{DEFAULT_MANGA_PROFILE_ID}",
+            json={"name": "Manga EN+IT", "preferred_language": "EN, ita"},
+        )
+        assert lang_resp.status_code == 200
+        assert lang_resp.json()["preferred_language"] == "en, it"
+

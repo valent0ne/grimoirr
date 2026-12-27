@@ -35,10 +35,15 @@ _FORMAT_PDF_RE = re.compile(r"(?:\.pdf\b|\bpdf\b)", re.IGNORECASE)
 _DIGITAL_RE = re.compile(r"\b(digital|digital-hd|retail|official)\b", re.IGNORECASE)
 _PAREN_YEAR_RE = re.compile(r"\(((?:19|20)\d{2})\)")
 _YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
-_NON_ENGLISH_RE = re.compile(
-    r"\b(french|fr|spanish|esp|german|deu|italian|ita|portuguese|por|russian|rus|polish|pol|"
-    r"int[eé]grale|raw|jpn)\b",
-    re.IGNORECASE,
+_LANGUAGE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("fr", re.compile(r"\b(french|fr|int[eé]grale)\b", re.IGNORECASE)),
+    ("es", re.compile(r"\b(spanish|esp|espa[ñn]ol)\b", re.IGNORECASE)),
+    ("de", re.compile(r"\b(german|deu|deutsch)\b", re.IGNORECASE)),
+    ("it", re.compile(r"\b(italian|ita|italiano)\b", re.IGNORECASE)),
+    ("pt", re.compile(r"\b(portuguese|por)\b", re.IGNORECASE)),
+    ("ru", re.compile(r"\b(russian|rus)\b", re.IGNORECASE)),
+    ("pl", re.compile(r"\b(polish|pol)\b", re.IGNORECASE)),
+    ("ja", re.compile(r"\b(raw|jpn|japanese)\b", re.IGNORECASE)),
 )
 _NON_COMIC_MEDIA_RE = re.compile(
     r"\b(1080p|2160p|720p|480p|bluray|bdrip|web-dl|webrip|hdtv|remux|x264|x265|hevc|flac|mp3|"
@@ -103,6 +108,7 @@ class ReleaseParser:
         if group_match:
             release_group = (group_match.group(1) or group_match.group(2) or "").strip() or None
 
+        detected_language = self._detect_language(cleaned_title)
         return ParsedRelease(
             raw_title=raw_title,
             edition_tier=edition_tier,
@@ -111,11 +117,19 @@ class ReleaseParser:
             is_single_issue=is_single_issue,
             issue_number=issue_number,
             is_digital=bool(_DIGITAL_RE.search(cleaned_title)),
-            is_non_english=bool(_NON_ENGLISH_RE.search(cleaned_title)),
+            detected_language=detected_language,
+            is_non_english=detected_language is not None,
             is_non_comic_media=bool(_NON_COMIC_MEDIA_RE.search(cleaned_title)) or is_junk,
             year=int(year_match.group(1)) if year_match else None,
             release_group=release_group,
         )
+
+    @staticmethod
+    def _detect_language(title: str) -> str | None:
+        for code, pattern in _LANGUAGE_PATTERNS:
+            if pattern.search(title):
+                return code
+        return None
 
     @staticmethod
     def _normalize_issue_number(raw: str) -> str:
