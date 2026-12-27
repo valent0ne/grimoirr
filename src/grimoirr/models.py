@@ -9,6 +9,12 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+class SinglesPolicy(StrEnum):
+    OFF = "off"
+    MANUAL = "manual"
+    AUTO = "auto"
+
+
 class MetadataRateLimitError(RuntimeError):
     """Raised when an upstream metadata provider responds with HTTP 429."""
 
@@ -115,6 +121,7 @@ class QualityProfile(BaseModel):
     name: str
     media_type: MediaType
     allow_singles: bool = False
+    singles_policy: SinglesPolicy = SinglesPolicy.OFF
     upgrade_mode: UpgradeMode = UpgradeMode.AUTO
     preferred_language: str = "en"
     min_seeders: int = 1
@@ -122,6 +129,17 @@ class QualityProfile(BaseModel):
     digital_bonus: int = 150
     min_size_bytes: int = 1_000_000
     custom_formats: list[CustomFormatRule] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sync_singles_policy(cls, data: object) -> object:
+        if isinstance(data, dict):
+            data = dict(data)
+            if "singles_policy" in data and data["singles_policy"] is not None:
+                data["allow_singles"] = str(data["singles_policy"]) != SinglesPolicy.OFF.value
+            elif data.get("allow_singles"):
+                data["singles_policy"] = SinglesPolicy.MANUAL.value
+        return data
 
     @field_validator("id")
     @classmethod
@@ -298,6 +316,7 @@ class ProfileUpdate(BaseModel):
 
     name: str = Field(min_length=1, max_length=120)
     allow_singles: bool = False
+    singles_policy: SinglesPolicy | None = None
     upgrade_mode: UpgradeMode = UpgradeMode.AUTO
     preferred_language: str = "en"
     min_seeders: int = Field(default=1, ge=0)

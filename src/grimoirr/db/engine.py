@@ -79,3 +79,16 @@ def init_db(engine: Engine) -> None:
         for col_name, col_type in migrations.items():
             if col_name not in cols:
                 conn.exec_driver_sql(f"ALTER TABLE series ADD COLUMN {col_name} {col_type}")
+        profile_cols = {
+            row[1]
+            for row in conn.exec_driver_sql("PRAGMA table_info(quality_profiles)").fetchall()
+        }
+        if "singles_policy" not in profile_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE quality_profiles "
+                "ADD COLUMN singles_policy VARCHAR(16) NOT NULL DEFAULT 'off'"
+            )
+            conn.exec_driver_sql(
+                "UPDATE quality_profiles SET singles_policy = "
+                "CASE WHEN allow_singles THEN 'manual' ELSE 'off' END"
+            )

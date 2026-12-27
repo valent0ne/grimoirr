@@ -848,6 +848,51 @@ dialog.settings-modal::backdrop {
 }
 .detail-tab-btn:hover { color: var(--text); border-color: var(--muted); }
 .tab-compact { display: none; }
+.mobile-select-all-label { display: none; }
+.label-with-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.help-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-style: italic;
+  line-height: 1;
+  cursor: pointer;
+}
+.help-toggle-btn:hover,
+.help-toggle-btn[aria-expanded="true"] {
+  color: var(--text);
+  border-color: rgba(103, 71, 230, 0.7);
+  background: rgba(103, 71, 230, 0.16);
+}
+.field-help-box {
+  margin: 0.45rem 0 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid rgba(103, 71, 230, 0.35);
+  border-radius: 8px;
+  background: rgba(103, 71, 230, 0.08);
+  font-size: 0.82rem;
+  color: var(--text);
+  line-height: 1.45;
+}
+.field-help-box ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.15rem;
+}
+.field-help-box li { margin-bottom: 0.2rem; }
+.field-help-box li:last-child { margin-bottom: 0; }
 .detail-tab-btn.active {
   background: rgba(103, 71, 230, 0.18);
   color: var(--text);
@@ -869,9 +914,11 @@ dialog.settings-modal::backdrop {
 .bulk-bar-actions { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
 .vol-check-cell { width: 32px; text-align: center; }
 .vol-check-cell input[type="checkbox"],
-.unnumbered-select-row input[type="checkbox"] {
+.unnumbered-select-row input[type="checkbox"],
+.checkbox-inline input[type="checkbox"] {
   width: 16px;
   height: 16px;
+  flex-shrink: 0;
   cursor: pointer;
   accent-color: var(--accent);
 }
@@ -980,6 +1027,7 @@ td.vol-files-cell { min-width: 240px; }
   .topbar .subtitle { display: none; }
   #logout-btn span { display: none; }
   .container { padding: 1rem; }
+  .card { padding: 0.85rem; }
   .grid { grid-template-columns: 1fr; }
   .automation-bar .toolbar-actions,
   #tab-settings .panel-head .toolbar-actions {
@@ -1016,13 +1064,14 @@ td.vol-files-cell { min-width: 240px; }
   .detail-actions .btn { width: 100%; min-height: 38px; padding: 0.45rem 0; }
   .detail-actions .btn-label { display: none; }
   .detail-tabs {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.35rem;
   }
   .detail-tab-btn {
+    flex: 1 1 auto;
     justify-content: center;
-    padding: 0.44rem 0.4rem;
+    padding: 0.42rem 0.5rem;
     font-size: 0.78rem;
     white-space: nowrap;
     gap: 0.25rem;
@@ -1048,8 +1097,8 @@ td.vol-files-cell { min-width: 240px; }
     align-items: center;
     gap: 0.45rem;
   }
-  .volumes-table thead th.vol-check-cell::after {
-    content: "Select all";
+  .mobile-select-all-label {
+    display: inline;
     font-size: 0.84rem;
     font-weight: 500;
     color: var(--muted);
@@ -1066,9 +1115,14 @@ td.vol-files-cell { min-width: 240px; }
     background: var(--bg);
   }
   .volumes-table tbody td { border: 0; padding: 0; }
-  .volumes-table:not(.singles-table) tbody td:nth-child(4) { justify-self: end; }
+  .volumes-table tbody td.vol-check-cell {
+    width: auto;
+    display: inline-flex;
+    align-items: center;
+  }
+  .volumes-table tbody td.vol-status-cell { justify-self: end; }
   .volumes-table.singles-table tbody tr {
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto 1fr auto;
   }
   .volumes-table tbody td.vol-files-cell {
     grid-column: 1 / -1;

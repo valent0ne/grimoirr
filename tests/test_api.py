@@ -709,9 +709,14 @@ def test_series_detail_splits_volumes_singles_and_other(tmp_path: Path) -> None:
     s_dir.mkdir(parents=True)
     files = [
         "DemoSplit v01 (2023).cbz",
+        "DemoSplit Volume 02 Issue 001 (2024).cbz",
         "DemoSplit 060 (2025) (Digital).cbz",
+        "DemoSplit 059.5 (2025) (Digital).cbz",
         "DemoSplit 059.2 (2025) (Digital).cbz",
         "DemoSplit 059.1 (2024) (Digital).cbz",
+        "DemoSplit 059.05 (2024) (Digital).cbz",
+        "DemoSplit 059.0 (2024) (Digital).cbz",
+        "DemoSplit 059 (2024) (Digital).cbz",
         "DemoSplit Compendium (2025).cbz",
     ]
     for name in files:
@@ -738,10 +743,47 @@ def test_series_detail_splits_volumes_singles_and_other(tmp_path: Path) -> None:
 
         body = client.get(f"/api/v1/series/{sid}").json()
         assert [v["volume_number"] for v in body["volumes"] if v["owned"]] == [1]
-        assert [it["issue_number"] for it in body["singles"]] == ["59.1", "59.2", "60"]
+        assert [it["issue_number"] for it in body["singles"]] == [
+            "1",
+            "59",
+            "59.0",
+            "59.05",
+            "59.1",
+            "59.2",
+            "59.5",
+            "60",
+        ]
         assert [f["filename"] for f in body["unnumbered_files"]] == [
             "DemoSplit Compendium (2025).cbz"
         ]
+
+        # Simulate stale DB edition_tier='unknown' for a decimal chapter; re-scan updates it
+        from sqlalchemy import text
+
+        with client.app.state.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE owned_volumes SET edition_tier='unknown' "
+                    "WHERE series_id=:sid AND filename='DemoSplit 059.1 (2024) (Digital).cbz'"
+                ),
+                {"sid": sid},
+            )
+        # Before re-scan, API still reflects effective single_issue tier
+        pre = client.get(f"/api/v1/series/{sid}").json()
+        pre_591 = next(it for it in pre["singles"] if it["issue_number"] == "59.1")
+        assert pre_591["file"]["edition_tier"] == "single_issue"
+        # Re-scan persists updated tier without counting it as newly added
+        scan2 = client.post(f"/api/v1/series/{sid}/scan").json()
+        assert scan2["added_files"] == 0
+        with client.app.state.engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT edition_tier FROM owned_volumes "
+                    "WHERE series_id=:sid AND filename='DemoSplit 059.1 (2024) (Digital).cbz'"
+                ),
+                {"sid": sid},
+            ).fetchone()
+            assert row is not None and row[0] == "single_issue"
 
 
 def test_api_scheduler_job_and_settings_toggles_and_symlink_dir_block(tmp_path: Path) -> None:
@@ -1402,4 +1444,140 @@ def test_cjk_title_variants_and_folder_rename_cover_invalidation(tmp_path: Path)
         assert (str(settings.db_path), sid) in _cover_missing_cache
         client.patch(f"/api/v1/series/{sid}", json={"folder_name": "RenameMe New"})
         assert (str(settings.db_path), sid) not in _cover_missing_cache
+
+
+def test_singles_policy_scheduler_and_profile_update(tmp_path: Path) -> None:
+    import asyncio
+
+    from grimoirr.models import OwnedVolume, ReleaseCandidate, ReleaseProtocol, SinglesPolicy
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "singles_sched.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        scheduler_enabled=False,
+    )
+
+    class _FakeProwlarr:
+        def __init__(self, items: list[ReleaseCandidate]) -> None:
+            self._items = items
+            self.grabbed: list[str] = []
+
+        async def search(self, query: str) -> list[ReleaseCandidate]:
+            return list(self._items)
+
+        async def grab(self, candidate: ReleaseCandidate) -> None:
+            self.grabbed.append(candidate.title)
+
+    with TestClient(create_app(settings)) as client:
+        # Update manga profile to MANUAL: allows singles in search, never auto-grabs
+        resp = client.put(
+            f"/api/v1/profiles/{DEFAULT_MANGA_PROFILE_ID}",
+            json={"name": "Manga Manual Singles", "singles_policy": "manual"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["singles_policy"] == "manual"
+        assert resp.json()["allow_singles"] is True
+
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "AutoSingle",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        sid = s["id"]
+
+        fake_manual = _FakeProwlarr(
+            [
+                ReleaseCandidate(
+                    title="AutoSingle 010 (2024) (Digital).cbz",
+                    protocol=ReleaseProtocol.USENET,
+                    indexer_id=1,
+                    guid="g10",
+                    size_bytes=20_000_000,
+                )
+            ]
+        )
+        res_manual = asyncio.run(
+            client.app.state.scheduler.run_wanted_search(prowlarr_client=fake_manual)
+        )
+        assert res_manual["grabbed"] == []
+        assert fake_manual.grabbed == []
+
+        # Switch profile to AUTO: grabs unowned single when 0 volumes owned
+        resp2 = client.put(
+            f"/api/v1/profiles/{DEFAULT_MANGA_PROFILE_ID}",
+            json={"name": "Manga Auto Singles", "singles_policy": "auto"},
+        )
+        assert resp2.status_code == 200
+        assert resp2.json()["singles_policy"] == "auto"
+
+        fake_auto = _FakeProwlarr(
+            [
+                ReleaseCandidate(
+                    title="AutoSingle 010 (2024) (Digital).cbz",
+                    protocol=ReleaseProtocol.USENET,
+                    indexer_id=1,
+                    guid="g10",
+                    size_bytes=20_000_000,
+                )
+            ]
+        )
+        res_auto = asyncio.run(
+            client.app.state.scheduler.run_wanted_search(prowlarr_client=fake_auto)
+        )
+        assert res_auto["grabbed"] == ["AutoSingle 010 (2024) (Digital).cbz"]
+
+        # Reset series to wanted and add Vol 1 + Single 10; backfill guard skips <= 10 and grabs 11
+        client.patch(f"/api/v1/series/{sid}", json={"status": "wanted"})
+        client.app.state.repo.add_owned_volume(
+            OwnedVolume(
+                series_id=sid,
+                volume_label="v01",
+                filename="AutoSingle v01 (2023).cbz",
+                size_bytes=80_000_000,
+            )
+        )
+        client.app.state.repo.add_owned_volume(
+            OwnedVolume(
+                series_id=sid,
+                volume_label="single",
+                filename="AutoSingle 010 (2024) (Digital).cbz",
+                size_bytes=20_000_000,
+            )
+        )
+        fake_guard = _FakeProwlarr(
+            [
+                ReleaseCandidate(
+                    title="AutoSingle 005 (2023) (Digital).cbz",
+                    protocol=ReleaseProtocol.USENET,
+                    indexer_id=1,
+                    guid="g5",
+                    size_bytes=20_000_000,
+                ),
+                ReleaseCandidate(
+                    title="AutoSingle 010 (2024) (Digital).cbz",
+                    protocol=ReleaseProtocol.USENET,
+                    indexer_id=1,
+                    guid="g10",
+                    size_bytes=20_000_000,
+                ),
+                ReleaseCandidate(
+                    title="AutoSingle 011 (2024) (Digital).cbz",
+                    protocol=ReleaseProtocol.USENET,
+                    indexer_id=1,
+                    guid="g11",
+                    size_bytes=20_000_000,
+                ),
+            ]
+        )
+        res_guard = asyncio.run(
+            client.app.state.scheduler.run_wanted_search(prowlarr_client=fake_guard)
+        )
+        assert res_guard["grabbed"] == ["AutoSingle 011 (2024) (Digital).cbz"]
+        assert client.app.state.repo.get_profile(DEFAULT_MANGA_PROFILE_ID).singles_policy == (
+            SinglesPolicy.AUTO
+        )
 

@@ -157,8 +157,8 @@ def test_parser_edge_cases() -> None:
     parser = ReleaseParser()
 
     # Release group tag extracted even with .cbz suffix
-    grouped = parser.parse("Example Manga Vol. 1 (2024) (Digital-Empire).cbz")
-    assert grouped.release_group == "Digital-Empire"
+    grouped = parser.parse("Example Manga Vol. 1 (2024) (Digital-Group).cbz")
+    assert grouped.release_group == "Digital-Group"
 
     # Single issue with volume marker must still be rejected as single issue
     vol_single = parser.parse("Batman v3 #001 (2024).cbz")
@@ -318,3 +318,53 @@ def test_parser_extracts_single_issue_numbers_and_decimals() -> None:
     year_title = parser.parse("Blade Runner 2039 (2025).cbz")
     assert year_title.is_single_issue is False
     assert year_title.issue_number is None
+
+
+def test_parser_excludes_issue_ranges_and_handles_of_n_and_zeros() -> None:
+    parser = ReleaseParser()
+    for title in (
+        "Example Comic #01-03 (2024).cbz",
+        "Example Comic #12-15 (2024).cbz",
+        "Example Comic #01 - #03 (2024).cbr",
+        "Example Comic Vol. 1 (#01-06) (2024).cbz",
+        "Example Comic Vol. 1 (#01-#06) (2024).cbz",
+        "Example Manga Vol. 1 (Ch. 1.5-8) (2024).cbz",
+        "Example Manga Vol. 1 (Ch. 1 - Ch. 8) (2024).cbz",
+    ):
+        parsed = parser.parse(title)
+        assert parsed.is_single_issue is False, f"unexpected single issue: {title}"
+        assert parsed.issue_number is None, f"unexpected issue_number: {title}"
+
+    of_paren = parser.parse("Dead Man Logan 01 (of 12) (2019) (Digital).cbr")
+    assert of_paren.is_single_issue is True
+    assert of_paren.issue_number == "1"
+
+    of_bare = parser.parse("Example Series 01 of 04 (2020).cbz")
+    assert of_bare.is_single_issue is True
+    assert of_bare.issue_number == "1"
+
+    zero = parser.parse("Example Comic #000 (2024).cbz")
+    assert zero.is_single_issue is True
+    assert zero.issue_number == "0"
+
+    zero_half = parser.parse("Example Comic 000.5 (2024).cbz")
+    assert zero_half.is_single_issue is True
+    assert zero_half.issue_number == "0.5"
+
+
+def test_scorer_respects_singles_policy() -> None:
+    from grimoirr.models import SinglesPolicy
+
+    scorer = QualityScorer()
+    cand = ReleaseCandidate(
+        title="Example Comic #001 (2024) (Digital).cbz",
+        protocol=ReleaseProtocol.USENET,
+        size_bytes=20_000_000,
+    )
+    off = _default_profile().model_copy(update={"singles_policy": SinglesPolicy.OFF})
+    manual = _default_profile().model_copy(update={"singles_policy": SinglesPolicy.MANUAL})
+    auto = _default_profile().model_copy(update={"singles_policy": SinglesPolicy.AUTO})
+
+    assert scorer.score(cand, off).accepted is False
+    assert scorer.score(cand, manual).accepted is True
+    assert scorer.score(cand, auto).accepted is True

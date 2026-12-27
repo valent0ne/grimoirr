@@ -12,6 +12,7 @@ import zipfile
 import zlib
 from collections import deque
 from contextlib import suppress
+from decimal import Decimal
 from pathlib import Path as StdPath
 from urllib.parse import urlparse
 
@@ -57,6 +58,7 @@ from grimoirr.models import (
     SeriesStatus,
     SeriesUpdate,
     SingleIssueDetailItem,
+    SinglesPolicy,
     VolumeDetailItem,
     VolumeMonitorUpdate,
 )
@@ -470,7 +472,15 @@ def update_profile(request: Request, profile_id: str, payload: ProfileUpdate) ->
             detail=f"Unknown quality profile: {profile_id}",
         )
     merged = existing.model_dump()
-    merged.update(payload.model_dump(exclude_unset=True))
+    updates = payload.model_dump(exclude_unset=True)
+    if "singles_policy" in updates and "allow_singles" not in updates:
+        if updates["singles_policy"] is not None:
+            updates["allow_singles"] = updates["singles_policy"] != SinglesPolicy.OFF
+    elif "allow_singles" in updates and "singles_policy" not in updates:
+        updates["singles_policy"] = (
+            SinglesPolicy.MANUAL if updates["allow_singles"] else SinglesPolicy.OFF
+        )
+    merged.update(updates)
     updated = QualityProfile.model_validate(merged)
     return repo.upsert_profile(updated)
 
@@ -1552,13 +1562,15 @@ async def refresh_series_metadata(request: Request, series_id: int) -> SeriesRes
     return _apply_metadata_match(repo, series_id, matches)
 
 
-def _issue_sort_key(item: SingleIssueDetailItem) -> tuple[int, int, int, str]:
+def _issue_sort_key(item: SingleIssueDetailItem) -> tuple[int, Decimal, int, str]:
     if item.issue_number is not None:
-        parts = item.issue_number.split(".", 1)
-        whole = int(parts[0])
-        frac = int(parts[1]) if len(parts) > 1 else 0
-        return (0, whole, frac, item.file.filename.lower())
-    return (1, 0, 0, item.file.filename.lower())
+        return (
+            0,
+            Decimal(item.issue_number),
+            1 if "." in item.issue_number else 0,
+            item.file.filename.lower(),
+        )
+    return (1, Decimal(0), 0, item.file.filename.lower())
 
 
 @router.get("/series/{series_id}", response_model=SeriesDetailResponse)
@@ -1579,15 +1591,25 @@ def get_series_detail(request: Request, series_id: int) -> SeriesDetailResponse:
     unnumbered_files: list[OwnedVolume] = []
     for vol in owned:
         parsed = _scorer._parser.parse(vol.filename)
+        effective_vol = (
+            vol.model_copy(update={"edition_tier": parsed.edition_tier})
+            if vol.edition_tier == EditionTier.UNKNOWN
+            and parsed.edition_tier != EditionTier.UNKNOWN
+            else vol
+        )
+        if parsed.is_single_issue or (
+            not parsed.volumes and effective_vol.edition_tier == EditionTier.SINGLE_ISSUE
+        ):
+            singles.append(
+                SingleIssueDetailItem(issue_number=parsed.issue_number, file=effective_vol)
+            )
+            continue
         if not parsed.volumes:
-            if parsed.is_single_issue or vol.edition_tier == EditionTier.SINGLE_ISSUE:
-                singles.append(SingleIssueDetailItem(issue_number=parsed.issue_number, file=vol))
-            else:
-                unnumbered_files.append(vol)
+            unnumbered_files.append(effective_vol)
             continue
         for num in parsed.volumes:
             if 1 <= num <= 2000:
-                by_vol.setdefault(num, []).append(vol)
+                by_vol.setdefault(num, []).append(effective_vol)
 
     singles.sort(key=_issue_sort_key)
 

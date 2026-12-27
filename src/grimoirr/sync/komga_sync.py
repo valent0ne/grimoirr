@@ -61,9 +61,10 @@ class KomgaSyncService:
         if not series_dir.is_dir():
             return result
 
-        existing_names = {vol.filename for vol in self._repo.list_owned_volumes(series_id)}
+        existing_by_name = {vol.filename: vol for vol in self._repo.list_owned_volumes(series_id)}
         discovered_names: set[str] = set()
         new_volumes: list[OwnedVolume] = []
+        updated_volumes: list[OwnedVolume] = []
         for entry in sorted(series_dir.iterdir()):
             if (
                 entry.is_symlink()
@@ -73,7 +74,30 @@ class KomgaSyncService:
                 continue
             result.discovered += 1
             discovered_names.add(entry.name)
-            if entry.name in existing_names:
+            existing = existing_by_name.get(entry.name)
+            if existing is not None:
+                scored = self._scorer.score(
+                    ReleaseCandidate(
+                        title=entry.name,
+                        protocol=ReleaseProtocol.DDL,
+                        size_bytes=existing.size_bytes,
+                    ),
+                    profile,
+                )
+                label = format_volume_label(scored.parsed.volumes, entry.name)
+                if (
+                    scored.parsed.edition_tier != existing.edition_tier
+                    or label != existing.volume_label
+                ):
+                    updated_volumes.append(
+                        existing.model_copy(
+                            update={
+                                "volume_label": label,
+                                "edition_tier": scored.parsed.edition_tier,
+                                "score": scored.score,
+                            }
+                        )
+                    )
                 continue
             val = self._validator.validate(entry)
             if not val.valid:
@@ -98,6 +122,8 @@ class KomgaSyncService:
                     size_bytes=val.size_bytes,
                 )
             )
+        if updated_volumes:
+            self._repo.add_owned_volumes_bulk(updated_volumes)
         if new_volumes:
             result.added = self._repo.add_owned_volumes_bulk(new_volumes)
         self._repo.prune_owned_volumes(series_id, discovered_names)

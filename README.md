@@ -83,7 +83,7 @@ docker build -t grimoirr:latest .
 docker run -d --name grimoirr -p 8787:8787 --env-file .env -v ./data:/app/data grimoirr:latest
 ```
 
-Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-style left sidebar (**Series** with search-first **Add Series** page & dedicated **Series Detail** view with tabbed **Volumes** / **Collected / Unnumbered** lists, bulk monitor/delete actions, and a native volume search modal, **Downloads**, **History** sub-items **Recent Imports** & **Blocklist** with pagination, **Quality Profiles**, **Scoring**, **Automation**, **Settings** with per-item configuration modals, and optional **Form Login**).
+Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-style left sidebar (**Series** with search-first **Add Series** page & dedicated **Series Detail** view with tabbed **Volumes** / **Singles** / **Other** lists, bulk monitor/delete actions, and a native volume search modal, **Downloads**, **History** sub-items **Recent Imports** & **Blocklist** with pagination, **Quality Profiles**, **Scoring**, **Automation**, **Settings** with per-item configuration modals, and optional **Form Login**).
 
 ### REST API
 
@@ -99,7 +99,7 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-st
 - `POST /api/v1/metadata/refresh-all` — enqueue rate-limited bulk metadata refresh (optional `?only_missing=true`)
 - `GET /api/v1/series` — list tracked series
 - `POST /api/v1/series` — add a comic or manga series
-- `GET /api/v1/series/{series_id}` — get full series detail with owned & missing volumes and unnumbered editions
+- `GET /api/v1/series/{series_id}` — get full series detail with owned & missing volumes, single issues/chapters, and other editions
 - `PATCH /api/v1/series/{series_id}` — update series status, profile, folder, or metadata
 - `DELETE /api/v1/series/{series_id}` — remove a tracked series
 - `POST /api/v1/series/{series_id}/metadata/refresh` — refresh rich metadata from AniList or ComicVine
