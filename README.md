@@ -22,6 +22,22 @@ Existing comic and manga managers are split between weekly single-issue tools an
   - **DDL Provider Protocol:** Clean pluggable interface for user-supplied direct-download adapters (no hardcoded sites).
 - **Single-Container Stack (FastAPI + SQLite WAL + Typer CLI):** Typed Pydantic models, SQLAlchemy 2.0 ORM, async `httpx` adapters, and a built-in dark-mode responsive Web UI.
 
+## Screenshots
+
+*Rendered with synthetic demo titles and generated cover art.*
+
+### Desktop
+
+| Library | Series Detail |
+| --- | --- |
+| ![Desktop Library](docs/screenshots/desktop-library.png) | ![Desktop Series Detail](docs/screenshots/desktop-series-detail.png) |
+
+### Mobile
+
+| Library | Series Detail |
+| --- | --- |
+| <img src="docs/screenshots/mobile-library.png" alt="Mobile Library" width="280" /> | <img src="docs/screenshots/mobile-series-detail.png" alt="Mobile Series Detail" width="280" /> |
+
 ## Default Edition & Format Priority
 
 | Axis | Default Priority (Highest → Lowest) | Notes |
