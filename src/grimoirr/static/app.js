@@ -5,6 +5,8 @@ let profilesCache = [];
 let seriesCache = [];
 let discoveredCache = [];
 let seriesAbortController = null;
+let downloadsAbortController = null;
+let settingsModalRequestId = 0;
 let activeTab = "library";
 let currentDetailSeriesId = null;
 let addSearchType = "manga";
@@ -140,7 +142,7 @@ function renderLiveBadge(status) {
 
 function wireCoverImages(root) {
   root.querySelectorAll("img.cover-img").forEach((img) => {
-    img.addEventListener("error", () => {
+    const handleError = () => {
       const fb = img.dataset.fallbackCover;
       if (fb && img.src !== fb) {
         img.dataset.fallbackCover = "";
@@ -148,12 +150,17 @@ function wireCoverImages(root) {
         return;
       }
       img.classList.add("cover-missing");
-    });
+    };
+    img.addEventListener("error", handleError);
     img.addEventListener("load", () => {
       img.classList.add("cover-loaded");
     });
     if (img.complete) {
-      img.classList.add(img.naturalWidth > 0 ? "cover-loaded" : "cover-missing");
+      if (img.naturalWidth > 0) {
+        img.classList.add("cover-loaded");
+      } else {
+        handleError();
+      }
     }
   });
 }
@@ -399,12 +406,13 @@ async function loadSchedulerStatus() {
   }
 }
 
-async function loadSystemStatusSections() {
+async function loadSystemStatusSections({ refreshPaths = false } = {}) {
   const jobsEl = document.getElementById("scheduler-jobs-list");
   const intEl = document.getElementById("integrations-list");
   const pathsEl = document.getElementById("paths-list");
   try {
-    const statusData = await api("/api/v1/system/status");
+    const qs = refreshPaths ? "?refresh_paths=true" : "";
+    const statusData = await api(`/api/v1/system/status${qs}`);
 
     // Scheduler jobs
     const autoRemoveToggle = document.getElementById("auto-remove-torrents-toggle");
@@ -448,13 +456,17 @@ async function loadSystemStatusSections() {
 }
 
 async function loadDownloadsSection() {
+  if (downloadsAbortController) downloadsAbortController.abort();
+  downloadsAbortController = new AbortController();
   const dlEl = document.getElementById("downloads-list");
   if (!dlEl.innerHTML.trim()) {
     dlEl.innerHTML = `<p class="muted">Loading downloads…</p>`;
   }
   try {
     const showAll = Boolean(document.getElementById("downloads-show-all")?.checked);
-    const downloads = await api(`/api/v1/downloads?show_all=${showAll ? "true" : "false"}`);
+    const downloads = await api(`/api/v1/downloads?show_all=${showAll ? "true" : "false"}`, {
+      signal: downloadsAbortController.signal,
+    });
     const dlRows = downloads.items || [];
     const dlErr = (downloads.errors || []).length
       ? `<p class="status-bad">${escapeHtml(downloads.errors.join(" | "))}</p>`
@@ -482,6 +494,7 @@ async function loadDownloadsSection() {
             .join("")}</tbody></table>`
         : `<p class="muted">${showAll ? "No active or failed downloads." : "No active or failed Grimoirr downloads."}</p>`);
   } catch (err) {
+    if (err.name === "AbortError") return;
     dlEl.innerHTML = `<p class="status-bad">Could not load downloads: ${escapeHtml(err.message)}</p>`;
   }
 }
@@ -523,6 +536,9 @@ function renderSeriesList() {
   const el = document.getElementById("series-list");
   const q = currentSearchText.trim().toLowerCase();
   const filtered = seriesCache.filter((s) => {
+    if (currentFilter !== "all" && s.media_type !== currentFilter) {
+      return false;
+    }
     if (currentStatusFilter === "wanted") {
       if (!isSeriesMonitored(s.status)) return false;
     } else if (currentStatusFilter !== "all" && s.status !== currentStatusFilter) {
@@ -583,10 +599,9 @@ function renderSeriesList() {
 async function loadSeries() {
   if (seriesAbortController) seriesAbortController.abort();
   seriesAbortController = new AbortController();
-  const qs = currentFilter === "all" ? "" : `?media_type=${encodeURIComponent(currentFilter)}`;
   const el = document.getElementById("series-list");
   try {
-    seriesCache = await api(`/api/v1/series${qs}`, { signal: seriesAbortController.signal });
+    seriesCache = await api("/api/v1/series", { signal: seriesAbortController.signal });
     renderSeriesList();
   } catch (err) {
     if (err.name === "AbortError") return;
@@ -600,9 +615,16 @@ let searchModalState = {
   results: [],
   headingLabel: "Results",
   prevFocus: null,
+  requestId: 0,
+  abortController: null,
 };
 
 function closeSearchModal() {
+  searchModalState.requestId += 1;
+  if (searchModalState.abortController) {
+    searchModalState.abortController.abort();
+    searchModalState.abortController = null;
+  }
   const dialog = document.getElementById("search-modal");
   if (!dialog) return;
   if (dialog.open) dialog.close();
@@ -614,11 +636,18 @@ function closeSearchModal() {
 }
 
 function openSearchModal(title, loadingText, triggerBtn = null) {
+  if (searchModalState.abortController) {
+    searchModalState.abortController.abort();
+  }
+  searchModalState.requestId += 1;
+  const controller = new AbortController();
+  searchModalState.abortController = controller;
+  const requestId = searchModalState.requestId;
   const dialog = document.getElementById("search-modal");
   const titleEl = document.getElementById("search-modal-title");
   const contentEl = document.getElementById("search-modal-content");
   const showAllBtn = document.getElementById("search-modal-show-all");
-  if (!dialog || !titleEl || !contentEl) return;
+  if (!dialog || !titleEl || !contentEl) return { requestId, signal: controller.signal };
   searchModalState.prevFocus = triggerBtn || document.activeElement;
   titleEl.textContent = title;
   if (showAllBtn) showAllBtn.classList.add("hidden");
@@ -626,6 +655,7 @@ function openSearchModal(title, loadingText, triggerBtn = null) {
   if (!dialog.open && typeof dialog.showModal === "function") {
     dialog.showModal();
   }
+  return { requestId, signal: controller.signal };
 }
 
 function renderSearchModalResults(seriesId, results, headingLabel = "Results", showAll = false) {
@@ -781,19 +811,20 @@ function renderDetailBulkBar(detail) {
       bar.innerHTML = "";
       return;
     }
-    const ownedIds = [];
+    const ownedIds = new Set();
     for (const v of detail.volumes || []) {
       if (selectedVolumeNumbers.has(v.volume_number) && v.files?.length) {
-        for (const f of v.files) ownedIds.push(f.id);
+        for (const f of v.files) ownedIds.add(f.id);
       }
     }
+    const ownedCount = ownedIds.size;
     bar.classList.remove("hidden");
     bar.innerHTML = `
       <span><strong>${count}</strong> volume(s) selected</span>
       <div class="bulk-bar-actions">
         <button type="button" class="btn small secondary" data-detail-action="bulk-monitor-on">${ICONS.bookmarkOn}<span>Monitor</span></button>
         <button type="button" class="btn small" data-detail-action="bulk-monitor-off">${ICONS.bookmarkOff}<span>Unmonitor</span></button>
-        ${ownedIds.length ? `<button type="button" class="btn small danger" data-detail-action="bulk-delete-volumes">${ICONS.remove}<span>Delete Files (${ownedIds.length})</span></button>` : ""}
+        ${ownedCount ? `<button type="button" class="btn small danger" data-detail-action="bulk-delete-volumes">${ICONS.remove}<span>Delete Files (${ownedCount})</span></button>` : ""}
         <button type="button" class="btn small" data-detail-action="bulk-clear">Clear</button>
       </div>`;
   } else if (activeDetailFilesTab === "singles") {
@@ -1372,13 +1403,15 @@ async function handleSeriesAction(btn) {
   }
   if (action === "search") {
     const title = series ? series.title : `Series #${id}`;
-    openSearchModal(`${title} — Search`, "Searching Prowlarr…", btn);
+    const { requestId, signal } = openSearchModal(`${title} — Search`, "Searching Prowlarr…", btn);
     await withButtonSpinner(btn, async () => {
       try {
-        const results = await api(`/api/v1/series/${id}/search`, { method: "POST" });
+        const results = await api(`/api/v1/series/${id}/search`, { method: "POST", signal });
+        if (requestId !== searchModalState.requestId) return;
         renderSearchModalResults(id, results, `${title} — Results`, false);
         if (!results.length) showToast("No releases found.", "info");
       } catch (err) {
+        if (err.name === "AbortError" || requestId !== searchModalState.requestId) return;
         closeSearchModal();
         showToast(`Search failed: ${err.message}`, "error");
       }
@@ -1645,7 +1678,7 @@ document.getElementById("refresh-automation-btn").addEventListener("click", (e) 
   withButtonSpinner(e.currentTarget, loadSystemStatusSections);
 });
 document.getElementById("refresh-settings-btn").addEventListener("click", (e) => {
-  withButtonSpinner(e.currentTarget, loadSystemStatusSections);
+  withButtonSpinner(e.currentTarget, () => loadSystemStatusSections({ refreshPaths: true }));
 });
 
 const SETTINGS_SECTIONS = {
@@ -1712,6 +1745,7 @@ const SETTINGS_SECTIONS = {
 };
 
 function closeSettingsModal() {
+  settingsModalRequestId += 1;
   const dialog = document.getElementById("settings-modal");
   if (dialog && dialog.open) dialog.close();
   activeSettingsSection = null;
@@ -1727,19 +1761,25 @@ async function openSettingsModal(sectionKey, triggerBtn = null) {
   const titleEl = document.getElementById("settings-modal-title");
   const fieldsEl = document.getElementById("settings-modal-fields");
   const hintEl = document.getElementById("settings-modal-hint");
+  const saveBtn = document.getElementById("settings-modal-save");
   if (!section || !dialog || !titleEl || !fieldsEl) return;
 
+  const requestId = ++settingsModalRequestId;
   settingsPrevFocus = triggerBtn || document.activeElement;
   activeSettingsSection = sectionKey;
   titleEl.textContent = section.title;
   const hasSecret = section.fields.some((f) => f.secret);
   if (hintEl) hintEl.classList.toggle("hidden", !hasSecret);
+  if (saveBtn) saveBtn.disabled = true;
 
   fieldsEl.innerHTML = `<div class="loading-row">${ICONS.spinner}<span>Loading settings…</span></div>`;
   if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
 
   try {
     const cfg = await api("/api/v1/system/config");
+    if (requestId !== settingsModalRequestId || !dialog.open || activeSettingsSection !== sectionKey) {
+      return;
+    }
     fieldsEl.innerHTML = section.fields
       .map((f) => {
         if (f.type === "checkbox") {
@@ -1754,7 +1794,9 @@ async function openSettingsModal(sectionKey, triggerBtn = null) {
         return `<label>${escapeHtml(f.label)} <input name="${escapeHtml(f.name)}" value="${escapeHtml(cfg[f.name] ?? "")}" placeholder="${escapeHtml(f.placeholder || "")}"${f.required ? " required" : ""} /></label>`;
       })
       .join("");
+    if (saveBtn) saveBtn.disabled = false;
   } catch (err) {
+    if (requestId !== settingsModalRequestId) return;
     closeSettingsModal();
     showToast(`Failed to load settings: ${err.message}`, "error");
   }
@@ -2223,13 +2265,15 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   }
   if (action === "search") {
     const title = currentDetailData?.series?.title || `Series #${id}`;
-    openSearchModal(`${title} — Search`, "Searching Prowlarr…", btn);
+    const { requestId, signal } = openSearchModal(`${title} — Search`, "Searching Prowlarr…", btn);
     await withButtonSpinner(btn, async () => {
       try {
-        const results = await api(`/api/v1/series/${id}/search`, { method: "POST" });
+        const results = await api(`/api/v1/series/${id}/search`, { method: "POST", signal });
+        if (requestId !== searchModalState.requestId) return;
         renderSearchModalResults(id, results, `${title} — Results`, false);
         if (!results.length) showToast("No releases found.", "info");
       } catch (err) {
+        if (err.name === "AbortError" || requestId !== searchModalState.requestId) return;
         closeSearchModal();
         showToast(`Search failed: ${err.message}`, "error");
       }
@@ -2239,15 +2283,22 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   if (action === "search-volume") {
     const volNum = Number(btn.dataset.volumeNumber);
     const pad = String(volNum).padStart(2, "0");
-    openSearchModal(`Vol. ${pad} Search`, `Searching Prowlarr for Vol. ${pad}…`, btn);
+    const { requestId, signal } = openSearchModal(
+      `Vol. ${pad} Search`,
+      `Searching Prowlarr for Vol. ${pad}…`,
+      btn
+    );
     await withButtonSpinner(btn, async () => {
       try {
         const results = await api(`/api/v1/series/${id}/search?volume=${volNum}`, {
           method: "POST",
+          signal,
         });
+        if (requestId !== searchModalState.requestId) return;
         renderSearchModalResults(id, results, `Vol. ${pad} Results`, false);
         if (!results.length) showToast(`No releases found for Vol. ${pad}.`, "info");
       } catch (err) {
+        if (err.name === "AbortError" || requestId !== searchModalState.requestId) return;
         closeSearchModal();
         showToast(`Search failed: ${err.message}`, "error");
       }
@@ -2392,11 +2443,13 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   if (action === "bulk-delete-volumes" || action === "bulk-delete-singles" || action === "bulk-delete-unnumbered") {
     let ids = [];
     if (action === "bulk-delete-volumes" && currentDetailData) {
+      const idSet = new Set();
       for (const v of currentDetailData.volumes || []) {
         if (selectedVolumeNumbers.has(v.volume_number) && v.files?.length) {
-          for (const f of v.files) ids.push(f.id);
+          for (const f of v.files) idSet.add(f.id);
         }
       }
+      ids = [...idSet];
     } else if (action === "bulk-delete-singles") {
       ids = [...selectedSingleIds];
     } else {

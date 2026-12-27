@@ -42,6 +42,47 @@ def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
     return stat.S_ISLNK(info.external_attr >> 16)
 
 
+def _sanitize_name_fragment(raw: str) -> str:
+    cleaned = "".join(
+        ch if (ord(ch) >= 32 and ord(ch) != 127 and ch not in '/\\:') else "_" for ch in raw
+    )
+    return cleaned.strip(" ._")
+
+
+def _truncate_utf8_name(stem: str, suffix: str, max_bytes: int = 240) -> str:
+    suffix_bytes = suffix.encode("utf-8")
+    budget = max(1, max_bytes - len(suffix_bytes))
+    stem_bytes = stem.encode("utf-8")
+    if len(stem_bytes) <= budget:
+        return f"{stem}{suffix}"
+    trimmed = stem_bytes[:budget].decode("utf-8", errors="ignore").rstrip(" ._")
+    return f"{trimmed or 'file'}{suffix}"
+
+
+def _disambiguate_name(filename: str, parent_hint: str, seen: set[str]) -> str:
+    if filename.casefold() not in seen:
+        seen.add(filename.casefold())
+        return filename
+    p = PurePosixPath(filename)
+    suffix = p.suffix
+    stem = p.stem
+    hint = _sanitize_name_fragment(parent_hint)
+    if hint:
+        candidate = _truncate_utf8_name(f"{hint} - {stem}", suffix)
+        if candidate.casefold() not in seen:
+            seen.add(candidate.casefold())
+            return candidate
+    base_stem = f"{hint} - {stem}" if hint else stem
+    counter = 2
+    while True:
+        tag = f"_{counter}"
+        candidate = _truncate_utf8_name(base_stem, f"{tag}{suffix}")
+        if candidate.casefold() not in seen:
+            seen.add(candidate.casefold())
+            return candidate
+        counter += 1
+
+
 class ImportMode(StrEnum):
     MOVE = "move"
     COPY = "copy"
@@ -108,6 +149,7 @@ class ArchiveImporter:
 
         report = ImportReport(series_id=series_id, dest_dir=dest_dir)
         candidates = self._collect_archives(source)
+        seen_dst_names: set[str] = set()
 
         for src_file in candidates:
             if self._is_wrapper_zip(src_file):
@@ -118,6 +160,7 @@ class ArchiveImporter:
                     report,
                     score=score,
                     profile=profile,
+                    seen_dst_names=seen_dst_names,
                 )
                 if (
                     mode == ImportMode.MOVE
@@ -127,14 +170,21 @@ class ArchiveImporter:
                     src_file.unlink(missing_ok=True)
                 continue
 
+            parent_hint = src_file.parent.name if src_file.parent != source else ""
             if src_file.suffix.lower() != ".zip":
-                dst_file = dest_dir / src_file.name
-                if src_file.resolve() == dst_file.resolve():
-                    report.skipped_files.append(src_file.name)
+                candidate_name = _disambiguate_name(src_file.name, parent_hint, set(seen_dst_names))
+                candidate_dst = dest_dir / candidate_name
+                if src_file.resolve() == candidate_dst.resolve():
+                    seen_dst_names.add(candidate_name.casefold())
+                    report.skipped_files.append(candidate_name)
                     continue
                 try:
-                    if dst_file.is_file() and dst_file.stat().st_size == src_file.stat().st_size:
-                        report.skipped_files.append(src_file.name)
+                    if (
+                        candidate_dst.is_file()
+                        and candidate_dst.stat().st_size == src_file.stat().st_size
+                    ):
+                        seen_dst_names.add(candidate_name.casefold())
+                        report.skipped_files.append(candidate_name)
                         if mode == ImportMode.MOVE:
                             src_file.unlink(missing_ok=True)
                         continue
@@ -148,9 +198,11 @@ class ArchiveImporter:
 
             if src_file.suffix.lower() == ".zip":
                 mapped_suffix = _FORMAT_TO_SUFFIX.get(result.archive_format, ".cbz")
-                dst_name = f"{src_file.stem}{mapped_suffix}"
+                dst_name = _disambiguate_name(
+                    f"{src_file.stem}{mapped_suffix}", parent_hint, seen_dst_names
+                )
             else:
-                dst_name = src_file.name
+                dst_name = _disambiguate_name(src_file.name, parent_hint, seen_dst_names)
             dst_file = dest_dir / dst_name
             if src_file.resolve() == dst_file.resolve():
                 report.skipped_files.append(dst_name)
@@ -191,8 +243,8 @@ class ArchiveImporter:
         try:
             with tempfile.NamedTemporaryFile(
                 dir=dst_file.parent,
-                prefix=f".{dst_file.name}.",
-                suffix=".grimoirr.tmp",
+                prefix=".grimoirr.",
+                suffix=".tmp",
                 delete=False,
             ) as tmp:
                 tmp_path = Path(tmp.name)
@@ -214,11 +266,13 @@ class ArchiveImporter:
         *,
         score: int | None,
         profile: QualityProfile | None,
+        seen_dst_names: set[str] | None = None,
     ) -> tuple[int, int, int]:
         imported_count = 0
         skipped_count = 0
         error_count = 0
         total_written = 0
+        seen = seen_dst_names if seen_dst_names is not None else set()
 
         try:
             zf = zipfile.ZipFile(zip_path)
@@ -236,16 +290,26 @@ class ArchiveImporter:
                 in _ARCHIVE_SUFFIXES
             ]
             for info in sorted(members, key=lambda i: i.filename):
-                filename = PurePosixPath(info.filename.replace("\\", "/")).name
+                member_path = PurePosixPath(info.filename.replace("\\", "/"))
+                raw_filename = member_path.name
                 if (
-                    not filename
-                    or filename in {".", ".."}
-                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in filename)
+                    not raw_filename
+                    or raw_filename in {".", ".."}
+                    or ":" in raw_filename
+                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_filename)
                 ):
                     error_count += 1
                     report.rejected_files.append((repr(info.filename), "invalid member filename"))
                     continue
+                parent_hint = (
+                    member_path.parent.name if member_path.parent.name not in {"", "."} else ""
+                )
+                filename = _disambiguate_name(raw_filename, parent_hint, seen)
                 dst_file = dest_dir / filename
+                if not dst_file.resolve().is_relative_to(dest_dir.resolve()):
+                    error_count += 1
+                    report.rejected_files.append((repr(info.filename), "invalid member filename"))
+                    continue
                 if (
                     dst_file.is_file()
                     and info.file_size > 0
@@ -260,8 +324,8 @@ class ArchiveImporter:
                     dest_dir.mkdir(parents=True, exist_ok=True)
                     with tempfile.NamedTemporaryFile(
                         dir=dest_dir,
-                        prefix=f".{filename}.",
-                        suffix=".grimoirr.tmp",
+                        prefix=".grimoirr.",
+                        suffix=".tmp",
                         delete=False,
                     ) as dst:
                         tmp_path = Path(dst.name)

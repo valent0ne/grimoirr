@@ -60,6 +60,7 @@ query ($userId: Int!, $statuses: [MediaListStatus]) {
         status
         media {
           id
+          format
           status
           volumes
           title { english romaji native }
@@ -125,6 +126,8 @@ class AniListClient:
         for lst in lists:
             for entry in (lst.get("entries") or []):
                 media = entry.get("media") or {}
+                if media.get("format") not in (None, "MANGA", "ONE_SHOT"):
+                    continue
                 mid = str(media.get("id", ""))
                 if not mid or mid in seen_ids:
                     continue

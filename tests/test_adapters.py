@@ -303,3 +303,53 @@ def test_adapter_error_handling_and_redaction() -> None:
             assert "CVSECRET" not in str(cv_exc.value)
 
     asyncio.run(run())
+
+
+def test_anilist_skips_novels_and_comicvine_404_not_confused_with_id() -> None:
+    import pytest
+
+    async def run() -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "graphql.anilist.co":
+                return httpx.Response(
+                    200,
+                    json={
+                        "data": {
+                            "MediaListCollection": {
+                                "lists": [
+                                    {
+                                        "entries": [
+                                            {
+                                                "status": "PLANNING",
+                                                "media": {
+                                                    "id": 1,
+                                                    "format": "NOVEL",
+                                                    "title": {"english": "Light Novel"},
+                                                },
+                                            },
+                                            {
+                                                "status": "PLANNING",
+                                                "media": {
+                                                    "id": 2,
+                                                    "format": "MANGA",
+                                                    "title": {"english": "Real Manga"},
+                                                },
+                                            },
+                                        ]
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                )
+            # ComicVine returns 500 for volume_id containing "404" -> must raise, not return None
+            return httpx.Response(500, request=request)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            wanted = await AniListClient("tok", client=http).get_wanted_manga(user_id=1)
+            assert [m.external_id for m in wanted] == ["2"]
+
+            with pytest.raises(RuntimeError, match="ComicVine request failed"):
+                await ComicVineClient("cv", client=http).get_volume_by_id("40412")
+
+    asyncio.run(run())

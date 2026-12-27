@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import ipaddress
+import threading
 import time
 from collections import defaultdict, deque
 from functools import lru_cache
@@ -84,6 +85,11 @@ def verify_session_token(cfg: GrimoirrSettings, token: str) -> str | None:
     return username
 
 
+def is_basic_auth(header: str) -> bool:
+    """Return True if an Authorization header uses the HTTP Basic scheme (case-insensitive)."""
+    return header[:6].lower() == "basic "
+
+
 def authenticated_user(
     request: Request,
     cfg: GrimoirrSettings,
@@ -99,7 +105,7 @@ def authenticated_user(
             return user
 
     auth_hdr = request.headers.get("Authorization", "")
-    if auth_hdr.startswith("Basic "):
+    if is_basic_auth(auth_hdr):
         ip = client_ip(request, cfg.trusted_proxies)
         if limiter is not None and limiter.retry_after_seconds(ip) > 0:
             return None
@@ -187,6 +193,7 @@ class LoginRateLimiter:
         self._max_attempts = max_attempts
         self._window_seconds = window_seconds
         self._max_keys = max_keys
+        self._lock = threading.Lock()
         self._failures: dict[str, deque[float]] = defaultdict(deque)
 
     def _prune(self, key: str, now: float) -> deque[float]:
@@ -199,27 +206,32 @@ class LoginRateLimiter:
         return bucket
 
     def retry_after_seconds(self, key: str) -> int:
-        if key not in self._failures:
-            return 0
-        now = time.monotonic()
-        bucket = self._prune(key, now)
-        if len(bucket) < self._max_attempts:
-            return 0
-        return max(1, int(self._window_seconds - (now - bucket[0])))
+        with self._lock:
+            if key not in self._failures:
+                return 0
+            now = time.monotonic()
+            bucket = self._prune(key, now)
+            if len(bucket) < self._max_attempts:
+                return 0
+            return max(1, int(self._window_seconds - (now - bucket[0])))
 
     def record_failure(self, key: str) -> None:
-        now = time.monotonic()
-        if key not in self._failures and len(self._failures) >= self._max_keys:
-            # Drop expired entries first; evict oldest key if still full.
-            cutoff = now - self._window_seconds
-            expired = [k for k, dq in self._failures.items() if not dq or dq[-1] <= cutoff]
-            for k in expired:
-                self._failures.pop(k, None)
-            if len(self._failures) >= self._max_keys:
-                self._failures.pop(next(iter(self._failures)))
-        bucket = self._prune(key, now)
-        bucket.append(now)
-        self._failures[key] = bucket
+        with self._lock:
+            now = time.monotonic()
+            if key not in self._failures and len(self._failures) >= self._max_keys:
+                # Drop expired entries first; evict oldest key if still full.
+                cutoff = now - self._window_seconds
+                expired = [k for k, dq in self._failures.items() if not dq or dq[-1] <= cutoff]
+                for k in expired:
+                    self._failures.pop(k, None)
+                if len(self._failures) >= self._max_keys:
+                    oldest = next(iter(self._failures), None)
+                    if oldest is not None:
+                        self._failures.pop(oldest, None)
+            bucket = self._prune(key, now)
+            bucket.append(now)
+            self._failures[key] = bucket
 
     def reset(self, key: str) -> None:
-        self._failures.pop(key, None)
+        with self._lock:
+            self._failures.pop(key, None)

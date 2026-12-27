@@ -5,6 +5,7 @@ import ipaddress
 import logging
 import os
 import shutil
+import socket
 import stat
 import tempfile
 import time
@@ -296,12 +297,19 @@ class SystemConfigUpdate(BaseModel):
         except ValueError:
             raise ValueError("Invalid URL port.") from None
         host_lower = parsed.hostname.lower()
-        if host_lower == "metadata.google.internal":
+        host_norm = host_lower.rstrip(".")
+        if host_norm == "metadata.google.internal":
             raise ValueError("Metadata hostnames are not allowed.")
+        ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = None
         try:
-            ip = ipaddress.ip_address(host_lower)
+            ip = ipaddress.ip_address(host_norm)
         except ValueError:
-            ip = None
+            try:
+                packed = socket.inet_aton(host_norm)
+            except OSError:
+                ip = None
+            else:
+                ip = ipaddress.IPv4Address(packed)
         if ip is not None:
             if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
                 ip = ip.ipv4_mapped
@@ -455,12 +463,13 @@ def list_profiles(request: Request) -> list[QualityProfile]:
 @router.post("/profiles", response_model=QualityProfile, status_code=status.HTTP_201_CREATED)
 def create_profile(request: Request, payload: QualityProfile) -> QualityProfile:
     repo = _repo(request)
-    if repo.get_profile(payload.id) is not None:
+    try:
+        return repo.create_profile(payload)
+    except IntegrityError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Profile already exists: {payload.id}",
-        )
-    return repo.upsert_profile(payload)
+        ) from None
 
 
 @router.put("/profiles/{profile_id}", response_model=QualityProfile)

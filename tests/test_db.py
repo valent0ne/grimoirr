@@ -128,3 +128,24 @@ def test_owned_volume_upsert_blocklist_scoping_and_total_volumes(tmp_path: Path)
     assert repo.update_series_total_volumes(s1.id, 12) is True
     assert repo.get_series(s1.id).total_volumes == 12
     assert repo.update_series_total_volumes(9999, 5) is False
+
+
+def test_db_like_wildcard_escape_and_create_profile_integrity(tmp_path: Path) -> None:
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+
+    from grimoirr.models import QualityProfile
+
+    engine = create_sqlite_engine(tmp_path / "hash#path?.db")
+    init_db(engine)
+    repo = GrimoirrRepository(create_session_factory(engine))
+    repo.seed_default_profiles()
+
+    repo.set_settings_bulk({"a_b.key": "1", "axb.key": "2"})
+    assert repo.list_settings(prefix="a_b.") == {"a_b.key": "1"}
+
+    prof = QualityProfile(id="unique-prof", name="Unique", media_type=MediaType.COMICS)
+    repo.create_profile(prof)
+    with pytest.raises(IntegrityError):
+        repo.create_profile(prof)
+    engine.dispose()

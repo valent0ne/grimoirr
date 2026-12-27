@@ -422,6 +422,9 @@ class AutomationScheduler:
                     saw_active_or_unprocessed = True
                     src_path = _resolve_under(cfg.sabnzbd_download_dir, item.storage, item.name)
                     if src_path is None:
+                        current = self._repo.get_series(series.id)
+                        if current is not None and current.status == SeriesStatus.DOWNLOADING:
+                            self._repo.update_series_status(series.id, SeriesStatus.WANTED)
                         self._mark_processed(proc_key)
                         processed_dirty = True
                         continue
@@ -439,7 +442,7 @@ class AutomationScheduler:
                                 self._on_series_imported(series.id)
                     if report.imported_files or report.skipped_files:
                         self._update_status_after_import(series)
-                    elif report.rejected_files:
+                    else:
                         current = self._repo.get_series(series.id)
                         if current is not None and current.status == SeriesStatus.DOWNLOADING:
                             self._repo.update_series_status(series.id, SeriesStatus.WANTED)
@@ -482,6 +485,9 @@ class AutomationScheduler:
                     )
                     src_path = _resolve_under(cfg.transmission_download_dir, raw, torrent.name)
                     if src_path is None:
+                        current = self._repo.get_series(series.id)
+                        if current is not None and current.status == SeriesStatus.DOWNLOADING:
+                            self._repo.update_series_status(series.id, SeriesStatus.WANTED)
                         self._mark_processed(proc_key)
                         processed_dirty = True
                         continue
@@ -499,7 +505,7 @@ class AutomationScheduler:
                                 self._on_series_imported(series.id)
                     if report.imported_files or report.skipped_files:
                         self._update_status_after_import(series)
-                    elif report.rejected_files:
+                    else:
                         current = self._repo.get_series(series.id)
                         if current is not None and current.status == SeriesStatus.DOWNLOADING:
                             self._repo.update_series_status(series.id, SeriesStatus.WANTED)
@@ -654,7 +660,11 @@ class AutomationScheduler:
                         has_non_single_owned = True
                         non_single_scores.append(vol.score)
                         for num in p.volumes:
-                            owned_vol_nums[num] = max(owned_vol_nums.get(num, 0), vol.score)
+                            owned_vol_nums[num] = (
+                                vol.score
+                                if num not in owned_vol_nums
+                                else max(owned_vol_nums[num], vol.score)
+                            )
                     max_owned_single = max(owned_single_nums, default=None)
 
                     if (
