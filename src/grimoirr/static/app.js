@@ -1113,20 +1113,28 @@ async function openSeriesDetail(seriesId, { updateHash = true, preserveScroll = 
   if (!preserveScroll) {
     container.innerHTML = `<div class="card"><div class="loading-row">${ICONS.spinner}<span>Loading series details…</span></div></div>`;
   }
+  if (detailAbortController) detailAbortController.abort();
+  detailAbortController = new AbortController();
   try {
-    const detail = await api(`/api/v1/series/${id}`);
+    const detail = await api(`/api/v1/series/${id}`, { signal: detailAbortController.signal });
     if (currentDetailSeriesId !== id) return;
     renderSeriesDetail(detail);
     if (preserveScroll) {
       requestAnimationFrame(() => window.scrollTo(0, savedScrollY));
     }
   } catch (err) {
+    if (err.name === "AbortError" || currentDetailSeriesId !== id) return;
     showToast(`Failed to load series: ${err.message}`, "error");
     closeSeriesDetail({ updateHash: true });
   }
 }
 
 function closeSeriesDetail({ updateHash = true } = {}) {
+  if (detailAbortController) {
+    detailAbortController.abort();
+    detailAbortController = null;
+  }
+  closeRenamePreviewModal();
   currentDetailSeriesId = null;
   currentDetailData = null;
   document.getElementById("series-detail-view").classList.add("hidden");
@@ -1618,19 +1626,24 @@ async function runSchedulerJob(job, btn) {
 const sidebar = document.getElementById("sidebar");
 const sidebarBackdrop = document.getElementById("sidebar-backdrop");
 const sidebarToggleBtn = document.getElementById("sidebar-toggle-btn");
-function closeSidebar() {
+function closeSidebar({ restoreFocus = false } = {}) {
   sidebar.classList.remove("open");
   sidebarBackdrop.classList.add("hidden");
   sidebarToggleBtn.setAttribute("aria-expanded", "false");
+  if (restoreFocus && sidebarToggleBtn && typeof sidebarToggleBtn.focus === "function") {
+    sidebarToggleBtn.focus();
+  }
 }
 sidebarToggleBtn.addEventListener("click", () => {
   const isOpen = sidebar.classList.toggle("open");
   sidebarBackdrop.classList.toggle("hidden", !isOpen);
   sidebarToggleBtn.setAttribute("aria-expanded", String(isOpen));
 });
-sidebarBackdrop.addEventListener("click", closeSidebar);
+sidebarBackdrop.addEventListener("click", () => closeSidebar());
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && sidebar.classList.contains("open")) closeSidebar();
+  if (e.key === "Escape" && sidebar.classList.contains("open")) {
+    closeSidebar({ restoreFocus: true });
+  }
 });
 const brandHomeLink = document.getElementById("brand-home-link");
 if (brandHomeLink) {
@@ -1675,9 +1688,9 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
 });
 
 // Filters & Search
-document.querySelectorAll(".chip").forEach((chip) => {
+document.querySelectorAll("#library-list-view .chip[data-filter]").forEach((chip) => {
   chip.addEventListener("click", () => {
-    document.querySelectorAll(".chip").forEach((c) => {
+    document.querySelectorAll("#library-list-view .chip[data-filter]").forEach((c) => {
       c.classList.remove("active");
       c.setAttribute("aria-pressed", "false");
     });
@@ -1845,13 +1858,32 @@ document.getElementById("edit-paths-btn")?.addEventListener("click", (e) => {
   openSettingsModal("paths", e.currentTarget);
 });
 
+let namingModalRequestId = 0;
+let namingPreviewRequestId = 0;
+let namingPreviewAbortController = null;
+let namingPrevFocus = null;
+let renamePreviewRequestId = 0;
+let renamePreviewAbortController = null;
+let renamePreviewPrevFocus = null;
+let detailAbortController = null;
+
 function closeNamingModal() {
+  namingModalRequestId += 1;
+  namingPreviewRequestId += 1;
+  if (namingPreviewAbortController) {
+    namingPreviewAbortController.abort();
+    namingPreviewAbortController = null;
+  }
   const dialog = document.getElementById("naming-modal");
   if (dialog && dialog.open) dialog.close();
   if (namingPreviewTimer) {
     clearTimeout(namingPreviewTimer);
     namingPreviewTimer = null;
   }
+  if (namingPrevFocus && typeof namingPrevFocus.focus === "function" && namingPrevFocus.isConnected) {
+    namingPrevFocus.focus();
+  }
+  namingPrevFocus = null;
 }
 
 function renderNamingTokens(tokens) {
@@ -1867,10 +1899,14 @@ function renderNamingTokens(tokens) {
 }
 
 async function refreshNamingPreview() {
+  const dialog = document.getElementById("naming-modal");
   const errEl = document.getElementById("nm-preview-error");
   const listEl = document.getElementById("nm-preview-list");
   const saveBtn = document.getElementById("naming-modal-save");
   if (!listEl || !errEl) return;
+  if (namingPreviewAbortController) namingPreviewAbortController.abort();
+  namingPreviewAbortController = new AbortController();
+  const reqId = ++namingPreviewRequestId;
   const payload = {
     enabled: Boolean(document.getElementById("nm-enabled")?.checked),
     volume_format: document.getElementById("nm-volume-format")?.value || "",
@@ -1881,7 +1917,9 @@ async function refreshNamingPreview() {
     const res = await api("/api/v1/system/naming/preview", {
       method: "POST",
       body: JSON.stringify(payload),
+      signal: namingPreviewAbortController.signal,
     });
+    if (reqId !== namingPreviewRequestId || (dialog && !dialog.open)) return;
     errEl.classList.add("hidden");
     errEl.textContent = "";
     if (saveBtn) saveBtn.disabled = false;
@@ -1892,6 +1930,9 @@ async function refreshNamingPreview() {
       )
       .join("");
   } catch (err) {
+    if (err.name === "AbortError" || reqId !== namingPreviewRequestId || (dialog && !dialog.open)) {
+      return;
+    }
     errEl.textContent = err.message;
     errEl.classList.remove("hidden");
     listEl.innerHTML = "";
@@ -1904,11 +1945,14 @@ function scheduleNamingPreview() {
   namingPreviewTimer = setTimeout(refreshNamingPreview, 180);
 }
 
-async function openNamingModal() {
+async function openNamingModal(triggerBtn = null) {
   const dialog = document.getElementById("naming-modal");
   if (!dialog) return;
+  namingPrevFocus = triggerBtn || document.activeElement;
+  const reqId = ++namingModalRequestId;
   try {
     const cfg = await api("/api/v1/system/config");
+    if (reqId !== namingModalRequestId) return;
     document.getElementById("nm-enabled").checked = cfg.rename_enabled !== false;
     document.getElementById("nm-volume-format").value = cfg.rename_volume_format || DEFAULT_VOLUME_FORMAT;
     document.getElementById("nm-single-format").value = cfg.rename_single_format || DEFAULT_SINGLE_FORMAT;
@@ -1917,11 +1961,15 @@ async function openNamingModal() {
     if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
     await refreshNamingPreview();
   } catch (err) {
+    if (reqId !== namingModalRequestId) return;
     showToast(`Failed to load naming settings: ${err.message}`, "error");
   }
 }
 
-document.getElementById("edit-naming-btn")?.addEventListener("click", openNamingModal);
+document.getElementById("edit-naming-btn")?.addEventListener("click", (e) => {
+  const btn = e.currentTarget;
+  withButtonSpinner(btn, () => openNamingModal(btn));
+});
 const namingModalEl = document.getElementById("naming-modal");
 if (namingModalEl) {
   document.getElementById("naming-modal-cancel")?.addEventListener("click", closeNamingModal);
@@ -1987,18 +2035,38 @@ document.getElementById("naming-modal-form")?.addEventListener("submit", async (
 });
 
 function closeRenamePreviewModal() {
+  renamePreviewRequestId += 1;
+  if (renamePreviewAbortController) {
+    renamePreviewAbortController.abort();
+    renamePreviewAbortController = null;
+  }
   const dialog = document.getElementById("rename-preview-modal");
   if (dialog && dialog.open) dialog.close();
   pendingRenameSeriesId = null;
+  if (
+    renamePreviewPrevFocus &&
+    typeof renamePreviewPrevFocus.focus === "function" &&
+    renamePreviewPrevFocus.isConnected
+  ) {
+    renamePreviewPrevFocus.focus();
+  }
+  renamePreviewPrevFocus = null;
 }
 
-async function openRenamePreviewModal(seriesId) {
+async function openRenamePreviewModal(seriesId, triggerBtn = null) {
   const dialog = document.getElementById("rename-preview-modal");
   const summaryEl = document.getElementById("rename-preview-summary");
   const tableEl = document.getElementById("rename-preview-table");
   if (!dialog || !summaryEl || !tableEl) return;
+  if (renamePreviewAbortController) renamePreviewAbortController.abort();
+  renamePreviewAbortController = new AbortController();
+  const reqId = ++renamePreviewRequestId;
+  renamePreviewPrevFocus = triggerBtn || document.activeElement;
   try {
-    const res = await api(`/api/v1/series/${seriesId}/rename/preview`);
+    const res = await api(`/api/v1/series/${seriesId}/rename/preview`, {
+      signal: renamePreviewAbortController.signal,
+    });
+    if (reqId !== renamePreviewRequestId || currentDetailSeriesId !== seriesId) return;
     if (!res.rename_enabled) {
       showToast("File renaming is disabled in Settings → File Naming.", "warning");
       return;
@@ -2017,6 +2085,9 @@ async function openRenamePreviewModal(seriesId) {
       .join("")}</tbody></table>`;
     if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
   } catch (err) {
+    if (err.name === "AbortError" || reqId !== renamePreviewRequestId || currentDetailSeriesId !== seriesId) {
+      return;
+    }
     showToast(`Failed to preview renames: ${err.message}`, "error");
   }
 }
@@ -2464,7 +2535,7 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     return;
   }
   if (action === "rename-files") {
-    await openRenamePreviewModal(id);
+    await withButtonSpinner(btn, () => openRenamePreviewModal(id, btn));
     return;
   }
   if (action === "toggle-synopsis") {
@@ -2666,10 +2737,12 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     const monitored = action === "bulk-monitor-on";
     await withButtonSpinner(btn, async () => {
       try {
-        await api(`/api/v1/series/${id}/volumes/bulk-monitor`, {
-          method: "POST",
-          body: JSON.stringify({ volume_numbers: nums, monitored }),
-        });
+        for (let i = 0; i < nums.length; i += 500) {
+          await api(`/api/v1/series/${id}/volumes/bulk-monitor`, {
+            method: "POST",
+            body: JSON.stringify({ volume_numbers: nums.slice(i, i + 500), monitored }),
+          });
+        }
         selectedVolumeNumbers.clear();
         showToast(
           `${monitored ? "Monitored" : "Unmonitored"} ${nums.length} volume(s).`,
@@ -2707,14 +2780,18 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     if (!ok) return;
     await withButtonSpinner(btn, async () => {
       try {
-        const res = await api(`/api/v1/series/${id}/volumes/bulk-delete`, {
-          method: "POST",
-          body: JSON.stringify({ volume_ids: ids, delete_file: true }),
-        });
+        let totalDeleted = 0;
+        for (let i = 0; i < ids.length; i += 500) {
+          const res = await api(`/api/v1/series/${id}/volumes/bulk-delete`, {
+            method: "POST",
+            body: JSON.stringify({ volume_ids: ids.slice(i, i + 500), delete_file: true }),
+          });
+          totalDeleted += res.deleted || 0;
+        }
         if (action === "bulk-delete-volumes") selectedVolumeNumbers.clear();
         else if (action === "bulk-delete-singles") selectedSingleIds.clear();
         else selectedUnnumberedIds.clear();
-        showToast(`Deleted ${res.deleted} file(s).`, "success");
+        showToast(`Deleted ${totalDeleted} file(s).`, "success");
         await Promise.all([
           loadSeries(),
           openSeriesDetail(id, { updateHash: false, preserveScroll: true }),

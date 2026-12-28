@@ -11,13 +11,13 @@ from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, Field
 
-from grimoirr.adapters.komga import KomgaClient
 from grimoirr.db import GrimoirrRepository
 from grimoirr.importer.renamer import FilenameSanitizer, FileRenamer
 from grimoirr.importer.validator import ArchiveValidator
 from grimoirr.models import (
+    ARCHIVE_SUFFIXES,
+    FORMAT_TO_SUFFIX,
     ArchiveFormat,
-    MediaType,
     OwnedVolume,
     QualityProfile,
     ReleaseCandidate,
@@ -27,13 +27,8 @@ from grimoirr.models import (
 )
 from grimoirr.scoring.engine import QualityScorer
 from grimoirr.scoring.parser import ReleaseParser
+from grimoirr.services.storage import VolumeFileManager, series_locks
 
-_ARCHIVE_SUFFIXES = frozenset({".cbz", ".cbr", ".pdf"})
-_FORMAT_TO_SUFFIX = {
-    ArchiveFormat.CBZ: ".cbz",
-    ArchiveFormat.CBR: ".cbr",
-    ArchiveFormat.PDF: ".pdf",
-}
 _IGNORED_DIRS = frozenset({"covers", "@eadir"})
 _CHUNK_SIZE = 1024 * 1024
 _DEFAULT_MAX_MEMBER_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB
@@ -99,14 +94,23 @@ class ArchiveImporter:
             raise ValueError(f"Unknown series_id: {series_id}")
         profile = self._repo.get_profile(series.profile_id)
 
-        media_root = (
-            self._comics_root if series.media_type == MediaType.COMICS else self._manga_root
-        )
-        root_resolved = media_root.resolve()
-        dest_dir = (media_root / series.folder_name).resolve()
-        if not dest_dir.is_relative_to(root_resolved) or dest_dir == root_resolved:
-            raise ValueError(f"Series folder escapes media root: {series.folder_name!r}")
+        with series_locks.for_series(series_id):
+            dest_dir = VolumeFileManager.resolve_series_dir(
+                self._comics_root, self._manga_root, series
+            )
+            return self._import_locked(series, profile, dest_dir, source, mode=mode, score=score)
 
+    def _import_locked(
+        self,
+        series: SeriesResponse,
+        profile: QualityProfile | None,
+        dest_dir: Path,
+        source: Path,
+        *,
+        mode: ImportMode,
+        score: int | None,
+    ) -> ImportReport:
+        series_id = series.id
         report = ImportReport(series_id=series_id, dest_dir=dest_dir)
         candidates = self._collect_archives(source)
         seen_dst_names: set[str] = set()
@@ -161,7 +165,7 @@ class ArchiveImporter:
                 continue
 
             if src_file.suffix.lower() == ".zip":
-                mapped_suffix = _FORMAT_TO_SUFFIX.get(result.archive_format, ".cbz")
+                mapped_suffix = FORMAT_TO_SUFFIX.get(result.archive_format, ".cbz")
                 zip_target = self._target_name(
                     series,
                     raw_name,
@@ -194,6 +198,7 @@ class ArchiveImporter:
                 result.size_bytes,
                 effective_score,
                 source_filename=raw_name,
+                expected_title=series.title,
             )
             report.imported_files.append(dst_file.name)
 
@@ -203,9 +208,6 @@ class ArchiveImporter:
             with suppress(OSError):
                 source.rmdir()
         return report
-
-    async def trigger_komga_scan(self, komga: KomgaClient, library_id: str) -> None:
-        await komga.scan_library(library_id)
 
     def _transfer_atomic(self, src_file: Path, dst_file: Path, *, mode: ImportMode) -> None:
         dst_file.parent.mkdir(parents=True, exist_ok=True)
@@ -264,7 +266,7 @@ class ArchiveImporter:
                 if not info.is_dir()
                 and not self.is_zip_symlink(info)
                 and PurePosixPath(info.filename.replace("\\", "/")).suffix.lower()
-                in _ARCHIVE_SUFFIXES
+                in ARCHIVE_SUFFIXES
             ]
             for info in sorted(members, key=lambda i: i.filename):
                 member_path = PurePosixPath(info.filename.replace("\\", "/"))
@@ -356,6 +358,7 @@ class ArchiveImporter:
                     result.size_bytes,
                     effective_score,
                     source_filename=raw_filename,
+                    expected_title=series.title,
                 )
                 report.imported_files.append(dst_file.name)
                 imported_count += 1
@@ -408,9 +411,10 @@ class ArchiveImporter:
         score: int,
         *,
         source_filename: str | None = None,
+        expected_title: str | None = None,
     ) -> None:
         parse_name = source_filename or filename
-        parsed = self._parser.parse(parse_name)
+        parsed = self._parser.parse(parse_name, expected_title=expected_title)
         label = format_volume_label(parsed.volumes, parse_name)
         self._repo.add_owned_volume(
             OwnedVolume(
@@ -438,7 +442,7 @@ class ArchiveImporter:
         if source.is_symlink():
             return []
         if source.is_file():
-            return [source] if source.suffix.lower() in _ARCHIVE_SUFFIXES | {".zip"} else []
+            return [source] if source.suffix.lower() in ARCHIVE_SUFFIXES | {".zip"} else []
         found: list[Path] = []
         for root, dirs, files in os.walk(source, followlinks=False):
             dirs[:] = sorted(d for d in dirs if d.lower() not in _IGNORED_DIRS)
@@ -446,7 +450,7 @@ class ArchiveImporter:
                 fpath = Path(root) / fname
                 if fpath.is_symlink():
                     continue
-                if fpath.suffix.lower() in _ARCHIVE_SUFFIXES | {".zip"}:
+                if fpath.suffix.lower() in ARCHIVE_SUFFIXES | {".zip"}:
                     found.append(fpath)
         return found
 
@@ -465,7 +469,7 @@ class ArchiveImporter:
                     not info.is_dir()
                     and not cls.is_zip_symlink(info)
                     and PurePosixPath(info.filename.replace("\\", "/")).suffix.lower()
-                    in _ARCHIVE_SUFFIXES
+                    in ARCHIVE_SUFFIXES
                     for info in zf.infolist()
                 )
         except (zipfile.BadZipFile, OSError):

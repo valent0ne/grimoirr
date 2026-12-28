@@ -181,3 +181,24 @@ def test_preview_samples_and_utf8_truncation() -> None:
     out = renamer.build_filename(long_series, "AAAA v01.cbz", archive_format=ArchiveFormat.CBZ)
     assert len(out.encode("utf-8")) <= 240
     assert out.endswith(".cbz")
+
+
+def test_template_max_length_redos_and_unsanitized_fallback() -> None:
+    import time
+
+    from grimoirr.importer.renamer import MAX_TEMPLATE_LENGTH
+
+    with pytest.raises(ValueError, match="maximum length"):
+        validate_template("{Series Title}" + "a" * MAX_TEMPLATE_LENGTH)
+
+    # Non-backtracking regex rejects pathological whitespace token quickly
+    t0 = time.monotonic()
+    with pytest.raises(ValueError):
+        validate_template("{a" + " " * 200 + "a}")
+    assert (time.monotonic() - t0) < 0.2
+
+    # Unsanitized fallback stem strips illegal chars and falls back to "file.cbz"
+    renamer = FileRenamer(NamingConfig())
+    assert renamer.build_filename(_series("Akira"), "<>?.cbz") == "file.cbz"
+    assert renamer.build_filename(_series("Akira"), ":::.cbz") == "---.cbz"
+

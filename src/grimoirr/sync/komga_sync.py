@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from grimoirr.db import GrimoirrRepository
 from grimoirr.importer.validator import ArchiveValidator
 from grimoirr.models import (
+    ARCHIVE_SUFFIXES,
     MediaType,
     OwnedVolume,
     ReleaseCandidate,
@@ -14,8 +15,7 @@ from grimoirr.models import (
     format_volume_label,
 )
 from grimoirr.scoring.engine import QualityScorer
-
-_ARCHIVE_SUFFIXES = frozenset({".cbz", ".cbr", ".pdf"})
+from grimoirr.services.storage import VolumeFileManager, series_locks
 
 
 class LibraryScanResult(BaseModel):
@@ -50,18 +50,30 @@ class KomgaSyncService:
         if profile is None:
             raise ValueError(f"Unknown profile_id: {series.profile_id}")
 
-        media_root = (
-            self._comics_root if series.media_type == MediaType.COMICS else self._manga_root
-        )
-        root_resolved = media_root.resolve()
-        series_dir = (media_root / series.folder_name).resolve()
-        if not series_dir.is_relative_to(root_resolved) or series_dir == root_resolved:
-            raise ValueError(f"Series folder escapes media root: {series.folder_name!r}")
-        result = LibraryScanResult(series_id=series_id)
-        if not series_dir.is_dir():
-            if root_resolved.is_dir():
-                self._repo.prune_owned_volumes(series_id, set())
-            return result
+        with series_locks.for_series(series_id):
+            media_root = (
+                self._comics_root if series.media_type == MediaType.COMICS else self._manga_root
+            )
+            root_resolved = media_root.resolve()
+            series_dir = VolumeFileManager.resolve_series_dir(
+                self._comics_root, self._manga_root, series
+            )
+            result = LibraryScanResult(series_id=series_id)
+            if not series_dir.is_dir():
+                if root_resolved.is_dir():
+                    self._repo.prune_owned_volumes(series_id, set())
+                return result
+
+            return self._scan_locked(series_id, series.title, profile, series_dir, result)
+
+    def _scan_locked(
+        self,
+        series_id: int,
+        series_title: str,
+        profile,
+        series_dir: Path,
+        result: LibraryScanResult,
+    ) -> LibraryScanResult:
 
         existing_by_name = {vol.filename: vol for vol in self._repo.list_owned_volumes(series_id)}
         discovered_names: set[str] = set()
@@ -71,7 +83,7 @@ class KomgaSyncService:
             if (
                 entry.is_symlink()
                 or not entry.is_file()
-                or entry.suffix.lower() not in _ARCHIVE_SUFFIXES
+                or entry.suffix.lower() not in ARCHIVE_SUFFIXES
             ):
                 continue
             result.discovered += 1
@@ -86,6 +98,7 @@ class KomgaSyncService:
                         size_bytes=disk_size,
                     ),
                     profile,
+                    expected_title=series_title,
                 )
                 label = format_volume_label(scored.parsed.volumes, entry.name)
                 if (
@@ -115,6 +128,7 @@ class KomgaSyncService:
                     size_bytes=val.size_bytes,
                 ),
                 profile,
+                expected_title=series_title,
             )
             label = format_volume_label(scored.parsed.volumes, entry.name)
             new_volumes.append(

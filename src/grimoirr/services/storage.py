@@ -1,20 +1,44 @@
-"""Storage path health caching and safe volume file deletion services."""
+"""Storage path health caching, per-series locking, and safe volume file operations."""
 
 from __future__ import annotations
 
 import logging
 import os
 import stat
+import threading
 import time
 from contextlib import suppress
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from grimoirr.config import GrimoirrSettings
 from grimoirr.models import MediaType, OwnedVolume, SeriesResponse
+
+if TYPE_CHECKING:
+    from grimoirr.config import GrimoirrSettings
 
 logger = logging.getLogger(__name__)
 _PATH_STATUS_TTL_SECONDS = 600.0
+
+
+class SeriesLockRegistry:
+    """Thread-safe registry providing a re-entrant lock per tracked series ID."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: dict[int, threading.RLock] = {}
+
+    def for_series(self, series_id: int) -> threading.RLock:
+        with self._guard:
+            lock = self._locks.get(series_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._locks[series_id] = lock
+            return lock
+
+
+series_locks = SeriesLockRegistry()
 
 
 class PathStatus(BaseModel):
@@ -79,43 +103,71 @@ class VolumeFileManager:
     """Performs symlink-safe volume file operations confined to the media root."""
 
     @staticmethod
-    def unlink_volume(cfg: GrimoirrSettings, series: SeriesResponse, vol: OwnedVolume) -> None:
-        """Delete a single regular archive file from disk using dir_fd + O_NOFOLLOW."""
-        if (
-            "/" in vol.filename
-            or "\\" in vol.filename
-            or "\x00" in vol.filename
-            or vol.filename in {"", ".", ".."}
-        ):
-            raise ValueError("Invalid volume filename.")
+    def validate_filename(name: str) -> None:
+        """Raise ValueError if a single archive filename contains separators or traversal."""
+        if "/" in name or "\\" in name or "\x00" in name or name in {"", ".", ".."}:
+            raise ValueError(f"Invalid filename: {name}")
+
+    @staticmethod
+    def resolve_series_dir(
+        comics_root: Path,
+        manga_root: Path,
+        series: SeriesResponse,
+        *,
+        must_exist: bool = False,
+    ) -> Path:
+        """Resolve a series directory safely confined under its media root, rejecting symlinks."""
         media_root = (
-            cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
+            comics_root if series.media_type == MediaType.COMICS else manga_root
         ).resolve()
         series_path = media_root / series.folder_name
         if series_path.is_symlink():
-            raise ValueError("Refusing to delete from symlinked series directory.")
+            raise ValueError("Refusing to access symlinked series directory.")
         series_dir = series_path.resolve()
         if not series_dir.is_relative_to(media_root) or series_dir == media_root:
-            raise ValueError("Invalid series directory path.")
+            raise ValueError(f"Series folder escapes media root: {series.folder_name!r}")
+        if must_exist and not series_dir.is_dir():
+            raise FileNotFoundError("Series directory not found on disk.")
+        return series_dir
+
+    @classmethod
+    def unlink_volume(cls, cfg: GrimoirrSettings, series: SeriesResponse, vol: OwnedVolume) -> None:
+        """Delete a single regular archive file from disk using dir_fd + O_NOFOLLOW on POSIX."""
+        cls.validate_filename(vol.filename)
+        series_dir = cls.resolve_series_dir(cfg.comics_root, cfg.manga_root, series)
         if not series_dir.is_dir():
             return
-        dir_fd: int | None = None
-        try:
-            dir_fd = os.open(series_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        if hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW"):
+            dir_fd: int | None = None
             try:
-                st = os.lstat(vol.filename, dir_fd=dir_fd)
-            except FileNotFoundError:
-                st = None
-            if st is not None:
-                if stat.S_ISLNK(st.st_mode):
-                    raise ValueError("Refusing to delete symlinked volume file.")
-                if not stat.S_ISREG(st.st_mode):
-                    raise ValueError("Refusing to delete non-regular volume path.")
-                with suppress(FileNotFoundError):
-                    os.unlink(vol.filename, dir_fd=dir_fd)
+                dir_fd = os.open(series_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    st = os.lstat(vol.filename, dir_fd=dir_fd)
+                except FileNotFoundError:
+                    st = None
+                if st is not None:
+                    if stat.S_ISLNK(st.st_mode):
+                        raise ValueError("Refusing to delete symlinked volume file.")
+                    if not stat.S_ISREG(st.st_mode):
+                        raise ValueError("Refusing to delete non-regular volume path.")
+                    with suppress(FileNotFoundError):
+                        os.unlink(vol.filename, dir_fd=dir_fd)
+            except OSError as exc:
+                logger.warning("Failed to delete volume file id=%s: %s", vol.id, exc)
+                raise
+            finally:
+                if dir_fd is not None:
+                    os.close(dir_fd)
+            return
+
+        # Cross-platform fallback (Windows)
+        target = series_dir / vol.filename
+        if target.is_symlink():
+            raise ValueError("Refusing to delete symlinked volume file.")
+        if target.exists() and not target.is_file():
+            raise ValueError("Refusing to delete non-regular volume path.")
+        try:
+            target.unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("Failed to delete volume file id=%s: %s", vol.id, exc)
             raise
-        finally:
-            if dir_fd is not None:
-                os.close(dir_fd)

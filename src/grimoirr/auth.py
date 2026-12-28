@@ -65,25 +65,29 @@ class TrustedProxyMatcher:
         request: Request,
         trusted_proxies: str = "127.0.0.1,::1,172.16.0.0/12",
     ) -> str:
-        """Extract client IP, trusting proxy headers only when socket peer is allowlisted."""
+        """Extract normalized client IP, trusting proxy headers only when peer is allowlisted."""
         peer = request.client.host if request.client else None
+        peer_addr = cls.unwrap_ip(peer)
         if not cls.is_trusted(peer, trusted_proxies):
-            return peer or "unknown"
+            return str(peer_addr) if peer_addr is not None else (peer or "unknown")
         xff = request.headers.get("X-Forwarded-For", "")
         if xff:
             hops = [h.strip() for h in xff.split(",") if h.strip()]
             for hop in reversed(hops):
-                if cls.unwrap_ip(hop) is None:
+                hop_addr = cls.unwrap_ip(hop)
+                if hop_addr is None:
                     continue
                 if not cls.is_trusted(hop, trusted_proxies):
-                    return hop
+                    return str(hop_addr)
             for hop in hops:
-                if cls.unwrap_ip(hop) is not None:
-                    return hop
+                hop_addr = cls.unwrap_ip(hop)
+                if hop_addr is not None:
+                    return str(hop_addr)
         real_ip = request.headers.get("X-Real-IP", "").strip()
-        if real_ip and cls.unwrap_ip(real_ip) is not None:
-            return real_ip
-        return peer or "unknown"
+        real_addr = cls.unwrap_ip(real_ip)
+        if real_addr is not None:
+            return str(real_addr)
+        return str(peer_addr) if peer_addr is not None else (peer or "unknown")
 
 
 class LoginRateLimiter:
@@ -217,20 +221,20 @@ class SessionAuthManager:
         return header[:6].lower() == "basic "
 
     @classmethod
-    def authenticated_user(
+    def authenticate(
         cls,
         request: Request,
         cfg: GrimoirrSettings,
         limiter: LoginRateLimiter | None = None,
-    ) -> str | None:
-        """Return authenticated username from session cookie or Authorization: Basic header."""
+    ) -> tuple[str, str] | None:
+        """Return (username, 'cookie'|'basic') when authenticated, else None."""
         if not cls.is_enabled(cfg):
             return None
         cookie_token = request.cookies.get(COOKIE_NAME, "")
         if cookie_token:
             user = cls.verify_session_token(cfg, cookie_token)
             if user is not None:
-                return user
+                return user, "cookie"
 
         auth_hdr = request.headers.get("Authorization", "")
         if cls.is_basic_auth(auth_hdr):
@@ -243,12 +247,23 @@ class SessionAuthManager:
                 if sep and cls.verify_credentials(cfg, user, pwd):
                     if limiter is not None:
                         limiter.reset(ip)
-                    return user
+                    return user, "basic"
             except Exception:
                 pass
             if limiter is not None:
                 limiter.record_failure(ip)
         return None
+
+    @classmethod
+    def authenticated_user(
+        cls,
+        request: Request,
+        cfg: GrimoirrSettings,
+        limiter: LoginRateLimiter | None = None,
+    ) -> str | None:
+        """Return authenticated username from session cookie or Authorization: Basic header."""
+        result = cls.authenticate(request, cfg, limiter)
+        return result[0] if result is not None else None
 
 
 auth_enabled = SessionAuthManager.is_enabled

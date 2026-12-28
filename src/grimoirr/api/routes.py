@@ -34,6 +34,7 @@ from grimoirr.config import (
 )
 from grimoirr.db import GrimoirrRepository
 from grimoirr.importer.renamer import (
+    MAX_TEMPLATE_LENGTH,
     SUPPORTED_TOKENS,
     ColonReplacement,
     FileRenamer,
@@ -47,6 +48,7 @@ from grimoirr.importer.renamer import (
     validate_template,
 )
 from grimoirr.models import (
+    ARCHIVE_SUFFIXES,
     BlocklistEntry,
     ImportHistoryEntry,
     MediaType,
@@ -77,19 +79,19 @@ from grimoirr.scheduler import (
 from grimoirr.scoring import QualityScorer
 from grimoirr.services import (
     CoverCacheService,
+    MetadataProviderUnavailableError,
     MetadataRefreshService,
     PathStatus,
     PathStatusCache,
     VolumeFileManager,
+    series_locks,
 )
-from grimoirr.services.metadata import MetadataProviderUnavailableError
 from grimoirr.sync.anilist_sync import AniListSyncResult, AniListSyncService
 from grimoirr.sync.komga_sync import KomgaSyncService
 
 router = APIRouter(prefix="/api/v1")
 logger = logging.getLogger(__name__)
 _scorer = QualityScorer()
-_ARCHIVE_SUFFIXES = frozenset({".cbz", ".cbr", ".pdf"})
 _IGNORED_LIBRARY_DIRS = frozenset({"covers", "@eadir", "kfx"})
 
 cover_cache = CoverCacheService()
@@ -237,8 +239,8 @@ class SystemConfigUpdate(BaseModel):
     sabnzbd_category: str | None = None
     transmission_labels: str | None = None
     rename_enabled: bool | None = None
-    rename_volume_format: str | None = None
-    rename_single_format: str | None = None
+    rename_volume_format: str | None = Field(default=None, max_length=MAX_TEMPLATE_LENGTH)
+    rename_single_format: str | None = Field(default=None, max_length=MAX_TEMPLATE_LENGTH)
     rename_colon_replacement: ColonReplacement | None = None
 
     @field_validator("rename_volume_format", "rename_single_format")
@@ -267,7 +269,7 @@ class SystemConfigUpdate(BaseModel):
             raise ValueError("Invalid URL port.") from None
         host_lower = parsed.hostname.lower()
         host_norm = host_lower.rstrip(".")
-        if host_norm == "metadata.google.internal":
+        if host_norm in {"metadata.google.internal", "metadata.goog", "instance-data"}:
             raise ValueError("Metadata hostnames are not allowed.")
         ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = None
         try:
@@ -610,37 +612,32 @@ def delete_series(
             detail=f"Series not found: {series_id}",
         )
     cfg = AppContext.settings(request)
-    if delete_files:
-        media_root = (
-            cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
-        ).resolve()
-        raw_dir = media_root / series.folder_name
-        if raw_dir.is_symlink():
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Refusing to delete symlinked series directory.",
-            )
-        series_dir = raw_dir.resolve()
-        if not series_dir.is_relative_to(media_root) or series_dir == media_root:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Series directory escapes media root.",
-            )
-        if series_dir.exists():
-            if not series_dir.is_dir():
+    with series_locks.for_series(series_id):
+        if delete_files:
+            try:
+                series_dir = VolumeFileManager.resolve_series_dir(
+                    cfg.comics_root, cfg.manga_root, series
+                )
+            except ValueError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="Series target is not a directory.",
-                )
-            try:
-                shutil.rmtree(series_dir)
-            except OSError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"Failed to delete series folder: {exc}",
+                    detail=str(exc),
                 ) from None
-    repo.delete_series(series_id)
-    cover_cache.invalidate(cfg, series_id)
+            if series_dir.exists():
+                if not series_dir.is_dir():
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Series target is not a directory.",
+                    )
+                try:
+                    shutil.rmtree(series_dir)
+                except OSError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail=f"Failed to delete series folder: {exc}",
+                    ) from None
+        repo.delete_series(series_id)
+        cover_cache.invalidate(cfg, series_id)
 
 
 @router.post("/series/{series_id}/scan", response_model=ScanResponse)
@@ -825,7 +822,7 @@ def update_scheduler_job(
 
 
 @router.patch("/scheduler/settings", response_model=SchedulerStatus)
-def update_scheduler_settings(
+async def update_scheduler_settings(
     request: Request, payload: SchedulerSettingsUpdate
 ) -> SchedulerStatus:
     sched = AppContext.scheduler(request)
@@ -992,7 +989,7 @@ def preview_series_rename(request: Request, series_id: int) -> SeriesRenamePrevi
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    renamer = LibraryRenamer(repo, AppContext.settings(request), parser=_scorer._parser)
+    renamer = LibraryRenamer(repo, AppContext.settings(request), parser=_scorer.parser)
     return renamer.preview_series(series)
 
 
@@ -1009,7 +1006,7 @@ async def execute_series_rename(request: Request, series_id: int) -> SeriesRenam
     renamer = LibraryRenamer(
         repo,
         cfg,
-        parser=_scorer._parser,
+        parser=_scorer.parser,
         on_series_renamed=lambda sid: cover_cache.invalidate(cfg, sid),
     )
     try:
@@ -1032,7 +1029,7 @@ async def execute_library_rename_all(request: Request) -> LibraryRenameAllRespon
     renamer = LibraryRenamer(
         AppContext.repo(request),
         cfg,
-        parser=_scorer._parser,
+        parser=_scorer.parser,
         on_series_renamed=lambda sid: cover_cache.invalidate(cfg, sid),
     )
     return await renamer.rename_all()
@@ -1256,7 +1253,7 @@ def discover_library(request: Request) -> list[DiscoveredFolder]:
                             if (
                                 not child.is_symlink()
                                 and child.is_file(follow_symlinks=False)
-                                and os.path.splitext(child.name)[1].lower() in _ARCHIVE_SUFFIXES
+                                and StdPath(child.name).suffix.lower() in ARCHIVE_SUFFIXES
                             ):
                                 count += 1
                         except OSError:
@@ -1308,8 +1305,8 @@ async def import_library_folders(
             scan_res = await asyncio.to_thread(scanner.scan_series, series.id)
             volumes_added += scan_res.added
             cover_cache.invalidate(cfg, series.id)
-        except (ValueError, OSError):
-            pass
+        except (ValueError, OSError) as exc:
+            logger.warning("Scan after library import failed for series id=%d: %s", series.id, exc)
     if cfg.auto_refresh_metadata and added_ids:
         metadata_service.enqueue(request.app.state, repo, cfg, added_ids)
     return LibraryImportResponse(added=added, skipped=skipped, volumes_added=volumes_added)
@@ -1329,7 +1326,8 @@ def scan_all_series(request: Request) -> ScanAllResponse:
             discovered += res.discovered
             added += res.added
             cover_cache.invalidate(cfg, series.id)
-        except (ValueError, OSError):
+        except (ValueError, OSError) as exc:
+            logger.warning("Scan-all skipped series id=%d: %s", series.id, exc)
             continue
     return ScanAllResponse(
         series_scanned=len(series_list),
@@ -1481,7 +1479,7 @@ def get_series_detail(request: Request, series_id: int) -> SeriesDetailResponse:
     singles: list[SingleIssueDetailItem] = []
     unnumbered_files: list[OwnedVolume] = []
     for vol in owned:
-        parsed = _scorer._parser.parse(vol.filename)
+        parsed = _scorer.parser.parse(vol.filename, expected_title=series.title)
         effective_vol = (
             vol.model_copy(update={"edition_tier": parsed.edition_tier})
             if parsed.edition_tier != vol.edition_tier
@@ -1492,12 +1490,12 @@ def get_series_detail(request: Request, series_id: int) -> SeriesDetailResponse:
                 SingleIssueDetailItem(issue_number=parsed.issue_number, file=effective_vol)
             )
             continue
-        if not parsed.volumes:
+        positive_vols = [num for num in parsed.volumes if 1 <= num <= 2000]
+        if not positive_vols:
             unnumbered_files.append(effective_vol)
             continue
-        for num in parsed.volumes:
-            if 1 <= num <= 2000:
-                by_vol.setdefault(num, []).append(effective_vol)
+        for num in positive_vols:
+            by_vol.setdefault(num, []).append(effective_vol)
 
     singles.sort(key=lambda item: item.sort_key())
 
@@ -1628,27 +1626,28 @@ def bulk_delete_volumes(
             )
         targets.append(vol)
     deleted = 0
-    try:
-        for vol in targets:
-            if payload.delete_file:
-                try:
-                    volume_files.unlink_volume(cfg, series, vol)
-                except ValueError as exc:
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                        detail=str(exc),
-                    ) from None
-                except OSError:
-                    raise HTTPException(
-                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail="Failed to delete file from disk.",
-                    ) from None
-            assert vol.id is not None
-            repo.delete_owned_volume(series_id, vol.id)
-            deleted += 1
-    finally:
-        if deleted > 0:
-            cover_cache.invalidate(cfg, series_id)
+    with series_locks.for_series(series_id):
+        try:
+            for vol in targets:
+                if payload.delete_file:
+                    try:
+                        volume_files.unlink_volume(cfg, series, vol)
+                    except ValueError as exc:
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            detail=str(exc),
+                        ) from None
+                    except OSError:
+                        raise HTTPException(
+                            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Failed to delete file from disk.",
+                        ) from None
+                assert vol.id is not None
+                repo.delete_owned_volume(series_id, vol.id)
+                deleted += 1
+        finally:
+            if deleted > 0:
+                cover_cache.invalidate(cfg, series_id)
     return {"deleted": deleted, "not_found": not_found}
 
 
@@ -1673,21 +1672,22 @@ def delete_series_volume(
             detail=f"Volume not found: {volume_id}",
         )
     cfg = AppContext.settings(request)
-    if delete_file:
-        try:
-            volume_files.unlink_volume(cfg, series, vol)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=str(exc),
-            ) from None
-        except OSError:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Failed to delete file from disk.",
-            ) from None
-    repo.delete_owned_volume(series_id, volume_id)
-    cover_cache.invalidate(cfg, series_id)
+    with series_locks.for_series(series_id):
+        if delete_file:
+            try:
+                volume_files.unlink_volume(cfg, series, vol)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=str(exc),
+                ) from None
+            except OSError:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Failed to delete file from disk.",
+                ) from None
+        repo.delete_owned_volume(series_id, volume_id)
+        cover_cache.invalidate(cfg, series_id)
 
 
 @router.get("/series/{series_id}/cover")
