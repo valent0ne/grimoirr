@@ -149,3 +149,77 @@ def test_db_like_wildcard_escape_and_create_profile_integrity(tmp_path: Path) ->
     with pytest.raises(IntegrityError):
         repo.create_profile(prof)
     engine.dispose()
+
+
+def test_blocklist_normalized_matching_dedup_and_migration(tmp_path: Path) -> None:
+    import sqlite3
+
+    from grimoirr.db.repository import normalize_release_title
+
+    assert (
+        normalize_release_title("Gantz v15 (2011) (null-DCP)")
+        == normalize_release_title("Gantz.v15.(2011).(null-DCP)")
+        == normalize_release_title("_UNPACK_Gantz.v15.(2011).(null-DCP)")
+        == normalize_release_title("Gantz.v15.(2011).(null-DCP).nzb")
+        == normalize_release_title("Gantz_v15_(2011)_(NULL-DCP).cbz")
+        == "gantz v15 2011 null dcp"
+    )
+
+    # Simulate legacy DB whose blocklist table lacks normalized_title
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """
+        CREATE TABLE blocklist (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            series_id INTEGER,
+            release_title VARCHAR(500) NOT NULL,
+            protocol VARCHAR(16) NOT NULL,
+            reason VARCHAR(300) NOT NULL,
+            created_at DATETIME NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO blocklist (series_id, release_title, protocol, reason, created_at)
+        VALUES (NULL, 'Gantz.v15.(2011).(null-DCP)', 'usenet', 'bad magic', '2026-12-28 20:00:00')
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    engine = create_sqlite_engine(db_path)
+    init_db(engine)
+    repo = GrimoirrRepository(create_session_factory(engine))
+    repo.seed_default_profiles()
+
+    # Backfilled entry matches variant separators, casing, and extensions
+    assert repo.is_blocklisted("Gantz v15 (2011) (null-DCP)") is True
+    assert repo.is_blocklisted("gantz_v15_(2011)_(null-dcp).nzb") is True
+    assert repo.is_blocklisted("Gantz v16 (2011) (null-DCP)") is False
+
+    # Adding equivalent normalized title in same scope is deduplicated
+    repo.add_blocklist_entry(
+        "Gantz v15 (2011) (null-DCP)", ReleaseProtocol.USENET, "duplicate"
+    )
+    assert repo.count_blocklist() == 1
+
+    # Different scope (series-scoped vs global) is kept distinct
+    series = repo.create_series(
+        SeriesCreate(
+            title="Gantz",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+        )
+    )
+    repo.add_blocklist_entry(
+        "Other.Release.(2020).cbz", ReleaseProtocol.USENET, "bad", series_id=series.id
+    )
+    repo.add_blocklist_entry(
+        "Other Release (2020)", ReleaseProtocol.USENET, "dup", series_id=series.id
+    )
+    assert repo.is_blocklisted("Other_Release_(2020).nzb", series_id=series.id) is True
+    assert repo.is_blocklisted("Other Release (2020)") is False
+    assert repo.count_blocklist() == 2
+    engine.dispose()

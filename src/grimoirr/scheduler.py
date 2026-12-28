@@ -24,6 +24,7 @@ from grimoirr.importer import (
     ArchiveValidator,
     FileRenamer,
     ImportMode,
+    ImportReport,
     NamingConfig,
 )
 from grimoirr.models import (
@@ -370,6 +371,42 @@ class AutomationScheduler:
         elif updated.status == SeriesStatus.DOWNLOADING:
             self._repo.update_series_status(series.id, SeriesStatus.WANTED)
 
+    def _finalize_import_result(
+        self,
+        series: SeriesResponse,
+        release_name: str,
+        protocol: ReleaseProtocol,
+        report: ImportReport,
+    ) -> None:
+        if report.imported_files or report.skipped_files:
+            self._update_status_after_import(series)
+            if not report.imported_files and report.skipped_files:
+                current = self._repo.get_series(series.id)
+                if current is not None and current.status == SeriesStatus.WANTED:
+                    self._repo.add_blocklist_entry(
+                        release_name,
+                        protocol,
+                        "all files already owned (skipped)",
+                        series_id=series.id,
+                    )
+            return
+        if report.rejected_files:
+            reason = (
+                "; ".join(r for _, r in report.rejected_files[:3])[:280]
+                or "all files rejected"
+            )
+        else:
+            reason = "no importable archive files found"
+        self._repo.add_blocklist_entry(
+            release_name,
+            protocol,
+            reason,
+            series_id=series.id,
+        )
+        current = self._repo.get_series(series.id)
+        if current is not None and current.status == SeriesStatus.DOWNLOADING:
+            self._repo.update_series_status(series.id, SeriesStatus.WANTED)
+
     async def run_import_sweep(
         self,
         *,
@@ -453,22 +490,7 @@ class AutomationScheduler:
                         if self._on_series_imported is not None:
                             with suppress(Exception):
                                 self._on_series_imported(series.id)
-                    if report.imported_files or report.skipped_files:
-                        self._update_status_after_import(series)
-                    else:
-                        if report.rejected_files:
-                            reason = "; ".join(
-                                r for _, r in report.rejected_files[:3]
-                            )[:280] or "all files rejected"
-                            self._repo.add_blocklist_entry(
-                                item.name,
-                                ReleaseProtocol.USENET,
-                                reason,
-                                series_id=series.id,
-                            )
-                        current = self._repo.get_series(series.id)
-                        if current is not None and current.status == SeriesStatus.DOWNLOADING:
-                            self._repo.update_series_status(series.id, SeriesStatus.WANTED)
+                    self._finalize_import_result(series, item.name, ReleaseProtocol.USENET, report)
                     self._mark_processed(proc_key)
                     processed_dirty = True
                     skipped_count += len(report.skipped_files)
@@ -533,22 +555,9 @@ class AutomationScheduler:
                         if self._on_series_imported is not None:
                             with suppress(Exception):
                                 self._on_series_imported(series.id)
-                    if report.imported_files or report.skipped_files:
-                        self._update_status_after_import(series)
-                    else:
-                        if report.rejected_files:
-                            reason = "; ".join(
-                                r for _, r in report.rejected_files[:3]
-                            )[:280] or "all files rejected"
-                            self._repo.add_blocklist_entry(
-                                torrent.name,
-                                ReleaseProtocol.TORRENT,
-                                reason,
-                                series_id=series.id,
-                            )
-                        current = self._repo.get_series(series.id)
-                        if current is not None and current.status == SeriesStatus.DOWNLOADING:
-                            self._repo.update_series_status(series.id, SeriesStatus.WANTED)
+                    self._finalize_import_result(
+                        series, torrent.name, ReleaseProtocol.TORRENT, report
+                    )
                     skipped_count += len(report.skipped_files)
                     if (
                         self._remove_completed_torrents
