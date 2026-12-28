@@ -120,17 +120,21 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-st
 - `POST /api/v1/series/{series_id}/volumes/bulk-delete` — bulk delete owned volume files from disk and database
 - `DELETE /api/v1/series/{series_id}/volumes/{volume_id}` — delete an owned volume file from disk and database
 - `POST /api/v1/series/{series_id}/scan` — scan the series folder and record newly discovered volumes
+- `GET /api/v1/series/{series_id}/rename/preview` — preview retroactive file renames for a series
+- `POST /api/v1/series/{series_id}/rename` — rename owned series files on disk and update database records
 - `POST /api/v1/series/{series_id}/search` — search Prowlarr and rank candidates (optional `?volume=N` filter)
 - `POST /api/v1/series/{series_id}/grab` — grab a ranked release via Prowlarr
 - `POST /api/v1/sync/anilist` — sync wanted manga (`PLANNING` / `CURRENT`) from AniList
 - `GET /api/v1/system/status` — non-secret integration, storage path, and scheduler health
-- `GET /api/v1/system/config` — read live integration URLs, paths, and secret presence flags (never raw secrets)
-- `PATCH /api/v1/system/config` — update integrations and storage paths live (persisted in SQLite)
+- `GET /api/v1/system/config` — read live integration URLs, paths, naming rules, and secret presence flags (never raw secrets)
+- `PATCH /api/v1/system/config` — update integrations, storage paths, and file naming rules live (persisted in SQLite)
+- `POST /api/v1/system/naming/preview` — validate naming templates and return sample rendered filenames and supported tokens
 - `GET /api/v1/downloads` — unified live SABnzbd & Transmission queue view (filtered to Grimoirr items by default; optional `?show_all=true`)
 - `DELETE /api/v1/downloads/{client}/{item_id}` — remove a download queue/history item
 - `GET /api/v1/library/discover` — discover untracked library folders on disk
 - `POST /api/v1/library/import` — bulk-register discovered folders and scan owned volumes
 - `POST /api/v1/library/scan-all` — rescan all tracked series folders
+- `POST /api/v1/library/rename-all` — rename owned files across all tracked series and trigger Komga scan
 - `POST /api/v1/komga/scan` — trigger Komga library scan
 - `POST /api/v1/notifications/test` — send a test Telegram notification
 - `GET /api/v1/scheduler/status` — inspect background automation job status
@@ -167,6 +171,10 @@ All settings use the `GRIMOIRR_` environment prefix (`pydantic-settings`). Secre
 | `GRIMOIRR_REMOVE_COMPLETED_TORRENTS` | Auto-remove completed Transmission torrents after clean copy (default `false`) |
 | `GRIMOIRR_SABNZBD_DOWNLOAD_DIR` / `GRIMOIRR_TRANSMISSION_DOWNLOAD_DIR` | Completed download directories |
 | `GRIMOIRR_SABNZBD_CATEGORY` / `GRIMOIRR_TRANSMISSION_LABELS` | Optional download client filters |
+| `GRIMOIRR_RENAME_ENABLED` | Rename downloaded files on import (default `true`) |
+| `GRIMOIRR_RENAME_VOLUME_FORMAT` | Volume naming template (default `{Series Title} - {Volume}{ Edition}{ (Year)}{ (Digital)}`) |
+| `GRIMOIRR_RENAME_SINGLE_FORMAT` | Single issue/chapter template (default `{Series Title} - {Issue}{ (Year)}{ (Digital)}`) |
+| `GRIMOIRR_RENAME_COLON_REPLACEMENT` | Colon handling: `smart`, `dash`, `space_dash`, or `delete` (default `smart`) |
 
 ## Support
 

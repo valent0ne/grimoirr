@@ -18,7 +18,13 @@ from grimoirr.adapters.sabnzbd import SabnzbdClient
 from grimoirr.adapters.transmission import TransmissionClient
 from grimoirr.config import GrimoirrSettings
 from grimoirr.db import GrimoirrRepository
-from grimoirr.importer import ArchiveImporter, ArchiveValidator, ImportMode
+from grimoirr.importer import (
+    ArchiveImporter,
+    ArchiveValidator,
+    FileRenamer,
+    ImportMode,
+    NamingConfig,
+)
 from grimoirr.models import (
     MediaType,
     SeriesResponse,
@@ -384,6 +390,7 @@ class AutomationScheduler:
         if not series_list:
             return {"imported": 0, "skipped": 0, "scanned_libraries": 0, "errors": []}
 
+        renamer = FileRenamer(NamingConfig.from_settings(cfg), parser=self._parser)
         importer = ArchiveImporter(
             self._repo,
             cfg.comics_root,
@@ -391,6 +398,7 @@ class AutomationScheduler:
             validator=ArchiveValidator(),
             parser=self._parser,
             scorer=self._scorer,
+            renamer=renamer,
             puid=cfg.puid,
             pgid=cfg.pgid,
         )

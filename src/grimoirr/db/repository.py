@@ -472,6 +472,60 @@ class GrimoirrRepository:
             session.commit()
             return (res.rowcount or 0) > 0
 
+    def rename_owned_volume(
+        self,
+        series_id: int,
+        volume_id: int,
+        new_filename: str,
+        new_volume_label: str,
+    ) -> OwnedVolume | None:
+        with self._session_factory() as session:
+            res = session.execute(
+                update(OwnedVolumeTable)
+                .where(
+                    OwnedVolumeTable.id == volume_id,
+                    OwnedVolumeTable.series_id == series_id,
+                )
+                .values(filename=new_filename, volume_label=new_volume_label)
+            )
+            if (res.rowcount or 0) == 0:
+                return None
+            session.commit()
+            row = session.get(OwnedVolumeTable, volume_id)
+            return OwnedVolume.model_validate(row) if row is not None else None
+
+    def rename_owned_volumes_bulk(
+        self,
+        series_id: int,
+        updates: list[tuple[int, str, str]],
+    ) -> int:
+        """Atomically rename owned volume rows using temporary names to avoid unique collisions."""
+        if not updates:
+            return 0
+        with self._session_factory() as session:
+            for idx, (vol_id, _new_filename, _new_label) in enumerate(updates):
+                session.execute(
+                    update(OwnedVolumeTable)
+                    .where(
+                        OwnedVolumeTable.id == vol_id,
+                        OwnedVolumeTable.series_id == series_id,
+                    )
+                    .values(filename=f".grimoirr.rename.{vol_id}.{idx}.tmp")
+                )
+            updated = 0
+            for vol_id, new_filename, new_label in updates:
+                res = session.execute(
+                    update(OwnedVolumeTable)
+                    .where(
+                        OwnedVolumeTable.id == vol_id,
+                        OwnedVolumeTable.series_id == series_id,
+                    )
+                    .values(filename=new_filename, volume_label=new_label)
+                )
+                updated += int(res.rowcount or 0)
+            session.commit()
+            return updated
+
     def get_volume_monitors(self, series_id: int) -> dict[int, bool]:
         with self._session_factory() as session:
             rows = session.execute(

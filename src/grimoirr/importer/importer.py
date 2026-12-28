@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from grimoirr.adapters.komga import KomgaClient
 from grimoirr.db import GrimoirrRepository
+from grimoirr.importer.renamer import FileRenamer
 from grimoirr.importer.validator import ArchiveValidator
 from grimoirr.models import (
     ArchiveFormat,
@@ -21,6 +22,7 @@ from grimoirr.models import (
     QualityProfile,
     ReleaseCandidate,
     ReleaseProtocol,
+    SeriesResponse,
     format_volume_label,
 )
 from grimoirr.scoring.engine import QualityScorer
@@ -110,6 +112,7 @@ class ArchiveImporter:
         validator: ArchiveValidator | None = None,
         parser: ReleaseParser | None = None,
         scorer: QualityScorer | None = None,
+        renamer: FileRenamer | None = None,
         puid: int | None = None,
         pgid: int | None = None,
         max_member_bytes: int = _DEFAULT_MAX_MEMBER_BYTES,
@@ -121,6 +124,7 @@ class ArchiveImporter:
         self._validator = validator or ArchiveValidator()
         self._parser = parser or ReleaseParser()
         self._scorer = scorer or QualityScorer()
+        self._renamer = renamer
         self._puid = puid
         self._pgid = pgid
         self._max_member_bytes = max_member_bytes
@@ -154,7 +158,7 @@ class ArchiveImporter:
         for src_file in candidates:
             if self._is_wrapper_zip(src_file):
                 imported_count, skipped_count, error_count = self._import_wrapper_zip(
-                    series_id,
+                    series,
                     src_file,
                     dest_dir,
                     report,
@@ -170,9 +174,11 @@ class ArchiveImporter:
                     src_file.unlink(missing_ok=True)
                 continue
 
+            raw_name = src_file.name
             parent_hint = src_file.parent.name if src_file.parent != source else ""
             if src_file.suffix.lower() != ".zip":
-                candidate_name = _disambiguate_name(src_file.name, parent_hint, set(seen_dst_names))
+                planned_name = self._target_name(series, raw_name)
+                candidate_name = _disambiguate_name(planned_name, parent_hint, set(seen_dst_names))
                 candidate_dst = dest_dir / candidate_name
                 if src_file.resolve() == candidate_dst.resolve():
                     seen_dst_names.add(candidate_name.casefold())
@@ -198,11 +204,18 @@ class ArchiveImporter:
 
             if src_file.suffix.lower() == ".zip":
                 mapped_suffix = _FORMAT_TO_SUFFIX.get(result.archive_format, ".cbz")
-                dst_name = _disambiguate_name(
-                    f"{src_file.stem}{mapped_suffix}", parent_hint, seen_dst_names
+                zip_target = self._target_name(
+                    series,
+                    raw_name,
+                    archive_format=result.archive_format,
+                    fallback_name=f"{src_file.stem}{mapped_suffix}",
                 )
+                dst_name = _disambiguate_name(zip_target, parent_hint, seen_dst_names)
             else:
-                dst_name = _disambiguate_name(src_file.name, parent_hint, seen_dst_names)
+                planned_name = self._target_name(
+                    series, raw_name, archive_format=result.archive_format
+                )
+                dst_name = _disambiguate_name(planned_name, parent_hint, seen_dst_names)
             dst_file = dest_dir / dst_name
             if src_file.resolve() == dst_file.resolve():
                 report.skipped_files.append(dst_name)
@@ -215,9 +228,14 @@ class ArchiveImporter:
 
             self._transfer_atomic(src_file, dst_file, mode=mode)
             self._apply_ownership(dst_file)
-            effective_score = self._resolve_score(dst_name, result.size_bytes, score, profile)
+            effective_score = self._resolve_score(raw_name, result.size_bytes, score, profile)
             self._record_import(
-                series_id, dst_file.name, result.archive_format, result.size_bytes, effective_score
+                series_id,
+                dst_file.name,
+                result.archive_format,
+                result.size_bytes,
+                effective_score,
+                source_filename=raw_name,
             )
             report.imported_files.append(dst_file.name)
 
@@ -259,7 +277,7 @@ class ArchiveImporter:
 
     def _import_wrapper_zip(
         self,
-        series_id: int,
+        series: SeriesResponse,
         zip_path: Path,
         dest_dir: Path,
         report: ImportReport,
@@ -268,6 +286,7 @@ class ArchiveImporter:
         profile: QualityProfile | None,
         seen_dst_names: set[str] | None = None,
     ) -> tuple[int, int, int]:
+        series_id = series.id
         imported_count = 0
         skipped_count = 0
         error_count = 0
@@ -304,7 +323,8 @@ class ArchiveImporter:
                 parent_hint = (
                     member_path.parent.name if member_path.parent.name not in {"", "."} else ""
                 )
-                filename = _disambiguate_name(raw_filename, parent_hint, seen)
+                target_base = self._target_name(series, raw_filename)
+                filename = _disambiguate_name(target_base, parent_hint, seen)
                 dst_file = dest_dir / filename
                 if not dst_file.resolve().is_relative_to(dest_dir.resolve()):
                     error_count += 1
@@ -368,13 +388,16 @@ class ArchiveImporter:
                         tmp_path.unlink(missing_ok=True)
 
                 self._apply_ownership(dst_file)
-                effective_score = self._resolve_score(filename, result.size_bytes, score, profile)
+                effective_score = self._resolve_score(
+                    raw_filename, result.size_bytes, score, profile
+                )
                 self._record_import(
                     series_id,
                     dst_file.name,
                     result.archive_format,
                     result.size_bytes,
                     effective_score,
+                    source_filename=raw_filename,
                 )
                 report.imported_files.append(dst_file.name)
                 imported_count += 1
@@ -402,6 +425,22 @@ class ArchiveImporter:
         )
         return scored.score
 
+    def _target_name(
+        self,
+        series: SeriesResponse,
+        raw_filename: str,
+        *,
+        archive_format: ArchiveFormat | None = None,
+        fallback_name: str | None = None,
+    ) -> str:
+        if self._renamer is None:
+            return fallback_name or raw_filename
+        return self._renamer.build_filename(
+            series,
+            raw_filename,
+            archive_format=archive_format,
+        )
+
     def _record_import(
         self,
         series_id: int,
@@ -409,9 +448,12 @@ class ArchiveImporter:
         archive_format: ArchiveFormat,
         size_bytes: int,
         score: int,
+        *,
+        source_filename: str | None = None,
     ) -> None:
-        parsed = self._parser.parse(filename)
-        label = format_volume_label(parsed.volumes, filename)
+        parse_name = source_filename or filename
+        parsed = self._parser.parse(parse_name)
+        label = format_volume_label(parsed.volumes, parse_name)
         self._repo.add_owned_volume(
             OwnedVolume(
                 series_id=series_id,

@@ -6,6 +6,13 @@ from typing import Any
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from grimoirr.importer.renamer import (
+    DEFAULT_SINGLE_FORMAT,
+    DEFAULT_VOLUME_FORMAT,
+    ColonReplacement,
+    validate_template,
+)
+
 EDITABLE_URL_FIELDS: tuple[str, ...] = (
     "prowlarr_url",
     "sabnzbd_url",
@@ -17,8 +24,14 @@ EDITABLE_STR_FIELDS: tuple[str, ...] = (
     "telegram_chat_id",
     "sabnzbd_category",
     "transmission_labels",
+    "rename_volume_format",
+    "rename_single_format",
+    "rename_colon_replacement",
 )
-EDITABLE_BOOL_FIELDS: tuple[str, ...] = ("sabnzbd_verify_ssl",)
+EDITABLE_BOOL_FIELDS: tuple[str, ...] = ("sabnzbd_verify_ssl", "rename_enabled")
+NON_NULLABLE_STR_FIELDS: frozenset[str] = frozenset(
+    {"rename_volume_format", "rename_single_format", "rename_colon_replacement"}
+)
 EDITABLE_PATH_FIELDS: tuple[str, ...] = (
     "comics_root",
     "manga_root",
@@ -98,6 +111,12 @@ class GrimoirrSettings(BaseSettings):
     sabnzbd_category: str | None = None
     transmission_labels: str = ""
 
+    # File renaming (Sonarr-style customizable templates)
+    rename_enabled: bool = True
+    rename_volume_format: str = DEFAULT_VOLUME_FORMAT
+    rename_single_format: str = DEFAULT_SINGLE_FORMAT
+    rename_colon_replacement: str = ColonReplacement.SMART.value
+
 
 def apply_persisted_settings(cfg: GrimoirrSettings, repo: Any) -> None:
     """Overlay persisted UI-configured settings from app_settings onto cfg."""
@@ -109,6 +128,20 @@ def apply_persisted_settings(cfg: GrimoirrSettings, repo: Any) -> None:
         raw = stored[key]
         if field == "transmission_labels":
             setattr(cfg, field, raw)
+        elif field == "rename_colon_replacement":
+            cleaned = raw.strip()
+            try:
+                setattr(cfg, field, ColonReplacement(cleaned).value)
+            except ValueError:
+                continue
+        elif field in {"rename_volume_format", "rename_single_format"}:
+            cleaned = raw.strip()
+            if not cleaned:
+                continue
+            try:
+                setattr(cfg, field, validate_template(cleaned))
+            except ValueError:
+                continue
         else:
             setattr(cfg, field, raw or None)
     for field in EDITABLE_BOOL_FIELDS:

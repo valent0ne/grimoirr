@@ -1502,3 +1502,33 @@ td.vol-files-cell { min-width: 240px; }
   .volumes-table tbody tr:hover td,
   .downloads-table tbody tr:hover td { background: transparent; }
 }
+
+.naming-modal,
+.rename-preview-modal { max-width: 680px; width: min(680px, 95vw); }
+.naming-tokens-wrap { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
+.token-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.token-chip {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-xs);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+.token-chip:hover { border-color: var(--accent); color: var(--accent); }
+.naming-preview-box {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.naming-preview-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.naming-preview-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.naming-preview-row code { overflow-wrap: anywhere; }
+.rename-diff-table td code { overflow-wrap: anywhere; }

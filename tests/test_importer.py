@@ -339,3 +339,80 @@ def test_importer_disambiguates_colliding_basenames_and_caps_validator_crc(tmp_p
         zf.write(inner, arcname="C:evil.cbz")
     r_drive = importer.import_path(series.id, drive_zip, mode=ImportMode.COPY)
     assert any("invalid member filename" in reason for _, reason in r_drive.rejected_files)
+
+
+def test_importer_renamer_standalone_zip_wrapper_and_scoring(tmp_path: Path) -> None:
+    from grimoirr.importer import FileRenamer, NamingConfig
+
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="Berserk",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_COMICS_PROFILE_ID,
+        )
+    )
+    comics_root = tmp_path / "media" / "comics"
+    manga_root = tmp_path / "media" / "manga"
+    dl_dir = tmp_path / "downloads"
+    dl_dir.mkdir()
+
+    # Standalone CBZ
+    _write_fake_cbz(dl_dir / "Berserk v01 (2019) (Digital) (group).cbz", b"a" * 150)
+    # Single-volume ZIP
+    _write_fake_cbz(dl_dir / "Berserk v02 (2020) (Digital).zip", b"b" * 150)
+    # Wrapper ZIP containing v03
+    inner_v3 = tmp_path / "Berserk v03 (2021) (Digital).cbz"
+    _write_fake_cbz(inner_v3, b"c" * 150)
+    wrapper = dl_dir / "pack.zip"
+    with zipfile.ZipFile(wrapper, "w") as zf:
+        zf.write(inner_v3, arcname="sub/Berserk v03 (2021) (Digital).cbz")
+
+    # Custom template drops (Digital), but scoring must still see it via original filename
+    renamer = FileRenamer(NamingConfig(volume_format="{Series Title} - {Volume}"))
+    importer = ArchiveImporter(
+        repo,
+        comics_root,
+        manga_root,
+        validator=ArchiveValidator(min_size_bytes=50),
+        renamer=renamer,
+    )
+    report = importer.import_path(series.id, dl_dir, mode=ImportMode.COPY)
+    assert sorted(report.imported_files) == [
+        "Berserk - v01.cbz",
+        "Berserk - v02.cbz",
+        "Berserk - v03.cbz",
+    ]
+    # Re-import skips already-renamed files cleanly
+    second = importer.import_path(series.id, dl_dir, mode=ImportMode.COPY)
+    assert second.imported_files == []
+    assert len(second.skipped_files) == 3
+
+    # Scoring used raw release name including (Digital) (+150 digital bonus)
+    owned = repo.list_owned_volumes(series.id)
+    assert len(owned) == 3
+    profile = repo.get_profile(series.profile_id)
+    assert profile is not None
+    # Use a size above min_size_bytes so QualityScorer awards format/digital bonuses
+    no_digital = importer._resolve_score(
+        "Berserk - v01.cbz", profile.min_size_bytes + 1, None, profile
+    )
+    with_digital = importer._resolve_score(
+        "Berserk v01 (2019) (Digital) (group).cbz", profile.min_size_bytes + 1, None, profile
+    )
+    assert with_digital > no_digital
+    assert with_digital - no_digital == profile.digital_bonus
+
+    # Disabled renamer keeps original filenames
+    disabled_importer = ArchiveImporter(
+        repo,
+        comics_root,
+        manga_root,
+        validator=ArchiveValidator(min_size_bytes=50),
+        renamer=FileRenamer(NamingConfig(enabled=False)),
+    )
+    raw_dir = tmp_path / "raw_dl"
+    raw_dir.mkdir()
+    _write_fake_cbz(raw_dir / "Berserk v04 (Raw).cbz", b"d" * 150)
+    r_disabled = disabled_importer.import_path(series.id, raw_dir, mode=ImportMode.COPY)
+    assert r_disabled.imported_files == ["Berserk v04 (Raw).cbz"]

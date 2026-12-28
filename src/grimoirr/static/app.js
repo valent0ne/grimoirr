@@ -450,8 +450,42 @@ async function loadSystemStatusSections({ refreshPaths = false } = {}) {
           `<tr><td>${escapeHtml(PATH_LABELS[p.name] || p.name)}</td><td><code>${escapeHtml(p.path)}</code></td><td class="${p.exists ? "status-ok" : "status-bad"}">${p.exists ? "Yes" : "No"}</td></tr>`
       )
       .join("")}</tbody></table>`;
+
+    // File Naming summary
+    await loadNamingSummary();
   } catch (err) {
     showToast(`Failed to load system status: ${err.message}`, "error");
+  }
+}
+
+const DEFAULT_VOLUME_FORMAT = "{Series Title} - {Volume}{ Edition}{ (Year)}{ (Digital)}";
+const DEFAULT_SINGLE_FORMAT = "{Series Title} - {Issue}{ (Year)}{ (Digital)}";
+const COLON_REPLACEMENT_LABELS = {
+  smart: 'Smart (": " → " - ")',
+  dash: 'Dash ("-")',
+  space_dash: 'Space Dash (" - ")',
+  delete: "Delete",
+};
+
+let namingPreviewTimer = null;
+let namingActiveInput = null;
+let namingTokensCache = [];
+let pendingRenameSeriesId = null;
+
+async function loadNamingSummary() {
+  const summaryEl = document.getElementById("naming-summary");
+  if (!summaryEl) return;
+  try {
+    const cfg = await api("/api/v1/system/config");
+    const enabled = cfg.rename_enabled !== false;
+    summaryEl.innerHTML = `<table><tbody>
+      <tr><td><strong>Status</strong></td><td><span class="badge ${enabled ? "health-online" : "health-offline"}">${enabled ? "Enabled" : "Disabled"}</span></td></tr>
+      <tr><td><strong>Volume Format</strong></td><td><code>${escapeHtml(cfg.rename_volume_format || DEFAULT_VOLUME_FORMAT)}</code></td></tr>
+      <tr><td><strong>Single Issue / Chapter</strong></td><td><code>${escapeHtml(cfg.rename_single_format || DEFAULT_SINGLE_FORMAT)}</code></td></tr>
+      <tr><td><strong>Colon Replacement</strong></td><td>${escapeHtml(COLON_REPLACEMENT_LABELS[cfg.rename_colon_replacement] || cfg.rename_colon_replacement || "Smart")}</td></tr>
+    </tbody></table>`;
+  } catch (err) {
+    summaryEl.innerHTML = `<p class="status-bad">Failed to load naming config: ${escapeHtml(err.message)}</p>`;
   }
 }
 
@@ -955,6 +989,7 @@ function renderSeriesDetail(detail) {
         <button type="button" class="btn small" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search Releases</span></button>
         <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Refresh Metadata</span></button>
         <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan Folder</span></button>
+        ${(s.owned_volumes > 0 || singles.length > 0 || unnumbered.length > 0) ? `<button type="button" class="btn small" data-detail-action="rename-files" title="Preview & rename files" aria-label="Rename files">${ICONS.edit}<span class="btn-label">Rename Files</span></button>` : ""}
         <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit Series</span></button>
         <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove Series</span></button>
       </div>
@@ -1809,6 +1844,209 @@ document.getElementById("integrations-list")?.addEventListener("click", (e) => {
 document.getElementById("edit-paths-btn")?.addEventListener("click", (e) => {
   openSettingsModal("paths", e.currentTarget);
 });
+
+function closeNamingModal() {
+  const dialog = document.getElementById("naming-modal");
+  if (dialog && dialog.open) dialog.close();
+  if (namingPreviewTimer) {
+    clearTimeout(namingPreviewTimer);
+    namingPreviewTimer = null;
+  }
+}
+
+function renderNamingTokens(tokens) {
+  const chipsEl = document.getElementById("nm-token-chips");
+  if (!chipsEl || !Array.isArray(tokens)) return;
+  namingTokensCache = tokens;
+  chipsEl.innerHTML = tokens
+    .map(
+      (t) =>
+        `<button type="button" class="token-chip" data-token="${escapeHtml(t.token)}" title="${escapeHtml(t.description)} (e.g. ${escapeHtml(t.example)})">${escapeHtml(t.token)}</button>`
+    )
+    .join("");
+}
+
+async function refreshNamingPreview() {
+  const errEl = document.getElementById("nm-preview-error");
+  const listEl = document.getElementById("nm-preview-list");
+  const saveBtn = document.getElementById("naming-modal-save");
+  if (!listEl || !errEl) return;
+  const payload = {
+    enabled: Boolean(document.getElementById("nm-enabled")?.checked),
+    volume_format: document.getElementById("nm-volume-format")?.value || "",
+    single_format: document.getElementById("nm-single-format")?.value || "",
+    colon_replacement: document.getElementById("nm-colon-replacement")?.value || "smart",
+  };
+  try {
+    const res = await api("/api/v1/system/naming/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    errEl.classList.add("hidden");
+    errEl.textContent = "";
+    if (saveBtn) saveBtn.disabled = false;
+    if (!namingTokensCache.length && res.tokens) renderNamingTokens(res.tokens);
+    listEl.innerHTML = (res.previews || [])
+      .map(
+        (p) => `<div class="naming-preview-row"><span class="badge">${escapeHtml(p.label)}</span><code>${escapeHtml(p.renamed)}</code></div>`
+      )
+      .join("");
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+    listEl.innerHTML = "";
+    if (saveBtn) saveBtn.disabled = true;
+  }
+}
+
+function scheduleNamingPreview() {
+  if (namingPreviewTimer) clearTimeout(namingPreviewTimer);
+  namingPreviewTimer = setTimeout(refreshNamingPreview, 180);
+}
+
+async function openNamingModal() {
+  const dialog = document.getElementById("naming-modal");
+  if (!dialog) return;
+  try {
+    const cfg = await api("/api/v1/system/config");
+    document.getElementById("nm-enabled").checked = cfg.rename_enabled !== false;
+    document.getElementById("nm-volume-format").value = cfg.rename_volume_format || DEFAULT_VOLUME_FORMAT;
+    document.getElementById("nm-single-format").value = cfg.rename_single_format || DEFAULT_SINGLE_FORMAT;
+    document.getElementById("nm-colon-replacement").value = cfg.rename_colon_replacement || "smart";
+    namingActiveInput = document.getElementById("nm-volume-format");
+    if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
+    await refreshNamingPreview();
+  } catch (err) {
+    showToast(`Failed to load naming settings: ${err.message}`, "error");
+  }
+}
+
+document.getElementById("edit-naming-btn")?.addEventListener("click", openNamingModal);
+const namingModalEl = document.getElementById("naming-modal");
+if (namingModalEl) {
+  document.getElementById("naming-modal-cancel")?.addEventListener("click", closeNamingModal);
+  namingModalEl.addEventListener("cancel", (ev) => {
+    ev.preventDefault();
+    closeNamingModal();
+  });
+  namingModalEl.addEventListener("click", (ev) => {
+    if (ev.target === namingModalEl) closeNamingModal();
+  });
+  document.getElementById("naming-modal-reset")?.addEventListener("click", () => {
+    document.getElementById("nm-enabled").checked = true;
+    document.getElementById("nm-volume-format").value = DEFAULT_VOLUME_FORMAT;
+    document.getElementById("nm-single-format").value = DEFAULT_SINGLE_FORMAT;
+    document.getElementById("nm-colon-replacement").value = "smart";
+    refreshNamingPreview();
+  });
+  for (const id of ["nm-volume-format", "nm-single-format"]) {
+    const input = document.getElementById(id);
+    input?.addEventListener("focus", () => { namingActiveInput = input; });
+    input?.addEventListener("input", scheduleNamingPreview);
+  }
+  document.getElementById("nm-enabled")?.addEventListener("change", refreshNamingPreview);
+  document.getElementById("nm-colon-replacement")?.addEventListener("change", refreshNamingPreview);
+  document.getElementById("nm-token-chips")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("button[data-token]");
+    if (!chip) return;
+    const target = namingActiveInput || document.getElementById("nm-volume-format");
+    if (!target) return;
+    const tok = chip.dataset.token;
+    const start = target.selectionStart ?? target.value.length;
+    const end = target.selectionEnd ?? target.value.length;
+    target.value = target.value.slice(0, start) + tok + target.value.slice(end);
+    target.focus();
+    const pos = start + tok.length;
+    target.setSelectionRange(pos, pos);
+    scheduleNamingPreview();
+  });
+}
+
+document.getElementById("naming-modal-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = {
+    rename_enabled: Boolean(document.getElementById("nm-enabled").checked),
+    rename_volume_format: document.getElementById("nm-volume-format").value.trim(),
+    rename_single_format: document.getElementById("nm-single-format").value.trim(),
+    rename_colon_replacement: document.getElementById("nm-colon-replacement").value,
+  };
+  const btn = document.getElementById("naming-modal-save");
+  await withButtonSpinner(btn, async () => {
+    try {
+      await api("/api/v1/system/config", {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      closeNamingModal();
+      showToast("File naming settings saved.", "success");
+      await loadNamingSummary();
+    } catch (err) {
+      showToast(`Save failed: ${err.message}`, "error");
+    }
+  });
+});
+
+function closeRenamePreviewModal() {
+  const dialog = document.getElementById("rename-preview-modal");
+  if (dialog && dialog.open) dialog.close();
+  pendingRenameSeriesId = null;
+}
+
+async function openRenamePreviewModal(seriesId) {
+  const dialog = document.getElementById("rename-preview-modal");
+  const summaryEl = document.getElementById("rename-preview-summary");
+  const tableEl = document.getElementById("rename-preview-table");
+  if (!dialog || !summaryEl || !tableEl) return;
+  try {
+    const res = await api(`/api/v1/series/${seriesId}/rename/preview`);
+    if (!res.rename_enabled) {
+      showToast("File renaming is disabled in Settings → File Naming.", "warning");
+      return;
+    }
+    const changes = (res.items || []).filter((it) => it.changed);
+    if (!changes.length) {
+      showToast("All files already match the naming format.", "info");
+      return;
+    }
+    pendingRenameSeriesId = seriesId;
+    summaryEl.textContent = `${changes.length} file${changes.length === 1 ? "" : "s"} will be renamed on disk and in the database.`;
+    tableEl.innerHTML = `<table class="rename-diff-table"><thead><tr><th>Current Filename</th><th>New Filename</th></tr></thead><tbody>${changes
+      .map(
+        (c) => `<tr><td class="muted"><code>${escapeHtml(c.current_filename)}</code></td><td><code>${escapeHtml(c.new_filename)}</code></td></tr>`
+      )
+      .join("")}</tbody></table>`;
+    if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
+  } catch (err) {
+    showToast(`Failed to preview renames: ${err.message}`, "error");
+  }
+}
+
+const renamePreviewModalEl = document.getElementById("rename-preview-modal");
+if (renamePreviewModalEl) {
+  document.getElementById("rename-preview-cancel")?.addEventListener("click", closeRenamePreviewModal);
+  renamePreviewModalEl.addEventListener("cancel", (ev) => {
+    ev.preventDefault();
+    closeRenamePreviewModal();
+  });
+  renamePreviewModalEl.addEventListener("click", (ev) => {
+    if (ev.target === renamePreviewModalEl) closeRenamePreviewModal();
+  });
+  document.getElementById("rename-preview-confirm")?.addEventListener("click", async (e) => {
+    const sid = pendingRenameSeriesId;
+    if (!sid) return;
+    await withButtonSpinner(e.currentTarget, async () => {
+      try {
+        const res = await api(`/api/v1/series/${sid}/rename`, { method: "POST" });
+        closeRenamePreviewModal();
+        const errSuffix = res.errors && res.errors.length ? ` (${res.errors.length} errors)` : "";
+        showToast(`Renamed ${res.renamed} file${res.renamed === 1 ? "" : "s"}${errSuffix}.`, res.errors?.length ? "warning" : "success");
+        await Promise.all([loadSeries(), openSeriesDetail(sid, { updateHash: false, preserveScroll: true })]);
+      } catch (err) {
+        showToast(`Rename failed: ${err.message}`, "error");
+      }
+    });
+  });
+}
 const settingsModalEl = document.getElementById("settings-modal");
 if (settingsModalEl) {
   document.getElementById("settings-modal-cancel")?.addEventListener("click", closeSettingsModal);
@@ -2223,6 +2461,10 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   }
   if (action === "edit" && currentDetailData?.series) {
     openSeriesEditModal(currentDetailData.series, btn);
+    return;
+  }
+  if (action === "rename-files") {
+    await openRenamePreviewModal(id);
     return;
   }
   if (action === "toggle-synopsis") {
