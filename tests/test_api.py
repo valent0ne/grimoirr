@@ -1941,3 +1941,122 @@ def test_ssrf_bypass_blocked_and_basic_auth_case_insensitive(tmp_path: Path) -> 
         assert client.post("/api/v1/profiles", json=p_body, headers=headers).status_code == 201
         assert client.post("/api/v1/profiles", json=p_body, headers=headers).status_code == 409
 
+
+def test_naming_config_preview_and_series_rename(tmp_path: Path) -> None:
+    import zipfile
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "rename.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        cfg = client.get("/api/v1/system/config")
+        assert cfg.status_code == 200
+        data = cfg.json()
+        assert data["rename_enabled"] is True
+        assert "{Series Title}" in data["rename_volume_format"]
+
+        bad = client.patch(
+            "/api/v1/system/config",
+            json={"rename_volume_format": "{Bogus Token}"},
+        )
+        assert bad.status_code == 422
+
+        preview = client.post(
+            "/api/v1/system/naming/preview",
+            json={
+                "enabled": True,
+                "volume_format": "{Series Title} - {Volume}{ (Digital)}",
+                "single_format": "{Series Title} - {Issue}",
+                "colon_replacement": "smart",
+            },
+        )
+        assert preview.status_code == 200
+        p_data = preview.json()
+        assert p_data["valid"] is True
+        assert len(p_data["previews"]) == 3
+        assert len(p_data["tokens"]) >= 10
+        assert p_data["previews"][0]["renamed"] == "Berserk - v01 (Digital).cbz"
+
+        updated = client.patch(
+            "/api/v1/system/config",
+            json={
+                "rename_volume_format": "{Series Title} - {Volume}{ (Digital)}",
+                "rename_colon_replacement": "smart",
+            },
+        )
+        assert updated.status_code == 200
+        assert updated.json()["rename_volume_format"] == "{Series Title} - {Volume}{ (Digital)}"
+
+        # Create series with messy file on disk
+        created = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Berserk",
+                "media_type": "manga",
+                "profile_id": "manga-tankobon-default",
+            },
+        )
+        assert created.status_code == 201
+        sid = created.json()["id"]
+        series_dir = tmp_path / "manga" / "Berserk"
+        series_dir.mkdir(parents=True)
+        messy = series_dir / "Berserk v01 (2019) (Digital) (danke-Empire).cbz"
+        with zipfile.ZipFile(messy, "w") as zf:
+            zf.writestr("001.jpg", b"x" * 1_000_100)
+
+        scan = client.post(f"/api/v1/series/{sid}/scan")
+        assert scan.status_code == 200
+
+        rp = client.get(f"/api/v1/series/{sid}/rename/preview")
+        assert rp.status_code == 200
+        rp_items = rp.json()["items"]
+        assert len(rp_items) == 1
+        assert rp_items[0]["changed"] is True
+        assert rp_items[0]["new_filename"] == "Berserk - v01 (Digital).cbz"
+
+        exec_res = client.post(f"/api/v1/series/{sid}/rename")
+        assert exec_res.status_code == 200
+        assert exec_res.json()["renamed"] == 1
+        assert exec_res.json()["errors"] == []
+        assert not messy.exists()
+        assert (series_dir / "Berserk - v01 (Digital).cbz").is_file()
+
+        vols = client.get(f"/api/v1/series/{sid}/volumes").json()
+        assert vols[0]["filename"] == "Berserk - v01 (Digital).cbz"
+
+        # Second preview is idempotent (0 changes)
+        rp2 = client.get(f"/api/v1/series/{sid}/rename/preview").json()
+        assert rp2["items"][0]["changed"] is False
+
+        # Untracked collision file on disk is NOT overwritten during rename-all
+        created2 = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Claymore",
+                "media_type": "manga",
+                "profile_id": "manga-tankobon-default",
+            },
+        )
+        assert created2.status_code == 201
+        sid2 = created2.json()["id"]
+        c_dir = tmp_path / "manga" / "Claymore"
+        c_dir.mkdir(parents=True)
+        src_c = c_dir / "Claymore v01 (2015) (Digital) (Group).cbz"
+        untracked_target = c_dir / "Claymore - v01 (Digital).cbz"
+        with zipfile.ZipFile(src_c, "w") as zf:
+            zf.writestr("001.jpg", b"a" * 1_000_100)
+        assert client.post(f"/api/v1/series/{sid2}/scan").status_code == 200
+        # Place untracked file at the exact target path after scan
+        untracked_target.write_bytes(b"KEEP-ME")
+
+        bulk = client.post("/api/v1/library/rename-all")
+        assert bulk.status_code == 200
+        b_data = bulk.json()
+        assert b_data["errors"] == []
+        assert b_data["renamed"] == 1
+        assert untracked_target.read_bytes() == b"KEEP-ME"
+        assert (c_dir / "Claymore - v01 (Digital)_2.cbz").is_file()
+
