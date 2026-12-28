@@ -126,6 +126,7 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-st
 - `POST /api/v1/series/{series_id}/grab` — grab a ranked release via Prowlarr
 - `POST /api/v1/sync/anilist` — sync wanted manga (`PLANNING` / `CURRENT`) from AniList
 - `GET /api/v1/system/status` — non-secret integration, storage path, and scheduler health
+- `GET /api/v1/system/stats` — aggregate library counts (`series`, `wanted`, `downloading`, `complete`, `owned_volumes`) for dashboards such as Homepage
 - `GET /api/v1/system/config` — read live integration URLs, paths, naming rules, and secret presence flags (never raw secrets)
 - `PATCH /api/v1/system/config` — update integrations, storage paths, and file naming rules live (persisted in SQLite)
 - `POST /api/v1/system/naming/preview` — validate naming templates and return sample rendered filenames and supported tokens
