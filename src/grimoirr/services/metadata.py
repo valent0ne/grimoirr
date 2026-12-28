@@ -6,13 +6,12 @@ import asyncio
 import logging
 import unicodedata
 from collections import deque
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from grimoirr.adapters.anilist import AniListClient
 from grimoirr.adapters.comicvine import ComicVineClient
-from grimoirr.config import GrimoirrSettings
 from grimoirr.db import GrimoirrRepository
 from grimoirr.models import (
     MediaType,
@@ -21,6 +20,9 @@ from grimoirr.models import (
     SeriesResponse,
     SeriesUpdate,
 )
+
+if TYPE_CHECKING:
+    from grimoirr.config import GrimoirrSettings
 
 logger = logging.getLogger(__name__)
 

@@ -11,6 +11,7 @@ from grimoirr.models import (
     ScoredRelease,
     SinglesPolicy,
     UpgradeAction,
+    UpgradeMode,
     parse_preferred_languages,
 )
 from grimoirr.scoring.parser import ReleaseParser
@@ -103,6 +104,11 @@ class QualityScorer:
     def __init__(self, parser: ReleaseParser | None = None) -> None:
         self._parser = parser or ReleaseParser()
 
+    @property
+    def parser(self) -> ReleaseParser:
+        """Return the underlying ReleaseParser instance."""
+        return self._parser
+
     def score(
         self,
         candidate: ReleaseCandidate,
@@ -185,8 +191,6 @@ class QualityScorer:
         current_score: int, candidate_score: int, profile: QualityProfile
     ) -> UpgradeAction:
         """Determine upgrade action according to profile.upgrade_mode."""
-        from grimoirr.models import UpgradeMode
-
         if candidate_score <= current_score:
             return UpgradeAction.SKIP
         if profile.upgrade_mode == UpgradeMode.OFF:

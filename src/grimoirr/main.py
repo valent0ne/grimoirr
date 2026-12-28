@@ -21,6 +21,7 @@ from grimoirr.auth import (
     COOKIE_NAME,
     SESSION_TTL_SECONDS,
     LoginRateLimiter,
+    SessionAuthManager,
     TrustedProxyMatcher,
     auth_enabled,
     authenticated_user,
@@ -103,10 +104,12 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
             or path.startswith("/static/")
         ):
             return await call_next(request)
-        if authenticated_user(request, cfg, login_limiter) is not None:
+        auth_result = SessionAuthManager.authenticate(request, cfg, login_limiter)
+        if auth_result is not None:
+            _user, auth_method = auth_result
             if (
                 request.method in {"POST", "PUT", "PATCH", "DELETE"}
-                and not is_basic_auth(request.headers.get("Authorization", ""))
+                and auth_method != "basic"
                 and request.headers.get("X-Requested-With") != "fetch"
             ):
                 return JSONResponse(

@@ -4,6 +4,7 @@ import json
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from grimoirr.db.tables import (
@@ -199,10 +200,14 @@ class GrimoirrRepository:
             ).first()
             if in_use is not None:
                 return False, "Profile is currently assigned to one or more series."
-            res = session.execute(
-                delete(QualityProfileTable).where(QualityProfileTable.id == profile_id)
-            )
-            session.commit()
+            try:
+                res = session.execute(
+                    delete(QualityProfileTable).where(QualityProfileTable.id == profile_id)
+                )
+                session.commit()
+            except IntegrityError:
+                session.rollback()
+                return False, "Profile is currently assigned to one or more series."
             return (res.rowcount or 0) > 0, None
 
     def create_series(self, payload: SeriesCreate) -> SeriesResponse:
@@ -471,28 +476,6 @@ class GrimoirrRepository:
             )
             session.commit()
             return (res.rowcount or 0) > 0
-
-    def rename_owned_volume(
-        self,
-        series_id: int,
-        volume_id: int,
-        new_filename: str,
-        new_volume_label: str,
-    ) -> OwnedVolume | None:
-        with self._session_factory() as session:
-            res = session.execute(
-                update(OwnedVolumeTable)
-                .where(
-                    OwnedVolumeTable.id == volume_id,
-                    OwnedVolumeTable.series_id == series_id,
-                )
-                .values(filename=new_filename, volume_label=new_volume_label)
-            )
-            if (res.rowcount or 0) == 0:
-                return None
-            session.commit()
-            row = session.get(OwnedVolumeTable, volume_id)
-            return OwnedVolume.model_validate(row) if row is not None else None
 
     def rename_owned_volumes_bulk(
         self,

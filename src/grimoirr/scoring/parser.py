@@ -41,7 +41,7 @@ _DIGITAL_RE = re.compile(r"\b(digital|digital-hd|retail|official)\b", re.IGNOREC
 _PAREN_YEAR_RE = re.compile(r"\(((?:19|20)\d{2})\)")
 _YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
 _LANGUAGE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("fr", re.compile(r"\b(french|fr|int[eé]grale)\b", re.IGNORECASE)),
+    ("fr", re.compile(r"\b(?:french|int[eé]grale)\b|(?<=[\[\(])fr(?=[\]\)])", re.IGNORECASE)),
     ("es", re.compile(r"\b(?:spanish|esp|espa[ñn]ol)\b|(?<=[\[\(])es(?=[\]\)])", re.IGNORECASE)),
     ("de", re.compile(r"\b(?:german|deu|deutsch)\b|(?<=[\[\(])de(?=[\]\)])", re.IGNORECASE)),
     ("it", re.compile(r"\b(?:italian|ita|italiano)\b|(?<=[\[\(])it(?=[\]\)])", re.IGNORECASE)),
@@ -113,6 +113,8 @@ class ReleaseParser:
         has_single_marker = bool(single_match)
         has_bare_single = bool(bare_single_match)
         is_single_issue = (has_single_marker and not has_collected) or has_bare_single
+        if is_single_issue:
+            volumes = []
         issue_number: str | None = None
         if is_single_issue:
             raw_issue = (
@@ -197,7 +199,8 @@ class ReleaseParser:
                 and not (1900 <= start <= 2099 or 1900 <= end <= 2099)
             ):
                 nums.update(range(start, end + 1))
-        for m in _VOLUME_RE.findall(title):
+        title_no_ranges = _RANGE_RE.sub(" ", title)
+        for m in _VOLUME_RE.findall(title_no_ranges):
             val = int(m)
             if 0 <= val <= MAX_VOLUME_NUMBER and not (1900 <= val <= 2099):
                 nums.add(val)

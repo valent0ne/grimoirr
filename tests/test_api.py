@@ -2061,3 +2061,92 @@ def test_naming_config_preview_and_series_rename(tmp_path: Path) -> None:
         assert untracked_target.read_bytes() == b"KEEP-ME"
         assert (c_dir / "Claymore - v01 (Digital)_2.cbz").is_file()
 
+
+def test_parser_swarm_audit_regressions(tmp_path: Path) -> None:
+    import zipfile
+
+    from grimoirr.scoring.parser import ReleaseParser
+
+    parser = ReleaseParser()
+    # Explicit single issue marker clears volumes list
+    p_single = parser.parse("Batman v3 #001 (2016).cbz")
+    assert p_single.is_single_issue is True
+    assert p_single.issue_number == "1"
+    assert p_single.volumes == []
+
+    # Standalone FR group tag is not misclassified as French language
+    p_fr = parser.parse("Berserk v01 (2019) (Digital)-FR.cbz")
+    assert p_fr.detected_language is None
+    assert p_fr.is_non_english is False
+
+    # Rejected range v01-v501 does not leak v01 as a standalone volume
+    p_range = parser.parse("LongSeries v01-v501.cbz")
+    assert p_range.volumes == []
+
+    # Volume 0 appears in unnumbered_files instead of vanishing from series detail
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "v00.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        s = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Jujutsu Kaisen",
+                "media_type": "manga",
+                "profile_id": "manga-tankobon-default",
+            },
+        ).json()
+        sid = s["id"]
+        sdir = tmp_path / "manga" / "Jujutsu Kaisen"
+        sdir.mkdir(parents=True)
+        with zipfile.ZipFile(sdir / "Jujutsu Kaisen v00.cbz", "w") as zf:
+            zf.writestr("001.jpg", b"z" * 1_000_100)
+        assert client.post(f"/api/v1/series/{sid}/scan").status_code == 200
+        detail = client.get(f"/api/v1/series/{sid}").json()
+        assert len(detail["unnumbered_files"]) == 1
+        assert detail["unnumbered_files"][0]["filename"] == "Jujutsu Kaisen v00.cbz"
+
+
+def test_csrf_cookie_with_dummy_basic_header_and_ip_normalization(tmp_path: Path) -> None:
+    from starlette.requests import Request
+
+    from grimoirr.auth import TrustedProxyMatcher
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "csrf.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        scheduler_enabled=False,
+        auth_username="admin",
+        auth_password="secret",
+    )
+    with TestClient(create_app(settings)) as client:
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"username": "admin", "password": "secret"},
+        )
+        assert login.status_code == 200
+        # Valid cookie + dummy Basic header still requires X-Requested-With: fetch
+        blocked = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Test",
+                "media_type": "manga",
+                "profile_id": "manga-tankobon-default",
+            },
+            headers={"Authorization": "Basic invalid"},
+        )
+        assert blocked.status_code == 403
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "headers": [],
+        "client": ("::ffff:192.0.2.1", 12345),
+    }
+    assert TrustedProxyMatcher.client_ip(Request(scope)) == "192.0.2.1"
+
