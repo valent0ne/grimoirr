@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import threading
 from contextlib import suppress
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -27,6 +28,7 @@ from grimoirr.importer import (
 )
 from grimoirr.models import (
     MediaType,
+    ReleaseProtocol,
     SeriesResponse,
     SeriesStatus,
     SinglesPolicy,
@@ -131,18 +133,7 @@ class AutomationScheduler:
     ) -> bool:
         """Return True if a Komga library corresponds to the given media type root."""
         root_path = cfg.comics_root if media_type == MediaType.COMICS else cfg.manga_root
-        target_root = str(root_path).rstrip("/")
-        if lib_root and target_root:
-            lr = lib_root.rstrip("/")
-            leaf = lr.rsplit("/", 1)[-1]
-            if (
-                lr == target_root
-                or lr.endswith(f"/{media_type.value}")
-                or target_root.endswith(f"/{leaf}")
-            ):
-                return True
-        lname = lib_name.lower()
-        return "manga" in lname if media_type == MediaType.MANGA else "comic" in lname
+        return KomgaClient.matches_library(lib_name, lib_root, media_type, root_path)
 
     def __init__(self, settings: GrimoirrSettings, repo: GrimoirrRepository) -> None:
         self._settings = settings
@@ -159,6 +150,7 @@ class AutomationScheduler:
             self._repo.get_setting("remove_completed_torrents"),
             settings.remove_completed_torrents,
         )
+        self._state_lock = threading.Lock()
         self._processed_downloads: list[str] = self._load_processed_downloads()
         self._processed_set: set[str] = set(self._processed_downloads)
         self._idle_import_mode = False
@@ -213,19 +205,24 @@ class AutomationScheduler:
         return [str(x) for x in data if isinstance(x, str)][-_PROCESSED_MAX_ENTRIES:]
 
     def _mark_processed(self, key: str) -> None:
-        if key in self._processed_set:
-            return
-        self._processed_downloads.append(key)
-        self._processed_set.add(key)
-        if len(self._processed_downloads) > _PROCESSED_MAX_ENTRIES:
-            overflow = self._processed_downloads[:-_PROCESSED_MAX_ENTRIES]
-            self._processed_downloads = self._processed_downloads[-_PROCESSED_MAX_ENTRIES:]
-            self._processed_set.difference_update(overflow)
+        with self._state_lock:
+            if key in self._processed_set:
+                return
+            self._processed_downloads.append(key)
+            self._processed_set.add(key)
+            if len(self._processed_downloads) > _PROCESSED_MAX_ENTRIES:
+                overflow = self._processed_downloads[:-_PROCESSED_MAX_ENTRIES]
+                self._processed_downloads = self._processed_downloads[-_PROCESSED_MAX_ENTRIES:]
+                self._processed_set.difference_update(overflow)
+
+    def _is_processed(self, key: str) -> bool:
+        with self._state_lock:
+            return key in self._processed_set
 
     def _flush_processed(self) -> None:
-        self._repo.set_setting(
-            _PROCESSED_SETTINGS_KEY, json.dumps(self._processed_downloads)
-        )
+        with self._state_lock:
+            snapshot = json.dumps(self._processed_downloads)
+        self._repo.set_setting(_PROCESSED_SETTINGS_KEY, snapshot)
 
     def set_import_callback(self, callback) -> None:
         self._on_series_imported = callback
@@ -288,10 +285,11 @@ class AutomationScheduler:
         self._remove_completed_torrents = enabled
         self._repo.set_setting("remove_completed_torrents", "true" if enabled else "false")
         if enabled and not was_enabled:
-            self._processed_downloads = [
-                k for k in self._processed_downloads if not k.startswith("tx:")
-            ]
-            self._processed_set = set(self._processed_downloads)
+            with self._state_lock:
+                self._processed_downloads = [
+                    k for k in self._processed_downloads if not k.startswith("tx:")
+                ]
+                self._processed_set = set(self._processed_downloads)
             self._flush_processed()
         return self._remove_completed_torrents
 
@@ -353,7 +351,7 @@ class AutomationScheduler:
         non_single_owned = 0
         covered_vols: set[int] = set()
         for v in owned_rows:
-            p = self._parser.parse(v.filename)
+            p = self._parser.parse(v.filename, expected_title=series.title)
             if p.is_single_issue:
                 continue
             non_single_owned += 1
@@ -424,7 +422,7 @@ class AutomationScheduler:
                     if not item.nzo_id:
                         continue
                     proc_key = f"sab:{item.nzo_id}"
-                    if proc_key in self._processed_set:
+                    if self._is_processed(proc_key):
                         continue
                     series = self.match_series_for_download(item.name, series_list)
                     if series is None:
@@ -438,9 +436,14 @@ class AutomationScheduler:
                         self._mark_processed(proc_key)
                         processed_dirty = True
                         continue
-                    report = await asyncio.to_thread(
-                        importer.import_path, series.id, src_path, mode=ImportMode.MOVE
-                    )
+                    try:
+                        report = await asyncio.to_thread(
+                            importer.import_path, series.id, src_path, mode=ImportMode.MOVE
+                        )
+                    except Exception as exc:
+                        logger.exception("SABnzbd import failed for '%s'", item.name)
+                        errors.append(f"sabnzbd ({item.name}): {exc}")
+                        continue
                     if report.imported_files:
                         imported_count += len(report.imported_files)
                         touched_types.add(series.media_type)
@@ -453,6 +456,16 @@ class AutomationScheduler:
                     if report.imported_files or report.skipped_files:
                         self._update_status_after_import(series)
                     else:
+                        if report.rejected_files:
+                            reason = "; ".join(
+                                r for _, r in report.rejected_files[:3]
+                            )[:280] or "all files rejected"
+                            self._repo.add_blocklist_entry(
+                                item.name,
+                                ReleaseProtocol.USENET,
+                                reason,
+                                series_id=series.id,
+                            )
                         current = self._repo.get_series(series.id)
                         if current is not None and current.status == SeriesStatus.DOWNLOADING:
                             self._repo.update_series_status(series.id, SeriesStatus.WANTED)
@@ -482,7 +495,7 @@ class AutomationScheduler:
                     if allowed_labels and not allowed_labels.intersection(norm_labels):
                         continue
                     proc_key = f"tx:{torrent.id}:{torrent.total_size}:{torrent.name}"
-                    if proc_key in self._processed_set:
+                    if self._is_processed(proc_key):
                         continue
                     series = self.match_series_for_download(torrent.name, series_list)
                     if series is None:
@@ -503,9 +516,14 @@ class AutomationScheduler:
                         self._mark_processed(proc_key)
                         processed_dirty = True
                         continue
-                    report = await asyncio.to_thread(
-                        importer.import_path, series.id, src_path, mode=ImportMode.COPY
-                    )
+                    try:
+                        report = await asyncio.to_thread(
+                            importer.import_path, series.id, src_path, mode=ImportMode.COPY
+                        )
+                    except Exception as exc:
+                        logger.exception("Transmission import failed for '%s'", torrent.name)
+                        errors.append(f"transmission ({torrent.name}): {exc}")
+                        continue
                     if report.imported_files:
                         imported_count += len(report.imported_files)
                         touched_types.add(series.media_type)
@@ -518,6 +536,16 @@ class AutomationScheduler:
                     if report.imported_files or report.skipped_files:
                         self._update_status_after_import(series)
                     else:
+                        if report.rejected_files:
+                            reason = "; ".join(
+                                r for _, r in report.rejected_files[:3]
+                            )[:280] or "all files rejected"
+                            self._repo.add_blocklist_entry(
+                                torrent.name,
+                                ReleaseProtocol.TORRENT,
+                                reason,
+                                series_id=series.id,
+                            )
                         current = self._repo.get_series(series.id)
                         if current is not None and current.status == SeriesStatus.DOWNLOADING:
                             self._repo.update_series_status(series.id, SeriesStatus.WANTED)
@@ -534,8 +562,14 @@ class AutomationScheduler:
                             for r in media_roots
                         )
                         if not overlaps_media:
-                            await tx.remove_torrents([torrent.id], delete_local_data=True)
-                            removed_torrents += 1
+                            try:
+                                await tx.remove_torrents([torrent.id], delete_local_data=True)
+                                removed_torrents += 1
+                            except Exception as exc:
+                                logger.exception(
+                                    "Failed to remove completed torrent '%s'", torrent.name
+                                )
+                                errors.append(f"transmission remove ({torrent.name}): {exc}")
                     self._mark_processed(proc_key)
                     processed_dirty = True
             except Exception as exc:
@@ -664,7 +698,7 @@ class AutomationScheduler:
                     non_single_scores: list[int] = []
                     has_non_single_owned = False
                     for vol in owned:
-                        p = self._parser.parse(vol.filename)
+                        p = self._parser.parse(vol.filename, expected_title=series.title)
                         if p.is_single_issue:
                             if p.issue_number is not None:
                                 owned_single_nums.add(Decimal(p.issue_number))

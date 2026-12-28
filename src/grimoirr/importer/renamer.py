@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
+import secrets
+import stat
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -15,9 +18,11 @@ from typing import Any
 
 import httpx
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.exc import SQLAlchemyError
 
 from grimoirr.adapters.komga import KomgaClient
 from grimoirr.models import (
+    FORMAT_TO_SUFFIX,
     ArchiveFormat,
     EditionTier,
     MediaType,
@@ -28,21 +33,18 @@ from grimoirr.models import (
     format_volume_label,
 )
 from grimoirr.scoring.parser import ReleaseParser
+from grimoirr.services.storage import VolumeFileManager, series_locks
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_VOLUME_FORMAT = "{Series Title} - {Volume}{ Edition}{ (Year)}{ (Digital)}"
 DEFAULT_SINGLE_FORMAT = "{Series Title} - {Issue}{ (Year)}{ (Digital)}"
-
-_FORMAT_TO_SUFFIX: dict[ArchiveFormat, str] = {
-    ArchiveFormat.CBZ: ".cbz",
-    ArchiveFormat.CBR: ".cbr",
-    ArchiveFormat.PDF: ".pdf",
-}
+MAX_TEMPLATE_LENGTH = 256
 
 _TOKEN_BLOCK_RE = re.compile(r"\{([^{}]*)\}")
 _TOKEN_INNER_RE = re.compile(
-    r"^(?P<prefix>[^A-Za-z]*)(?P<name>[A-Za-z][A-Za-z ]*?)(?::(?P<pad>0+))?(?P<suffix>[^A-Za-z]*)$"
+    r"^(?P<prefix>[^A-Za-z]*)(?P<name>[A-Za-z]+(?: [A-Za-z]+)*)"
+    r"(?::(?P<pad>0+))?(?P<suffix>[^A-Za-z]*)$"
 )
 _ILLEGAL_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _CLEAN_PUNCT_RE = re.compile(r"[!?,.'\"()\[\]]+")
@@ -332,6 +334,8 @@ class FilenameTemplate:
         cleaned = template.strip()
         if not cleaned:
             raise ValueError("Naming template must not be blank.")
+        if len(cleaned) > MAX_TEMPLATE_LENGTH:
+            raise ValueError(f"Naming template exceeds maximum length ({MAX_TEMPLATE_LENGTH}).")
         if "/" in cleaned or "\\" in cleaned or "\x00" in cleaned:
             raise ValueError("Naming template must not contain path separators or null bytes.")
         depth = 0
@@ -365,8 +369,8 @@ class NamingConfig(BaseModel):
     """Customizable filename renaming configuration."""
 
     enabled: bool = True
-    volume_format: str = DEFAULT_VOLUME_FORMAT
-    single_format: str = DEFAULT_SINGLE_FORMAT
+    volume_format: str = Field(default=DEFAULT_VOLUME_FORMAT, max_length=MAX_TEMPLATE_LENGTH)
+    single_format: str = Field(default=DEFAULT_SINGLE_FORMAT, max_length=MAX_TEMPLATE_LENGTH)
     colon_replacement: ColonReplacement = ColonReplacement.SMART
 
     @field_validator("volume_format", "single_format")
@@ -471,19 +475,19 @@ class FileRenamer:
     ) -> str:
         """Compute the destination filename for an archive belonging to *series*."""
         orig_path = Path(original_filename)
-        if archive_format in _FORMAT_TO_SUFFIX:
-            suffix = _FORMAT_TO_SUFFIX[archive_format]
+        if archive_format in FORMAT_TO_SUFFIX:
+            suffix = FORMAT_TO_SUFFIX[archive_format]
         else:
             suffix = orig_path.suffix.lower() or ".cbz"
 
         if not self._config.enabled:
-            if archive_format in _FORMAT_TO_SUFFIX and orig_path.suffix.lower() != suffix:
+            if archive_format in FORMAT_TO_SUFFIX and orig_path.suffix.lower() != suffix:
                 return f"{orig_path.stem}{suffix}"
             return orig_path.name
 
         rel = parsed or self._parser.parse(orig_path.name, expected_title=series.title)
         effective_format = (
-            archive_format if archive_format in _FORMAT_TO_SUFFIX else rel.archive_format
+            archive_format if archive_format in FORMAT_TO_SUFFIX else rel.archive_format
         )
 
         if rel.is_single_issue and rel.issue_number:
@@ -492,7 +496,7 @@ class FileRenamer:
             template = self._volume_template
         else:
             fallback_stem = self._sanitizer.sanitize_stem(orig_path.stem)
-            return self._sanitizer.truncate(fallback_stem or orig_path.stem or "file", suffix)
+            return self._sanitizer.truncate(fallback_stem or "file", suffix)
 
         rendered = self._render_template(template, series, orig_path.stem, rel, effective_format)
         stem = self._sanitizer.sanitize_stem(rendered)
@@ -518,7 +522,7 @@ class FileRenamer:
             if rel.edition_tier == EditionTier.OMNIBUS
             else ("Deluxe" if rel.edition_tier == EditionTier.DELUXE else "")
         )
-        fmt_str = archive_format.value.upper() if archive_format in _FORMAT_TO_SUFFIX else ""
+        fmt_str = archive_format.value.upper() if archive_format in FORMAT_TO_SUFFIX else ""
 
         def resolve(token: TemplateToken) -> str:
             key = token.name
@@ -614,13 +618,12 @@ class LibraryRenamer:
         existing_disk_names: set[str] | None = None,
     ) -> list[SeriesRenamePreviewItem]:
         """Compute a collision-free rename plan for a series' owned volumes."""
-        tracked_casefold = {v.filename.casefold() for v in volumes}
+        tracked_exact = {v.filename for v in volumes}
         seen: set[str] = set()
         if existing_disk_names:
             for name in existing_disk_names:
-                cf = name.casefold()
-                if cf not in tracked_casefold:
-                    seen.add(cf)
+                if name not in tracked_exact:
+                    seen.add(name.casefold())
 
         planned_raw: list[tuple[OwnedVolume, str]] = []
         for vol in sorted(volumes, key=lambda v: v.filename.casefold()):
@@ -661,91 +664,157 @@ class LibraryRenamer:
         )
 
     def _resolve_series_dir(self, series: SeriesResponse) -> Path:
-        media_root = (
-            self._settings.comics_root
-            if series.media_type == MediaType.COMICS
-            else self._settings.manga_root
-        ).resolve()
-        series_path = media_root / series.folder_name
-        if series_path.is_symlink():
-            raise ValueError("Refusing to rename inside symlinked series directory.")
-        series_dir = series_path.resolve()
-        if not series_dir.is_relative_to(media_root) or series_dir == media_root:
-            raise ValueError("Invalid series directory path.")
-        if not series_dir.is_dir():
-            raise FileNotFoundError("Series directory not found on disk.")
-        return series_dir
+        return VolumeFileManager.resolve_series_dir(
+            self._settings.comics_root,
+            self._settings.manga_root,
+            series,
+            must_exist=True,
+        )
+
+    def _rollback_renames(
+        self,
+        series_dir: Path,
+        staged: list[tuple[SeriesRenamePreviewItem, str, str]],
+        committed: list[tuple[SeriesRenamePreviewItem, str, str]],
+        *,
+        dir_fd: int | None = None,
+    ) -> None:
+        for _item, tmp_name, dst_name in reversed(committed):
+            with suppress(OSError):
+                if dir_fd is not None:
+                    os.replace(dst_name, tmp_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                else:
+                    os.replace(series_dir / dst_name, series_dir / tmp_name)
+        for item, tmp_name, _dst_name in staged:
+            with suppress(OSError):
+                if dir_fd is not None:
+                    os.replace(
+                        tmp_name, item.current_filename, src_dir_fd=dir_fd, dst_dir_fd=dir_fd
+                    )
+                else:
+                    os.replace(series_dir / tmp_name, series_dir / item.current_filename)
 
     def rename_series_on_disk(self, series: SeriesResponse) -> tuple[int, int, list[str]]:
-        """Execute two-phase safe renames on disk and update SQLite for a single series."""
+        """Execute locked, two-phase safe renames on disk and update SQLite for a single series."""
         if not self._naming_cfg.enabled:
             return 0, 0, []
-        volumes = self._repo.list_owned_volumes(series.id)
-        if not volumes:
-            return 0, 0, []
+        with series_locks.for_series(series.id):
+            volumes = self._repo.list_owned_volumes(series.id)
+            if not volumes:
+                return 0, 0, []
 
-        series_dir = self._resolve_series_dir(series)
-        with os.scandir(series_dir) as it:
-            existing_disk_names = {entry.name for entry in it}
+            series_dir = self._resolve_series_dir(series)
+            with os.scandir(series_dir) as it:
+                existing_disk_names = {entry.name for entry in it}
 
-        plan = self.plan_series(series, volumes, existing_disk_names=existing_disk_names)
-        to_rename = [item for item in plan if item.changed]
-        skipped = len(plan) - len(to_rename)
-        if not to_rename:
-            return 0, skipped, []
+            plan = self.plan_series(series, volumes, existing_disk_names=existing_disk_names)
+            to_rename = [item for item in plan if item.changed]
+            skipped = len(plan) - len(to_rename)
+            if not to_rename:
+                return 0, skipped, []
 
-        errors: list[str] = []
-        staged: list[tuple[SeriesRenamePreviewItem, Path, Path]] = []
-        for idx, item in enumerate(to_rename):
-            if any(
-                "/" in name or "\\" in name or "\x00" in name or name in {"", ".", ".."}
-                for name in (item.current_filename, item.new_filename)
-            ):
-                errors.append(f"Invalid filename: {item.current_filename} -> {item.new_filename}")
-                continue
-            src = series_dir / item.current_filename
-            dst = series_dir / item.new_filename
-            if src.is_symlink() or not src.is_file():
-                errors.append(f"Missing or symlinked source file: {item.current_filename}")
-                continue
-            tmp = series_dir / f".grimoirr.rename.{item.volume_id}.{idx}.tmp"
+            use_dir_fd = hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+            dir_fd: int | None = None
             try:
-                os.replace(src, tmp)
-                staged.append((item, tmp, dst))
-            except OSError as exc:
-                errors.append(f"{item.current_filename}: {exc}")
+                if use_dir_fd:
+                    dir_fd = os.open(series_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                errors: list[str] = []
+                staged: list[tuple[SeriesRenamePreviewItem, str, str]] = []
+                token = secrets.token_hex(6)
+                for idx, item in enumerate(to_rename):
+                    try:
+                        VolumeFileManager.validate_filename(item.current_filename)
+                        VolumeFileManager.validate_filename(item.new_filename)
+                    except ValueError as exc:
+                        errors.append(str(exc))
+                        continue
+                    try:
+                        st = (
+                            os.lstat(item.current_filename, dir_fd=dir_fd)
+                            if dir_fd is not None
+                            else os.lstat(series_dir / item.current_filename)
+                        )
+                    except OSError:
+                        errors.append(f"Missing or inaccessible source: {item.current_filename}")
+                        continue
+                    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                        errors.append(
+                            f"Refusing non-regular or symlinked file: {item.current_filename}"
+                        )
+                        continue
+                    tmp_name = f".grimoirr.rename.{item.volume_id}.{idx}.{token}.tmp"
+                    try:
+                        if dir_fd is not None:
+                            os.replace(
+                                item.current_filename,
+                                tmp_name,
+                                src_dir_fd=dir_fd,
+                                dst_dir_fd=dir_fd,
+                            )
+                        else:
+                            os.replace(series_dir / item.current_filename, series_dir / tmp_name)
+                        staged.append((item, tmp_name, item.new_filename))
+                    except OSError as exc:
+                        errors.append(f"{item.current_filename}: {exc}")
 
-        db_updates: list[tuple[int, str, str]] = []
-        for item, tmp, dst in staged:
-            if dst.exists() or dst.is_symlink():
-                errors.append(
-                    f"Target already exists on disk: {item.new_filename} "
-                    f"(kept {item.current_filename})"
-                )
-                with suppress(OSError):
-                    os.replace(tmp, series_dir / item.current_filename)
-                continue
-            try:
-                os.replace(tmp, dst)
-            except OSError as exc:
-                errors.append(f"{item.current_filename} -> {item.new_filename}: {exc}")
-                with suppress(OSError):
-                    os.replace(tmp, series_dir / item.current_filename)
-                continue
-            parsed = self._parser.parse(item.current_filename, expected_title=series.title)
-            new_label = format_volume_label(parsed.volumes, item.new_filename)
-            db_updates.append((item.volume_id, item.new_filename, new_label))
+                # Pre-check destinations before promoting any temp file
+                for item, _tmp_name, dst_name in staged:
+                    dst_exists = False
+                    try:
+                        if dir_fd is not None:
+                            os.lstat(dst_name, dir_fd=dir_fd)
+                        else:
+                            os.lstat(series_dir / dst_name)
+                        dst_exists = True
+                    except FileNotFoundError:
+                        dst_exists = False
+                    if dst_exists:
+                        errors.append(
+                            f"Target already exists on disk: {dst_name} (rolled back batch)"
+                        )
+                        self._rollback_renames(series_dir, staged, [], dir_fd=dir_fd)
+                        return 0, skipped, errors
 
-        renamed_count = 0
-        if db_updates:
-            renamed_count = self._repo.rename_owned_volumes_bulk(series.id, db_updates)
-            if self._on_series_renamed is not None:
-                self._on_series_renamed(series.id)
-        return renamed_count, skipped, errors
+                committed: list[tuple[SeriesRenamePreviewItem, str, str]] = []
+                db_updates: list[tuple[int, str, str]] = []
+                for item, tmp_name, dst_name in staged:
+                    try:
+                        if dir_fd is not None:
+                            os.link(
+                                tmp_name, dst_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd
+                            )
+                            os.unlink(tmp_name, dir_fd=dir_fd)
+                        else:
+                            os.replace(series_dir / tmp_name, series_dir / dst_name)
+                    except OSError as exc:
+                        errors.append(f"{item.current_filename} -> {dst_name}: {exc}")
+                        self._rollback_renames(series_dir, staged, committed, dir_fd=dir_fd)
+                        return 0, skipped, errors
+                    committed.append((item, tmp_name, dst_name))
+                    parsed = self._parser.parse(item.current_filename, expected_title=series.title)
+                    new_label = format_volume_label(parsed.volumes, dst_name)
+                    db_updates.append((item.volume_id, dst_name, new_label))
+
+                renamed_count = 0
+                if db_updates:
+                    try:
+                        renamed_count = self._repo.rename_owned_volumes_bulk(series.id, db_updates)
+                    except SQLAlchemyError as exc:
+                        errors.append(f"Database update failed, rolled back disk renames: {exc}")
+                        self._rollback_renames(series_dir, staged, committed, dir_fd=dir_fd)
+                        return 0, skipped, errors
+                    if self._on_series_renamed is not None:
+                        self._on_series_renamed(series.id)
+                return renamed_count, skipped, errors
+            finally:
+                if dir_fd is not None:
+                    os.close(dir_fd)
 
     async def rename_series(self, series: SeriesResponse) -> SeriesRenameResponse:
-        """Rename a single series' files on disk and trigger a Komga library scan."""
-        renamed_count, skipped, errors = self.rename_series_on_disk(series)
+        """Rename a single series' files on disk off the event loop and trigger Komga scan."""
+        renamed_count, skipped, errors = await asyncio.to_thread(
+            self.rename_series_on_disk, series
+        )
         if renamed_count > 0:
             await self.scan_komga({series.media_type})
         return SeriesRenameResponse(
@@ -755,11 +824,7 @@ class LibraryRenamer:
             errors=errors,
         )
 
-    async def rename_all(self) -> LibraryRenameAllResponse:
-        """Rename owned files across all tracked series and scan touched Komga libraries."""
-        if not self._naming_cfg.enabled:
-            return LibraryRenameAllResponse(series_processed=0, renamed=0, skipped=0, errors=[])
-
+    def _rename_all_sync(self) -> tuple[LibraryRenameAllResponse, set[MediaType]]:
         series_processed = 0
         total_renamed = 0
         total_skipped = 0
@@ -782,15 +847,25 @@ class LibraryRenamer:
             for err in s_errors:
                 errors.append(f"{series.title}: {err}")
 
+        return (
+            LibraryRenameAllResponse(
+                series_processed=series_processed,
+                renamed=total_renamed,
+                skipped=total_skipped,
+                errors=errors,
+            ),
+            touched_types,
+        )
+
+    async def rename_all(self) -> LibraryRenameAllResponse:
+        """Rename owned files across all tracked series and scan touched Komga libraries."""
+        if not self._naming_cfg.enabled:
+            return LibraryRenameAllResponse(series_processed=0, renamed=0, skipped=0, errors=[])
+
+        response, touched_types = await asyncio.to_thread(self._rename_all_sync)
         if touched_types:
             await self.scan_komga(touched_types)
-
-        return LibraryRenameAllResponse(
-            series_processed=series_processed,
-            renamed=total_renamed,
-            skipped=total_skipped,
-            errors=errors,
-        )
+        return response
 
     def _matches_komga_library(self, lib_name: str, lib_root: str, media_type: MediaType) -> bool:
         root_path = (
@@ -798,18 +873,7 @@ class LibraryRenamer:
             if media_type == MediaType.COMICS
             else self._settings.manga_root
         )
-        target_root = str(root_path).rstrip("/")
-        if lib_root and target_root:
-            lr = lib_root.rstrip("/")
-            leaf = lr.rsplit("/", 1)[-1]
-            if (
-                lr == target_root
-                or lr.endswith(f"/{media_type.value}")
-                or target_root.endswith(f"/{leaf}")
-            ):
-                return True
-        lname = lib_name.lower()
-        return "manga" in lname if media_type == MediaType.MANGA else "comic" in lname
+        return KomgaClient.matches_library(lib_name, lib_root, media_type, root_path)
 
     async def scan_komga(self, touched_types: set[MediaType]) -> None:
         """Trigger a Komga library scan for each touched media type if configured."""

@@ -1,9 +1,12 @@
 """Komga async REST API client."""
 
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel
+
+from grimoirr.models import MediaType
 
 
 class KomgaLibrary(BaseModel):
@@ -69,6 +72,26 @@ class KomgaClient:
         async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.post(url, headers=self._headers)
             resp.raise_for_status()
+
+    @staticmethod
+    def matches_library(
+        lib_name: str, lib_root: str, media_type: MediaType, media_root: Path
+    ) -> bool:
+        """Return True if a Komga library corresponds to the given media type root."""
+        target_name = media_root.name.casefold()
+        target_norm = str(media_root).rstrip("/\\")
+        if lib_root and target_norm:
+            lib_norm = lib_root.replace("\\", "/").rstrip("/")
+            target_posix = target_norm.replace("\\", "/").rstrip("/")
+            leaf = PurePosixPath(lib_norm).name.casefold()
+            if (
+                lib_norm == target_posix
+                or lib_norm.casefold().endswith(f"/{media_type.value}")
+                or (leaf and leaf == target_name)
+            ):
+                return True
+        lname = lib_name.lower()
+        return "manga" in lname if media_type == MediaType.MANGA else "comic" in lname
 
     async def _get(self, path: str, params: dict[str, str] | None = None):
         url = f"{self._base_url}{path}"

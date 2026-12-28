@@ -2,6 +2,7 @@
 
 import html
 import re
+import time
 
 import httpx
 
@@ -146,8 +147,6 @@ class AniListClient:
             pass
         reset_raw = headers.get("X-RateLimit-Reset", "")
         try:
-            import time
-
             reset_ts = float(reset_raw)
             return max(5.0, reset_ts - time.time())
         except ValueError:

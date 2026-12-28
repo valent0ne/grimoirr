@@ -178,6 +178,7 @@ body:not(.login-body) {
   box-shadow: var(--shadow-md);
 }
 .toast-error { border-color: var(--bad-border); background: linear-gradient(var(--bad-soft), var(--bad-soft)), var(--surface-2); color: var(--bad-text); }
+.toast-warning { border-color: var(--warn-border); background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--surface-2); color: var(--warn-text); }
 .toast-success { border-color: var(--ok-border); background: linear-gradient(var(--ok-soft), var(--ok-soft)), var(--surface-2); color: var(--ok-text); }
 
 .app-shell {
@@ -659,6 +660,7 @@ dialog.settings-modal[open] {
 dialog.profile-modal { max-width: 680px; width: min(680px, calc(100vw - 2rem)); }
 .settings-modal-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-5);
@@ -1301,10 +1303,11 @@ td.vol-files-cell { min-width: 240px; }
     width: 250px;
     padding-top: var(--space-5);
     transform: translateX(-100%);
-    transition: transform 0.2s ease;
+    visibility: hidden;
+    transition: transform 0.2s ease, visibility 0.2s ease;
     box-shadow: var(--shadow-lg);
   }
-  .sidebar.open { transform: translateX(0); }
+  .sidebar.open { transform: translateX(0); visibility: visible; }
 }
 
 /* Responsive: Mobile Breakpoint */

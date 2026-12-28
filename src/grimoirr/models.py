@@ -110,6 +110,14 @@ class ArchiveFormat(StrEnum):
     CBZ = "cbz"
 
 
+ARCHIVE_SUFFIXES: frozenset[str] = frozenset({".cbz", ".cbr", ".pdf"})
+FORMAT_TO_SUFFIX: dict[ArchiveFormat, str] = {
+    ArchiveFormat.CBZ: ".cbz",
+    ArchiveFormat.CBR: ".cbr",
+    ArchiveFormat.PDF: ".pdf",
+}
+
+
 class ReleaseProtocol(StrEnum):
     USENET = "usenet"
     TORRENT = "torrent"
