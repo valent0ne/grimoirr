@@ -37,10 +37,21 @@ from grimoirr.config import (
     EDITABLE_SECRET_FIELDS,
     EDITABLE_STR_FIELDS,
     EDITABLE_URL_FIELDS,
+    NON_NULLABLE_STR_FIELDS,
     SETTINGS_KEY_PREFIX,
     GrimoirrSettings,
 )
 from grimoirr.db import GrimoirrRepository
+from grimoirr.importer.importer import _disambiguate_name
+from grimoirr.importer.renamer import (
+    SUPPORTED_TOKENS,
+    ColonReplacement,
+    FileRenamer,
+    NamingConfig,
+    NamingPreviewItem,
+    NamingTokenInfo,
+    validate_template,
+)
 from grimoirr.models import (
     BlocklistEntry,
     ImportHistoryEntry,
@@ -62,6 +73,7 @@ from grimoirr.models import (
     SinglesPolicy,
     VolumeDetailItem,
     VolumeMonitorUpdate,
+    format_volume_label,
 )
 from grimoirr.notifications import TelegramNotifier
 from grimoirr.scheduler import (
@@ -213,6 +225,10 @@ class SystemConfigResponse(BaseModel):
     transmission_download_dir: str
     sabnzbd_category: str | None = None
     transmission_labels: str = ""
+    rename_enabled: bool = True
+    rename_volume_format: str
+    rename_single_format: str
+    rename_colon_replacement: str
     has_prowlarr_api_key: bool = False
     has_sabnzbd_api_key: bool = False
     has_transmission_password: bool = False
@@ -278,6 +294,17 @@ class SystemConfigUpdate(BaseModel):
     transmission_download_dir: str | None = None
     sabnzbd_category: str | None = None
     transmission_labels: str | None = None
+    rename_enabled: bool | None = None
+    rename_volume_format: str | None = None
+    rename_single_format: str | None = None
+    rename_colon_replacement: ColonReplacement | None = None
+
+    @field_validator("rename_volume_format", "rename_single_format")
+    @classmethod
+    def _validate_rename_format(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return validate_template(value)
 
     @field_validator("prowlarr_url", "sabnzbd_url", "transmission_url", "komga_url")
     @classmethod
@@ -359,6 +386,10 @@ def _build_system_config_response(cfg: GrimoirrSettings) -> SystemConfigResponse
         transmission_download_dir=str(cfg.transmission_download_dir),
         sabnzbd_category=cfg.sabnzbd_category,
         transmission_labels=cfg.transmission_labels,
+        rename_enabled=cfg.rename_enabled,
+        rename_volume_format=cfg.rename_volume_format,
+        rename_single_format=cfg.rename_single_format,
+        rename_colon_replacement=cfg.rename_colon_replacement,
         has_prowlarr_api_key=bool(cfg.prowlarr_api_key),
         has_sabnzbd_api_key=bool(cfg.sabnzbd_api_key),
         has_transmission_password=bool(cfg.transmission_password),
@@ -1188,6 +1219,18 @@ def update_system_config(
         if field not in sent:
             continue
         raw = getattr(payload, field)
+        if field in NON_NULLABLE_STR_FIELDS:
+            if raw is None:
+                continue
+            val_str = raw.value if isinstance(raw, ColonReplacement) else str(raw).strip()
+            if not val_str:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=f"{field} must not be blank.",
+                )
+            updates.append((field, val_str))
+            to_persist[f"{SETTINGS_KEY_PREFIX}{field}"] = val_str
+            continue
         cleaned = raw.strip() if isinstance(raw, str) else ""
         if field == "transmission_labels":
             updates.append((field, cleaned))
@@ -1229,6 +1272,290 @@ def update_system_config(
     _invalidate_path_cache()
 
     return _build_system_config_response(cfg)
+
+
+class NamingPreviewResponse(BaseModel):
+    valid: bool = True
+    previews: list[NamingPreviewItem] = Field(default_factory=list)
+    tokens: list[NamingTokenInfo] = Field(default_factory=list)
+
+
+class SeriesRenamePreviewItem(BaseModel):
+    volume_id: int
+    current_filename: str
+    new_filename: str
+    changed: bool
+
+
+class SeriesRenamePreviewResponse(BaseModel):
+    series_id: int
+    rename_enabled: bool
+    items: list[SeriesRenamePreviewItem] = Field(default_factory=list)
+
+
+class SeriesRenameResponse(BaseModel):
+    series_id: int
+    renamed: int
+    skipped: int
+    errors: list[str] = Field(default_factory=list)
+
+
+class LibraryRenameAllResponse(BaseModel):
+    series_processed: int
+    renamed: int
+    skipped: int
+    errors: list[str] = Field(default_factory=list)
+
+
+def _plan_series_renames(
+    series: SeriesResponse,
+    volumes: list[OwnedVolume],
+    naming_cfg: NamingConfig,
+    *,
+    existing_disk_names: set[str] | None = None,
+) -> list[SeriesRenamePreviewItem]:
+    renamer = FileRenamer(naming_cfg, parser=_scorer._parser)
+    tracked_casefold = {v.filename.casefold() for v in volumes}
+    seen: set[str] = set()
+    if existing_disk_names:
+        for name in existing_disk_names:
+            cf = name.casefold()
+            if cf not in tracked_casefold:
+                seen.add(cf)
+    planned_raw: list[tuple[OwnedVolume, str]] = []
+    for vol in sorted(volumes, key=lambda v: v.filename.casefold()):
+        target = renamer.build_filename(
+            series,
+            vol.filename,
+            archive_format=vol.archive_format,
+        )
+        planned_raw.append((vol, target))
+        if target == vol.filename:
+            seen.add(vol.filename.casefold())
+    items: list[SeriesRenamePreviewItem] = []
+    for vol, target in planned_raw:
+        assert vol.id is not None
+        if target == vol.filename:
+            final_name = vol.filename
+        else:
+            final_name = _disambiguate_name(target, "", seen)
+        items.append(
+            SeriesRenamePreviewItem(
+                volume_id=vol.id,
+                current_filename=vol.filename,
+                new_filename=final_name,
+                changed=final_name != vol.filename,
+            )
+        )
+    return items
+
+
+def _rename_series_on_disk(
+    repo: GrimoirrRepository,
+    cfg: GrimoirrSettings,
+    series: SeriesResponse,
+    naming_cfg: NamingConfig,
+) -> tuple[int, int, list[str]]:
+    if not naming_cfg.enabled:
+        return 0, 0, []
+    volumes = repo.list_owned_volumes(series.id)
+    if not volumes:
+        return 0, 0, []
+
+    media_root = (
+        cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
+    ).resolve()
+    series_path = media_root / series.folder_name
+    if series_path.is_symlink():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Refusing to rename inside symlinked series directory.",
+        )
+    series_dir = series_path.resolve()
+    if not series_dir.is_relative_to(media_root) or series_dir == media_root:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid series directory path.",
+        )
+    if not series_dir.is_dir():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Series directory not found on disk.",
+        )
+
+    existing_disk_names: set[str] = set()
+    with os.scandir(series_dir) as it:
+        for entry in it:
+            existing_disk_names.add(entry.name)
+
+    plan = _plan_series_renames(
+        series, volumes, naming_cfg, existing_disk_names=existing_disk_names
+    )
+    to_rename = [item for item in plan if item.changed]
+    skipped = len(plan) - len(to_rename)
+    if not to_rename:
+        return 0, skipped, []
+
+    errors: list[str] = []
+    staged: list[tuple[SeriesRenamePreviewItem, StdPath, StdPath]] = []
+    for idx, item in enumerate(to_rename):
+        for bad in (item.current_filename, item.new_filename):
+            if "/" in bad or "\\" in bad or "\x00" in bad or bad in {"", ".", ".."}:
+                errors.append(f"Invalid filename: {bad}")
+                break
+        else:
+            src = series_dir / item.current_filename
+            dst = series_dir / item.new_filename
+            if src.is_symlink() or not src.is_file():
+                errors.append(f"Missing or symlinked source file: {item.current_filename}")
+                continue
+            tmp = series_dir / f".grimoirr.rename.{item.volume_id}.{idx}.tmp"
+            try:
+                os.replace(src, tmp)
+                staged.append((item, tmp, dst))
+            except OSError as exc:
+                errors.append(f"{item.current_filename}: {exc}")
+
+    db_updates: list[tuple[int, str, str]] = []
+    for item, tmp, dst in staged:
+        if dst.exists() or dst.is_symlink():
+            errors.append(
+                f"Target already exists on disk: {item.new_filename} "
+                f"(kept {item.current_filename})"
+            )
+            with suppress(OSError):
+                os.replace(tmp, series_dir / item.current_filename)
+            continue
+        try:
+            os.replace(tmp, dst)
+        except OSError as exc:
+            errors.append(f"{item.current_filename} -> {item.new_filename}: {exc}")
+            with suppress(OSError):
+                os.replace(tmp, series_dir / item.current_filename)
+            continue
+        parsed = _scorer._parser.parse(item.current_filename, expected_title=series.title)
+        new_label = format_volume_label(parsed.volumes, item.new_filename)
+        db_updates.append((item.volume_id, item.new_filename, new_label))
+
+    renamed_count = 0
+    if db_updates:
+        renamed_count = repo.rename_owned_volumes_bulk(series.id, db_updates)
+        _invalidate_cover_cache(cfg, series.id)
+    return renamed_count, skipped, errors
+
+
+async def _scan_komga_libraries_for_types(
+    cfg: GrimoirrSettings, touched_types: set[MediaType]
+) -> None:
+    if not touched_types or not cfg.komga_url or not cfg.komga_api_key:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as http_client:
+            komga = KomgaClient(
+                cfg.komga_url,
+                cfg.komga_api_key.get_secret_value(),
+                client=http_client,
+            )
+            for lib in await komga.list_libraries():
+                if any(
+                    _matches_komga_library(lib.name, lib.root, mt, cfg)
+                    for mt in touched_types
+                ):
+                    await komga.scan_library(lib.id)
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        logger.warning("Komga scan after rename failed: %s", exc)
+
+
+@router.post("/system/naming/preview", response_model=NamingPreviewResponse)
+def preview_naming(payload: NamingConfig) -> NamingPreviewResponse:
+    renamer = FileRenamer(payload, parser=_scorer._parser)
+    return NamingPreviewResponse(
+        valid=True,
+        previews=renamer.preview_samples(),
+        tokens=list(SUPPORTED_TOKENS),
+    )
+
+
+@router.get("/series/{series_id}/rename/preview", response_model=SeriesRenamePreviewResponse)
+def preview_series_rename(request: Request, series_id: int) -> SeriesRenamePreviewResponse:
+    repo = _repo(request)
+    series = repo.get_series(series_id)
+    if series is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    naming_cfg = NamingConfig.from_settings(_settings(request))
+    volumes = repo.list_owned_volumes(series_id)
+    items = _plan_series_renames(series, volumes, naming_cfg)
+    return SeriesRenamePreviewResponse(
+        series_id=series_id,
+        rename_enabled=naming_cfg.enabled,
+        items=items,
+    )
+
+
+@router.post("/series/{series_id}/rename", response_model=SeriesRenameResponse)
+async def execute_series_rename(request: Request, series_id: int) -> SeriesRenameResponse:
+    repo = _repo(request)
+    series = repo.get_series(series_id)
+    if series is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    cfg = _settings(request)
+    naming_cfg = NamingConfig.from_settings(cfg)
+    renamed_count, skipped, errors = _rename_series_on_disk(repo, cfg, series, naming_cfg)
+    if renamed_count > 0:
+        await _scan_komga_libraries_for_types(cfg, {series.media_type})
+    return SeriesRenameResponse(
+        series_id=series_id,
+        renamed=renamed_count,
+        skipped=skipped,
+        errors=errors,
+    )
+
+
+@router.post("/library/rename-all", response_model=LibraryRenameAllResponse)
+async def execute_library_rename_all(request: Request) -> LibraryRenameAllResponse:
+    repo = _repo(request)
+    cfg = _settings(request)
+    naming_cfg = NamingConfig.from_settings(cfg)
+    if not naming_cfg.enabled:
+        return LibraryRenameAllResponse(series_processed=0, renamed=0, skipped=0, errors=[])
+
+    series_processed = 0
+    total_renamed = 0
+    total_skipped = 0
+    errors: list[str] = []
+    touched_types: set[MediaType] = set()
+
+    for series in repo.list_series():
+        if not repo.list_owned_volumes(series.id):
+            continue
+        series_processed += 1
+        try:
+            renamed, skipped, s_errors = _rename_series_on_disk(repo, cfg, series, naming_cfg)
+        except HTTPException as exc:
+            errors.append(f"{series.title}: {exc.detail}")
+            continue
+        total_renamed += renamed
+        total_skipped += skipped
+        if renamed > 0:
+            touched_types.add(series.media_type)
+        for err in s_errors:
+            errors.append(f"{series.title}: {err}")
+
+    if touched_types:
+        await _scan_komga_libraries_for_types(cfg, touched_types)
+
+    return LibraryRenameAllResponse(
+        series_processed=series_processed,
+        renamed=total_renamed,
+        skipped=total_skipped,
+        errors=errors,
+    )
 
 
 @router.get("/downloads", response_model=DownloadsResponse)
