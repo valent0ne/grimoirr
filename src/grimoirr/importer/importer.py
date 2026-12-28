@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from grimoirr.adapters.komga import KomgaClient
 from grimoirr.db import GrimoirrRepository
-from grimoirr.importer.renamer import FileRenamer
+from grimoirr.importer.renamer import FilenameSanitizer, FileRenamer
 from grimoirr.importer.validator import ArchiveValidator
 from grimoirr.models import (
     ArchiveFormat,
@@ -38,51 +38,6 @@ _IGNORED_DIRS = frozenset({"covers", "@eadir"})
 _CHUNK_SIZE = 1024 * 1024
 _DEFAULT_MAX_MEMBER_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB
 _DEFAULT_MAX_TOTAL_BYTES = 20 * 1024 * 1024 * 1024  # 20 GiB
-
-
-def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
-    return stat.S_ISLNK(info.external_attr >> 16)
-
-
-def _sanitize_name_fragment(raw: str) -> str:
-    cleaned = "".join(
-        ch if (ord(ch) >= 32 and ord(ch) != 127 and ch not in '/\\:') else "_" for ch in raw
-    )
-    return cleaned.strip(" ._")
-
-
-def _truncate_utf8_name(stem: str, suffix: str, max_bytes: int = 240) -> str:
-    suffix_bytes = suffix.encode("utf-8")
-    budget = max(1, max_bytes - len(suffix_bytes))
-    stem_bytes = stem.encode("utf-8")
-    if len(stem_bytes) <= budget:
-        return f"{stem}{suffix}"
-    trimmed = stem_bytes[:budget].decode("utf-8", errors="ignore").rstrip(" ._")
-    return f"{trimmed or 'file'}{suffix}"
-
-
-def _disambiguate_name(filename: str, parent_hint: str, seen: set[str]) -> str:
-    if filename.casefold() not in seen:
-        seen.add(filename.casefold())
-        return filename
-    p = PurePosixPath(filename)
-    suffix = p.suffix
-    stem = p.stem
-    hint = _sanitize_name_fragment(parent_hint)
-    if hint:
-        candidate = _truncate_utf8_name(f"{hint} - {stem}", suffix)
-        if candidate.casefold() not in seen:
-            seen.add(candidate.casefold())
-            return candidate
-    base_stem = f"{hint} - {stem}" if hint else stem
-    counter = 2
-    while True:
-        tag = f"_{counter}"
-        candidate = _truncate_utf8_name(base_stem, f"{tag}{suffix}")
-        if candidate.casefold() not in seen:
-            seen.add(candidate.casefold())
-            return candidate
-        counter += 1
 
 
 class ImportMode(StrEnum):
@@ -125,6 +80,7 @@ class ArchiveImporter:
         self._parser = parser or ReleaseParser()
         self._scorer = scorer or QualityScorer()
         self._renamer = renamer
+        self._sanitizer = renamer.sanitizer if renamer is not None else FilenameSanitizer()
         self._puid = puid
         self._pgid = pgid
         self._max_member_bytes = max_member_bytes
@@ -178,7 +134,9 @@ class ArchiveImporter:
             parent_hint = src_file.parent.name if src_file.parent != source else ""
             if src_file.suffix.lower() != ".zip":
                 planned_name = self._target_name(series, raw_name)
-                candidate_name = _disambiguate_name(planned_name, parent_hint, set(seen_dst_names))
+                candidate_name = self._sanitizer.disambiguate(
+                    planned_name, parent_hint, set(seen_dst_names)
+                )
                 candidate_dst = dest_dir / candidate_name
                 if src_file.resolve() == candidate_dst.resolve():
                     seen_dst_names.add(candidate_name.casefold())
@@ -210,12 +168,12 @@ class ArchiveImporter:
                     archive_format=result.archive_format,
                     fallback_name=f"{src_file.stem}{mapped_suffix}",
                 )
-                dst_name = _disambiguate_name(zip_target, parent_hint, seen_dst_names)
+                dst_name = self._sanitizer.disambiguate(zip_target, parent_hint, seen_dst_names)
             else:
                 planned_name = self._target_name(
                     series, raw_name, archive_format=result.archive_format
                 )
-                dst_name = _disambiguate_name(planned_name, parent_hint, seen_dst_names)
+                dst_name = self._sanitizer.disambiguate(planned_name, parent_hint, seen_dst_names)
             dst_file = dest_dir / dst_name
             if src_file.resolve() == dst_file.resolve():
                 report.skipped_files.append(dst_name)
@@ -304,7 +262,7 @@ class ArchiveImporter:
                 info
                 for info in zf.infolist()
                 if not info.is_dir()
-                and not _is_zip_symlink(info)
+                and not self.is_zip_symlink(info)
                 and PurePosixPath(info.filename.replace("\\", "/")).suffix.lower()
                 in _ARCHIVE_SUFFIXES
             ]
@@ -324,7 +282,7 @@ class ArchiveImporter:
                     member_path.parent.name if member_path.parent.name not in {"", "."} else ""
                 )
                 target_base = self._target_name(series, raw_filename)
-                filename = _disambiguate_name(target_base, parent_hint, seen)
+                filename = self._sanitizer.disambiguate(target_base, parent_hint, seen)
                 dst_file = dest_dir / filename
                 if not dst_file.resolve().is_relative_to(dest_dir.resolve()):
                     error_count += 1
@@ -493,14 +451,19 @@ class ArchiveImporter:
         return found
 
     @staticmethod
-    def _is_wrapper_zip(path: Path) -> bool:
+    def is_zip_symlink(info: zipfile.ZipInfo) -> bool:
+        """Return True if the zip entry represents a POSIX symlink."""
+        return stat.S_ISLNK(info.external_attr >> 16)
+
+    @classmethod
+    def _is_wrapper_zip(cls, path: Path) -> bool:
         if path.suffix.lower() != ".zip":
             return False
         try:
             with zipfile.ZipFile(path) as zf:
                 return any(
                     not info.is_dir()
-                    and not _is_zip_symlink(info)
+                    and not cls.is_zip_symlink(info)
                     and PurePosixPath(info.filename.replace("\\", "/")).suffix.lower()
                     in _ARCHIVE_SUFFIXES
                     for info in zf.infolist()

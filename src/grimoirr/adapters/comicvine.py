@@ -13,16 +13,6 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 
 
-def _scrub_secret(text: str, secret: str) -> str:
-    if not secret:
-        return text
-    out = text
-    for variant in (secret, quote_plus(secret), quote(secret, safe="")):
-        if variant:
-            out = out.replace(variant, "***")
-    return out
-
-
 class _ComicVineNotFoundError(RuntimeError):
     """Raised when ComicVine returns HTTP 404 or status_code=101 (object not found)."""
 
@@ -37,6 +27,17 @@ class ComicVineClient:
     ) -> None:
         self._api_key = api_key
         self._client = client
+
+    @staticmethod
+    def scrub_secret(text: str, secret: str) -> str:
+        """Redact raw and URL-encoded occurrences of an API key from error text."""
+        if not secret:
+            return text
+        out = text
+        for variant in (secret, quote_plus(secret), quote(secret, safe="")):
+            if variant:
+                out = out.replace(variant, "***")
+        return out
 
     async def _get_json(self, url: str, params: dict[str, str]) -> dict:
         headers = {"User-Agent": "grimoirr/0.1"}
@@ -62,7 +63,7 @@ class ComicVineClient:
         except httpx.HTTPError as exc:
             if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
                 raise _ComicVineNotFoundError("ComicVine object not found") from None
-            sanitized = _scrub_secret(str(exc), self._api_key)
+            sanitized = self.scrub_secret(str(exc), self._api_key)
             raise RuntimeError(f"ComicVine request failed: {sanitized}") from None
 
         status_code = data.get("status_code")

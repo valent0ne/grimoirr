@@ -123,7 +123,7 @@ def test_scheduler_wanted_search_grabs_best_and_marks_downloading(tmp_path: Path
 
 
 def test_resolve_under_blocks_traversal_and_symlinks(tmp_path: Path) -> None:
-    from grimoirr.scheduler import _resolve_under
+    from grimoirr.scheduler import AutomationScheduler
 
     base = tmp_path / "dl"
     base.mkdir()
@@ -134,15 +134,15 @@ def test_resolve_under_blocks_traversal_and_symlinks(tmp_path: Path) -> None:
     good = base / "ok.cbz"
     good.write_bytes(b"ok")
 
-    assert _resolve_under(base, str(outside), "secret.cbz") is None
-    assert _resolve_under(base, None, "../secret.cbz") is None
-    assert _resolve_under(base, str(base), ".") is None
-    assert _resolve_under(base, str(link), "link.cbz") is None
-    assert _resolve_under(base, str(good), "ok.cbz") == good
+    assert AutomationScheduler.resolve_under(base, str(outside), "secret.cbz") is None
+    assert AutomationScheduler.resolve_under(base, None, "../secret.cbz") is None
+    assert AutomationScheduler.resolve_under(base, str(base), ".") is None
+    assert AutomationScheduler.resolve_under(base, str(link), "link.cbz") is None
+    assert AutomationScheduler.resolve_under(base, str(good), "ok.cbz") == good
 
 
 def test_match_series_strict_and_watchdog_resets_downloading(tmp_path: Path) -> None:
-    from grimoirr.scheduler import _match_series_for_download
+    from grimoirr.scheduler import AutomationScheduler
 
     repo = _make_repo(tmp_path)
     die = repo.create_series(
@@ -154,8 +154,13 @@ def test_match_series_strict_and_watchdog_resets_downloading(tmp_path: Path) -> 
         )
     )
     series_list = [die]
-    assert _match_series_for_download("Die Hard Year One.cbz", series_list) is None
-    assert _match_series_for_download("DIE Vol. 1 (2020).cbz", series_list).id == die.id
+    assert (
+        AutomationScheduler.match_series_for_download("Die Hard Year One.cbz", series_list) is None
+    )
+    assert (
+        AutomationScheduler.match_series_for_download("DIE Vol. 1 (2020).cbz", series_list).id
+        == die.id
+    )
 
     # Missing volume 2 must still be grabbed even when volume 1 is already owned
     from grimoirr.models import ArchiveFormat, EditionTier, OwnedVolume

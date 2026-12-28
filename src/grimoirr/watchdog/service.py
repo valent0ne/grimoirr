@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from grimoirr.adapters.sabnzbd import SabnzbdClient
 from grimoirr.adapters.transmission import TransmissionClient
 from grimoirr.db import GrimoirrRepository
-from grimoirr.models import ReleaseProtocol
+from grimoirr.models import ReleaseProtocol, ensure_utc
 
 
 class WatchdogReport(BaseModel):
@@ -16,10 +16,6 @@ class WatchdogReport(BaseModel):
     blocklisted_nzbs: list[str] = Field(default_factory=list)
     removed_torrents: list[str] = Field(default_factory=list)
     needs_fallback: list[str] = Field(default_factory=list)
-
-
-def _ensure_utc(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
 class QueueWatchdog:
@@ -74,7 +70,7 @@ class QueueWatchdog:
         now: datetime | None = None,
     ) -> WatchdogReport:
         report = WatchdogReport()
-        current_time = _ensure_utc(now or datetime.now(UTC))
+        current_time = ensure_utc(now or datetime.now(UTC))
         torrents = await client.list_torrents()
         stale_torrents = []
         for torrent in torrents:
@@ -96,7 +92,7 @@ class QueueWatchdog:
                 added = datetime.fromtimestamp(torrent.added_date, tz=UTC)
             if added is None:
                 continue
-            age_minutes = (current_time - _ensure_utc(added)).total_seconds() / 60.0
+            age_minutes = (current_time - ensure_utc(added)).total_seconds() / 60.0
             if age_minutes < self._stalled_timeout_minutes:
                 continue
             stale_torrents.append(torrent)
