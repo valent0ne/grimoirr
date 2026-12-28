@@ -3,6 +3,7 @@
 import math
 import re
 from datetime import UTC, datetime
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 
@@ -271,7 +272,8 @@ class OwnedVolume(BaseModel):
     size_bytes: int = 0
 
 
-def _ensure_utc(value: datetime) -> datetime:
+def ensure_utc(value: datetime) -> datetime:
+    """Return value normalized to UTC timezone."""
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
@@ -292,7 +294,7 @@ class BlocklistEntry(BaseModel):
     @field_validator("created_at", mode="after")
     @classmethod
     def _normalize_created_at(cls, value: datetime) -> datetime:
-        return _ensure_utc(value)
+        return ensure_utc(value)
 
 
 class ImportHistoryEntry(BaseModel):
@@ -311,7 +313,7 @@ class ImportHistoryEntry(BaseModel):
     @field_validator("imported_at", mode="after")
     @classmethod
     def _normalize_imported_at(cls, value: datetime) -> datetime:
-        return _ensure_utc(value)
+        return ensure_utc(value)
 
 
 class SeriesCreate(BaseModel):
@@ -435,7 +437,7 @@ class SeriesResponse(BaseModel):
     @field_validator("created_at", "updated_at", mode="after")
     @classmethod
     def _normalize_timestamps(cls, value: datetime) -> datetime:
-        return _ensure_utc(value)
+        return ensure_utc(value)
 
 
 class VolumeDetailItem(BaseModel):
@@ -452,6 +454,17 @@ class SingleIssueDetailItem(BaseModel):
 
     issue_number: str | None = None
     file: OwnedVolume
+
+    def sort_key(self) -> tuple[int, Decimal, int, str]:
+        """Return a deterministic numeric-first sort key for issues/chapters."""
+        if self.issue_number is not None:
+            return (
+                0,
+                Decimal(self.issue_number),
+                1 if "." in self.issue_number else 0,
+                self.file.filename.lower(),
+            )
+        return (1, Decimal(0), 0, self.file.filename.lower())
 
 
 class SeriesDetailResponse(BaseModel):

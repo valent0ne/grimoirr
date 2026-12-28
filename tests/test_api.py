@@ -1414,13 +1414,14 @@ def test_bulk_monitor_and_bulk_delete_volumes(tmp_path: Path) -> None:
 
 
 def test_cjk_title_variants_and_folder_rename_cover_invalidation(tmp_path: Path) -> None:
-    from grimoirr.api.routes import _cover_missing_cache, _title_search_variants
+    from grimoirr.api.routes import cover_cache
+    from grimoirr.services import MetadataRefreshService
 
     # Combining diacritics stripped while CJK characters are preserved
-    assert "Nausicaa of the Valley of the Wind" in _title_search_variants(
+    assert "Nausicaa of the Valley of the Wind" in MetadataRefreshService.title_search_variants(
         "Nausicaä of the Valley of the Wind"
     )
-    cjk_variants = _title_search_variants("名探偵コナン 2024")
+    cjk_variants = MetadataRefreshService.title_search_variants("名探偵コナン 2024")
     assert cjk_variants[0] == "名探偵コナン 2024"
     assert "2024" not in cjk_variants
 
@@ -1441,9 +1442,9 @@ def test_cjk_title_variants_and_folder_rename_cover_invalidation(tmp_path: Path)
         ).json()
         sid = s["id"]
         assert client.get(f"/api/v1/series/{sid}/cover").status_code == 404
-        assert (str(settings.db_path), sid) in _cover_missing_cache
+        assert (str(settings.db_path), sid) in cover_cache.missing_cache
         client.patch(f"/api/v1/series/{sid}", json={"folder_name": "RenameMe New"})
-        assert (str(settings.db_path), sid) not in _cover_missing_cache
+        assert (str(settings.db_path), sid) not in cover_cache.missing_cache
 
 
 def test_singles_policy_scheduler_and_profile_update(tmp_path: Path) -> None:

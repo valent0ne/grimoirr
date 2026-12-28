@@ -61,29 +61,29 @@ DEFAULT_PROFILES: tuple[QualityProfile, ...] = (
 )
 
 
-def _row_to_profile(row: QualityProfileTable) -> QualityProfile:
-    raw_formats = json.loads(row.custom_formats_json)
-    return QualityProfile(
-        id=row.id,
-        name=row.name,
-        media_type=MediaType(row.media_type),
-        allow_singles=row.allow_singles,
-        singles_policy=SinglesPolicy(row.singles_policy),
-        upgrade_mode=UpgradeMode(row.upgrade_mode),
-        preferred_language=row.preferred_language,
-        min_seeders=row.min_seeders,
-        usenet_bonus=row.usenet_bonus,
-        digital_bonus=row.digital_bonus,
-        min_size_bytes=row.min_size_bytes,
-        custom_formats=[CustomFormatRule.model_validate(item) for item in raw_formats],
-    )
-
-
 class GrimoirrRepository:
     """Cohesive CRUD repository wrapping a SQLAlchemy sessionmaker."""
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._session_factory = session_factory
+
+    @staticmethod
+    def _row_to_profile(row: QualityProfileTable) -> QualityProfile:
+        raw_formats = json.loads(row.custom_formats_json)
+        return QualityProfile(
+            id=row.id,
+            name=row.name,
+            media_type=MediaType(row.media_type),
+            allow_singles=row.allow_singles,
+            singles_policy=SinglesPolicy(row.singles_policy),
+            upgrade_mode=UpgradeMode(row.upgrade_mode),
+            preferred_language=row.preferred_language,
+            min_seeders=row.min_seeders,
+            usenet_bonus=row.usenet_bonus,
+            digital_bonus=row.digital_bonus,
+            min_size_bytes=row.min_size_bytes,
+            custom_formats=[CustomFormatRule.model_validate(item) for item in raw_formats],
+        )
 
     def seed_default_profiles(self) -> None:
         """Ensure default comics and manga quality profiles exist."""
@@ -117,12 +117,12 @@ class GrimoirrRepository:
             rows = session.scalars(
                 select(QualityProfileTable).order_by(QualityProfileTable.id)
             ).all()
-            return [_row_to_profile(row) for row in rows]
+            return [self._row_to_profile(row) for row in rows]
 
     def get_profile(self, profile_id: str) -> QualityProfile | None:
         with self._session_factory() as session:
             row = session.get(QualityProfileTable, profile_id)
-            return _row_to_profile(row) if row is not None else None
+            return self._row_to_profile(row) if row is not None else None
 
     def create_profile(self, profile: QualityProfile) -> QualityProfile:
         """Insert a new quality profile, raising IntegrityError if the id already exists."""
@@ -145,7 +145,7 @@ class GrimoirrRepository:
             session.add(row)
             session.commit()
             session.refresh(row)
-            return _row_to_profile(row)
+            return self._row_to_profile(row)
 
     def upsert_profile(self, profile: QualityProfile) -> QualityProfile:
         formats_json = json.dumps([rule.model_dump() for rule in profile.custom_formats])
@@ -187,7 +187,7 @@ class GrimoirrRepository:
             session.commit()
             row = session.get(QualityProfileTable, profile.id)
             assert row is not None
-            return _row_to_profile(row)
+            return self._row_to_profile(row)
 
     def delete_profile(self, profile_id: str) -> tuple[bool, str | None]:
         """Delete a custom profile if unused. Returns (deleted, error_reason)."""

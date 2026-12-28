@@ -6,15 +6,6 @@ import logging
 import os
 import shutil
 import socket
-import stat
-import tempfile
-import time
-import unicodedata
-import zipfile
-import zlib
-from collections import deque
-from contextlib import suppress
-from decimal import Decimal
 from pathlib import Path as StdPath
 from urllib.parse import urlparse
 
@@ -42,14 +33,17 @@ from grimoirr.config import (
     GrimoirrSettings,
 )
 from grimoirr.db import GrimoirrRepository
-from grimoirr.importer.importer import _disambiguate_name
 from grimoirr.importer.renamer import (
     SUPPORTED_TOKENS,
     ColonReplacement,
     FileRenamer,
+    LibraryRenameAllResponse,
+    LibraryRenamer,
     NamingConfig,
     NamingPreviewItem,
     NamingTokenInfo,
+    SeriesRenamePreviewResponse,
+    SeriesRenameResponse,
     validate_template,
 )
 from grimoirr.models import (
@@ -73,17 +67,22 @@ from grimoirr.models import (
     SinglesPolicy,
     VolumeDetailItem,
     VolumeMonitorUpdate,
-    format_volume_label,
 )
 from grimoirr.notifications import TelegramNotifier
 from grimoirr.scheduler import (
     AutomationScheduler,
     JobStatus,
     SchedulerStatus,
-    _match_series_for_download,
-    _matches_komga_library,
 )
 from grimoirr.scoring import QualityScorer
+from grimoirr.services import (
+    CoverCacheService,
+    MetadataRefreshService,
+    PathStatus,
+    PathStatusCache,
+    VolumeFileManager,
+)
+from grimoirr.services.metadata import MetadataProviderUnavailableError
 from grimoirr.sync.anilist_sync import AniListSyncResult, AniListSyncService
 from grimoirr.sync.komga_sync import KomgaSyncService
 
@@ -91,97 +90,28 @@ router = APIRouter(prefix="/api/v1")
 logger = logging.getLogger(__name__)
 _scorer = QualityScorer()
 _ARCHIVE_SUFFIXES = frozenset({".cbz", ".cbr", ".pdf"})
-_IMAGE_MEDIA_TYPES = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".webp": "image/webp",
-}
-_MAX_COVER_BYTES = 10 * 1024 * 1024
 _IGNORED_LIBRARY_DIRS = frozenset({"covers", "@eadir", "kfx"})
-_PATH_STATUS_TTL_SECONDS = 600.0
-_COVER_MISSING_TTL_SECONDS = 600.0
-_path_status_cache: dict[tuple[str, ...], tuple[float, list["PathStatus"]]] = {}
-_cover_missing_cache: dict[tuple[str, int], float] = {}
+
+cover_cache = CoverCacheService()
+path_cache = PathStatusCache()
+metadata_service = MetadataRefreshService()
+volume_files = VolumeFileManager()
 
 
-def _cover_cache_dir(cfg: GrimoirrSettings) -> StdPath:
-    return cfg.db_path.parent / "covers"
+class AppContext:
+    """Typed accessors for FastAPI application state dependencies."""
 
+    @staticmethod
+    def repo(request: Request) -> GrimoirrRepository:
+        return request.app.state.repo
 
-def _invalidate_cover_cache(cfg: GrimoirrSettings, series_id: int) -> None:
-    db_key = str(cfg.db_path)
-    _cover_missing_cache.pop((db_key, series_id), None)
-    cache_dir = _cover_cache_dir(cfg)
-    if cache_dir.is_dir():
-        for ext in _IMAGE_MEDIA_TYPES:
-            p = cache_dir / f"{series_id}{ext}"
-            with suppress(OSError):
-                p.unlink(missing_ok=True)
+    @staticmethod
+    def settings(request: Request) -> GrimoirrSettings:
+        return request.app.state.settings
 
-
-def _invalidate_path_cache() -> None:
-    _path_status_cache.clear()
-
-
-def _get_cached_paths(cfg: GrimoirrSettings, *, refresh: bool = False) -> list["PathStatus"]:
-    key = (
-        str(cfg.db_path),
-        str(cfg.comics_root),
-        str(cfg.manga_root),
-        str(cfg.sabnzbd_download_dir),
-        str(cfg.transmission_download_dir),
-    )
-    now = time.monotonic()
-    if not refresh and key in _path_status_cache:
-        ts, cached = _path_status_cache[key]
-        if (now - ts) < _PATH_STATUS_TTL_SECONDS:
-            return cached
-    paths = [
-        PathStatus(name="db_path", path=str(cfg.db_path), exists=cfg.db_path.exists()),
-        PathStatus(
-            name="comics_root",
-            path=str(cfg.comics_root),
-            exists=cfg.comics_root.is_dir(),
-        ),
-        PathStatus(
-            name="manga_root",
-            path=str(cfg.manga_root),
-            exists=cfg.manga_root.is_dir(),
-        ),
-        PathStatus(
-            name="sabnzbd_download_dir",
-            path=str(cfg.sabnzbd_download_dir),
-            exists=cfg.sabnzbd_download_dir.is_dir(),
-        ),
-        PathStatus(
-            name="transmission_download_dir",
-            path=str(cfg.transmission_download_dir),
-            exists=cfg.transmission_download_dir.is_dir(),
-        ),
-    ]
-    _path_status_cache[key] = (now, paths)
-    return paths
-
-
-def _title_search_variants(title: str) -> list[str]:
-    variants: list[str] = []
-
-    def _add(val: str) -> None:
-        cleaned = " ".join(val.split()).strip()
-        if cleaned and cleaned not in variants and len(variants) < 4:
-            variants.append(cleaned)
-
-    _add(title)
-    diacritic_stripped = "".join(
-        ch for ch in unicodedata.normalize("NFKD", title) if unicodedata.category(ch) != "Mn"
-    )
-    _add(diacritic_stripped)
-    if " - " in diacritic_stripped:
-        _add(diacritic_stripped.replace(" - ", ": "))
-        _add(diacritic_stripped.replace(" - ", " "))
-        _add(diacritic_stripped.split(" - ", 1)[0])
-    return variants
+    @staticmethod
+    def scheduler(request: Request) -> AutomationScheduler:
+        return request.app.state.scheduler
 
 
 class ScoringPreviewRequest(BaseModel):
@@ -196,12 +126,6 @@ class SchedulerJobUpdate(BaseModel):
 
 class SchedulerSettingsUpdate(BaseModel):
     remove_completed_torrents: bool
-
-
-class PathStatus(BaseModel):
-    name: str
-    path: str
-    exists: bool
 
 
 class SystemStatusResponse(BaseModel):
@@ -237,6 +161,35 @@ class SystemConfigResponse(BaseModel):
     has_comicvine_api_key: bool = False
     has_telegram_bot_token: bool = False
 
+    @classmethod
+    def from_settings(cls, cfg: GrimoirrSettings) -> "SystemConfigResponse":
+        return cls(
+            prowlarr_url=cfg.prowlarr_url,
+            sabnzbd_url=cfg.sabnzbd_url,
+            sabnzbd_verify_ssl=cfg.sabnzbd_verify_ssl,
+            transmission_url=cfg.transmission_url,
+            transmission_username=cfg.transmission_username,
+            komga_url=cfg.komga_url,
+            telegram_chat_id=cfg.telegram_chat_id,
+            comics_root=str(cfg.comics_root),
+            manga_root=str(cfg.manga_root),
+            sabnzbd_download_dir=str(cfg.sabnzbd_download_dir),
+            transmission_download_dir=str(cfg.transmission_download_dir),
+            sabnzbd_category=cfg.sabnzbd_category,
+            transmission_labels=cfg.transmission_labels,
+            rename_enabled=cfg.rename_enabled,
+            rename_volume_format=cfg.rename_volume_format,
+            rename_single_format=cfg.rename_single_format,
+            rename_colon_replacement=cfg.rename_colon_replacement,
+            has_prowlarr_api_key=bool(cfg.prowlarr_api_key),
+            has_sabnzbd_api_key=bool(cfg.sabnzbd_api_key),
+            has_transmission_password=bool(cfg.transmission_password),
+            has_komga_api_key=bool(cfg.komga_api_key),
+            has_anilist_token=bool(cfg.anilist_token),
+            has_comicvine_api_key=bool(cfg.comicvine_api_key),
+            has_telegram_bot_token=bool(cfg.telegram_bot_token),
+        )
+
 
 _BLOCKED_SYSTEM_ROOTS = frozenset({
     "/", "/etc", "/proc", "/sys", "/dev", "/usr", "/bin", "/sbin", "/boot", "/var", "/lib", "/root",
@@ -249,31 +202,20 @@ _URL_SECRET_PAIRS: tuple[tuple[str, str, str], ...] = (
 )
 
 
-def _url_origin(raw: str | None) -> tuple[str, str, int | None] | None:
-    if not raw:
-        return None
-    parsed = urlparse(raw)
-    if not parsed.hostname:
-        return None
-    try:
-        port = parsed.port
-    except ValueError:
-        return None
-    default_port = 443 if parsed.scheme == "https" else 80
-    return (parsed.scheme.lower(), parsed.hostname.lower(), port or default_port)
-
-
-def _is_valid_cover_magic(data: bytes, ext: str) -> bool:
-    if ext in {".jpg", ".jpeg"}:
-        return data.startswith(b"\xff\xd8\xff")
-    if ext == ".png":
-        return data.startswith(b"\x89PNG\r\n\x1a\n")
-    if ext == ".webp":
-        return len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP"
-    return False
-
-
 class SystemConfigUpdate(BaseModel):
+    @staticmethod
+    def url_origin(raw: str | None) -> tuple[str, str, int | None] | None:
+        if not raw:
+            return None
+        parsed = urlparse(raw)
+        if not parsed.hostname:
+            return None
+        try:
+            port = parsed.port
+        except ValueError:
+            return None
+        default_port = 443 if parsed.scheme == "https" else 80
+        return (parsed.scheme.lower(), parsed.hostname.lower(), port or default_port)
     prowlarr_url: str | None = None
     prowlarr_api_key: str | None = None
     sabnzbd_url: str | None = None
@@ -371,35 +313,6 @@ class SystemConfigUpdate(BaseModel):
         return norm
 
 
-def _build_system_config_response(cfg: GrimoirrSettings) -> SystemConfigResponse:
-    return SystemConfigResponse(
-        prowlarr_url=cfg.prowlarr_url,
-        sabnzbd_url=cfg.sabnzbd_url,
-        sabnzbd_verify_ssl=cfg.sabnzbd_verify_ssl,
-        transmission_url=cfg.transmission_url,
-        transmission_username=cfg.transmission_username,
-        komga_url=cfg.komga_url,
-        telegram_chat_id=cfg.telegram_chat_id,
-        comics_root=str(cfg.comics_root),
-        manga_root=str(cfg.manga_root),
-        sabnzbd_download_dir=str(cfg.sabnzbd_download_dir),
-        transmission_download_dir=str(cfg.transmission_download_dir),
-        sabnzbd_category=cfg.sabnzbd_category,
-        transmission_labels=cfg.transmission_labels,
-        rename_enabled=cfg.rename_enabled,
-        rename_volume_format=cfg.rename_volume_format,
-        rename_single_format=cfg.rename_single_format,
-        rename_colon_replacement=cfg.rename_colon_replacement,
-        has_prowlarr_api_key=bool(cfg.prowlarr_api_key),
-        has_sabnzbd_api_key=bool(cfg.sabnzbd_api_key),
-        has_transmission_password=bool(cfg.transmission_password),
-        has_komga_api_key=bool(cfg.komga_api_key),
-        has_anilist_token=bool(cfg.anilist_token),
-        has_comicvine_api_key=bool(cfg.comicvine_api_key),
-        has_telegram_bot_token=bool(cfg.telegram_bot_token),
-    )
-
-
 class DownloadQueueItem(BaseModel):
     client: str
     id: str
@@ -474,26 +387,14 @@ class ScanResponse(BaseModel):
     total_volumes_owned: int
 
 
-def _repo(request: Request) -> GrimoirrRepository:
-    return request.app.state.repo
-
-
-def _settings(request: Request) -> GrimoirrSettings:
-    return request.app.state.settings
-
-
-def _scheduler(request: Request) -> AutomationScheduler:
-    return request.app.state.scheduler
-
-
 @router.get("/profiles", response_model=list[QualityProfile])
 def list_profiles(request: Request) -> list[QualityProfile]:
-    return _repo(request).list_profiles()
+    return AppContext.repo(request).list_profiles()
 
 
 @router.post("/profiles", response_model=QualityProfile, status_code=status.HTTP_201_CREATED)
 def create_profile(request: Request, payload: QualityProfile) -> QualityProfile:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     try:
         return repo.create_profile(payload)
     except IntegrityError:
@@ -505,7 +406,7 @@ def create_profile(request: Request, payload: QualityProfile) -> QualityProfile:
 
 @router.put("/profiles/{profile_id}", response_model=QualityProfile)
 def update_profile(request: Request, profile_id: str, payload: ProfileUpdate) -> QualityProfile:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     existing = repo.get_profile(profile_id)
     if existing is None:
         raise HTTPException(
@@ -531,7 +432,7 @@ def update_profile(request: Request, profile_id: str, payload: ProfileUpdate) ->
 
 @router.delete("/profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_profile(request: Request, profile_id: str) -> None:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     if repo.get_profile(profile_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -557,7 +458,7 @@ async def search_metadata(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="query must not be blank.",
         )
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     try:
         if media_type == MediaType.MANGA:
             token = cfg.anilist_token.get_secret_value() if cfg.anilist_token else None
@@ -590,215 +491,7 @@ async def search_metadata(
 
 @router.get("/series", response_model=list[SeriesResponse])
 def list_series(request: Request, media_type: MediaType | None = None) -> list[SeriesResponse]:
-    return _repo(request).list_series(media_type=media_type)
-
-
-async def _fetch_metadata_matches(
-    cfg: GrimoirrSettings,
-    series: SeriesResponse,
-    *,
-    client: httpx.AsyncClient | None = None,
-) -> list[MetadataMatch]:
-    if series.media_type == MediaType.MANGA:
-        token = cfg.anilist_token.get_secret_value() if cfg.anilist_token else None
-        al = AniListClient(access_token=token, client=client)
-        if series.external_id and series.external_id.isdigit():
-            direct = await al.get_manga_by_id(int(series.external_id))
-            if direct is not None:
-                return [direct]
-        for query in _title_search_variants(series.title):
-            matches = await al.search_manga(query)
-            if matches:
-                return matches
-        return []
-    if not cfg.comicvine_api_key:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="ComicVine API key is not configured.",
-        )
-    cv = ComicVineClient(cfg.comicvine_api_key.get_secret_value(), client=client)
-    if series.external_id and series.external_id.isdigit():
-        direct = await cv.get_volume_by_id(series.external_id)
-        if direct is not None:
-            return [direct]
-    for query in _title_search_variants(series.title):
-        matches = await cv.search_volumes(query)
-        if matches:
-            return matches
-    return []
-
-
-def _apply_metadata_match(
-    repo: GrimoirrRepository, series_id: int, matches: list[MetadataMatch]
-) -> SeriesResponse:
-    series = repo.get_series(series_id)
-    if series is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Series not found: {series_id}",
-        )
-    if not matches:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No metadata match found for '{series.title}'.",
-        )
-    if series.external_id:
-        chosen = next((m for m in matches if m.external_id == series.external_id), None)
-        if chosen is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Linked metadata ID '{series.external_id}' not found in search results.",
-            )
-    else:
-        chosen = matches[0]
-    patch_data: dict[str, object] = {}
-    for key, val in (
-        ("synopsis", chosen.synopsis),
-        ("authors", chosen.authors),
-        ("publisher", chosen.publisher),
-        ("start_year", chosen.start_year or chosen.year),
-        ("end_year", chosen.end_year),
-        ("publication_status", chosen.publication_status or chosen.status),
-        ("genres", chosen.genres),
-    ):
-        if val is not None:
-            patch_data[key] = val
-    if not series.external_provider:
-        patch_data["external_provider"] = chosen.provider
-    if not series.external_id:
-        patch_data["external_id"] = chosen.external_id
-    if not series.cover_url and chosen.cover_url:
-        patch_data["cover_url"] = chosen.cover_url
-    if series.total_volumes is None and chosen.volume_count:
-        patch_data["total_volumes"] = chosen.volume_count
-    updated = repo.update_series(series.id, SeriesUpdate.model_validate(patch_data))
-    if updated is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Series not found: {series.id}",
-        )
-    return updated
-
-
-async def _refresh_series_metadata_once(
-    repo: GrimoirrRepository,
-    cfg: GrimoirrSettings,
-    series: SeriesResponse,
-    *,
-    client: httpx.AsyncClient | None = None,
-    retry_on_rate_limit: bool = True,
-) -> tuple[SeriesResponse | None, bool]:
-    """Return (updated_series, was_rate_limited)."""
-    if series.media_type == MediaType.COMICS and not cfg.comicvine_api_key:
-        return None, False
-    attempts = 2 if retry_on_rate_limit else 1
-    for attempt in range(attempts):
-        try:
-            matches = await _fetch_metadata_matches(cfg, series, client=client)
-            return _apply_metadata_match(repo, series.id, matches), False
-        except MetadataRateLimitError as exc:
-            if retry_on_rate_limit and attempt == 0:
-                logger.warning(
-                    "Metadata rate limit for '%s' (id=%d); sleeping %.1fs before retry",
-                    series.title,
-                    series.id,
-                    exc.retry_after,
-                )
-                await asyncio.sleep(exc.retry_after)
-                continue
-            logger.warning(
-                "Metadata refresh rate-limited for '%s' (id=%d): %s",
-                series.title,
-                series.id,
-                exc,
-            )
-            return None, True
-        except HTTPException as exc:
-            logger.warning(
-                "Metadata refresh skipped for '%s' (id=%d): %s",
-                series.title,
-                series.id,
-                exc.detail,
-            )
-            return None, False
-        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
-            logger.warning(
-                "Metadata refresh failed for '%s' (id=%d): %s",
-                series.title,
-                series.id,
-                exc,
-            )
-            return None, False
-    return None, False
-
-
-def _enqueue_metadata_refresh(
-    app_state, repo: GrimoirrRepository, cfg: GrimoirrSettings, ids: list[int]
-) -> int:
-    queue: deque[int] | None = getattr(app_state, "metadata_refresh_queue", None)
-    queued_set: set[int] | None = getattr(app_state, "metadata_refresh_queued", None)
-    if queue is None or queued_set is None:
-        queue = deque()
-        queued_set = set()
-        app_state.metadata_refresh_queue = queue
-        app_state.metadata_refresh_queued = queued_set
-    added = 0
-    for sid in ids:
-        if sid not in queued_set:
-            queue.append(sid)
-            queued_set.add(sid)
-            added += 1
-    existing_task = getattr(app_state, "metadata_refresh_task", None)
-    if (added > 0 or queue) and (existing_task is None or existing_task.done()):
-        app_state.metadata_refresh_task = asyncio.create_task(
-            _drain_metadata_refresh_queue(app_state, repo, cfg)
-        )
-    return added
-
-
-async def _drain_metadata_refresh_queue(
-    app_state, repo: GrimoirrRepository, cfg: GrimoirrSettings
-) -> None:
-    queue: deque[int] = app_state.metadata_refresh_queue
-    queued_set: set[int] = app_state.metadata_refresh_queued
-    refreshed = 0
-    failed = 0
-    skipped = 0
-    delay = max(0.0, float(cfg.metadata_refresh_delay_seconds))
-    async with httpx.AsyncClient(timeout=20.0) as shared_http:
-        while queue:
-            sid = queue.popleft()
-            queued_set.discard(sid)
-            try:
-                series = repo.get_series(sid)
-                if series is None:
-                    skipped += 1
-                    continue
-                if series.media_type == MediaType.COMICS and not cfg.comicvine_api_key:
-                    skipped += 1
-                    continue
-                updated, was_rate_limited = await _refresh_series_metadata_once(
-                    repo, cfg, series, client=shared_http
-                )
-                if updated is not None:
-                    refreshed += 1
-                else:
-                    failed += 1
-                if was_rate_limited and queue:
-                    logger.warning("Metadata refresh queue backing off 60s after rate limit")
-                    await asyncio.sleep(60.0)
-                    continue
-            except Exception:
-                failed += 1
-                logger.exception("Unexpected error refreshing metadata for series id=%d", sid)
-            if queue and delay > 0:
-                await asyncio.sleep(delay)
-    logger.info(
-        "Metadata refresh queue finished: refreshed=%d failed=%d skipped=%d",
-        refreshed,
-        failed,
-        skipped,
-    )
+    return AppContext.repo(request).list_series(media_type=media_type)
 
 
 @router.post("/metadata/refresh-all")
@@ -806,8 +499,8 @@ async def refresh_all_metadata(
     request: Request,
     only_missing: bool = Query(default=False),
 ) -> dict[str, int | bool]:
-    repo = _repo(request)
-    cfg = _settings(request)
+    repo = AppContext.repo(request)
+    cfg = AppContext.settings(request)
     target_ids = [
         s.id
         for s in repo.list_series()
@@ -816,13 +509,13 @@ async def refresh_all_metadata(
     ]
     existing_task = getattr(request.app.state, "metadata_refresh_task", None)
     was_running = existing_task is not None and not existing_task.done()
-    queued = _enqueue_metadata_refresh(request.app.state, repo, cfg, target_ids)
+    queued = metadata_service.enqueue(request.app.state, repo, cfg, target_ids)
     return {"queued": queued, "already_running": was_running}
 
 
 @router.post("/series", response_model=SeriesResponse, status_code=status.HTTP_201_CREATED)
 async def create_series(request: Request, payload: SeriesCreate) -> SeriesResponse:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     profile = repo.get_profile(payload.profile_id)
     if profile is None:
         raise HTTPException(
@@ -844,7 +537,7 @@ async def create_series(request: Request, payload: SeriesCreate) -> SeriesRespon
             status_code=status.HTTP_409_CONFLICT,
             detail="A series with that folder already exists for this media type.",
         ) from None
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     if (
         cfg.auto_refresh_metadata
         and not created.external_id
@@ -852,19 +545,19 @@ async def create_series(request: Request, payload: SeriesCreate) -> SeriesRespon
         and not created.authors
         and not created.publisher
     ):
-        updated, rate_limited = await _refresh_series_metadata_once(
+        updated, rate_limited = await metadata_service.refresh_once(
             repo, cfg, created, retry_on_rate_limit=False
         )
         if updated is not None:
             return updated
         if rate_limited:
-            _enqueue_metadata_refresh(request.app.state, repo, cfg, [created.id])
+            metadata_service.enqueue(request.app.state, repo, cfg, [created.id])
     return created
 
 
 @router.patch("/series/{series_id}", response_model=SeriesResponse)
 def update_series(request: Request, series_id: int, payload: SeriesUpdate) -> SeriesResponse:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     existing = repo.get_series(series_id)
     if existing is None:
         raise HTTPException(
@@ -899,7 +592,7 @@ def update_series(request: Request, series_id: int, payload: SeriesUpdate) -> Se
             detail=f"Series not found: {series_id}",
         )
     if payload.folder_name is not None and updated.folder_name != existing.folder_name:
-        _invalidate_cover_cache(_settings(request), series_id)
+        cover_cache.invalidate(AppContext.settings(request), series_id)
     return updated
 
 
@@ -909,14 +602,14 @@ def delete_series(
     series_id: int,
     delete_files: bool = Query(default=False),
 ) -> None:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     series = repo.get_series(series_id)
     if series is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     if delete_files:
         media_root = (
             cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
@@ -947,18 +640,18 @@ def delete_series(
                     detail=f"Failed to delete series folder: {exc}",
                 ) from None
     repo.delete_series(series_id)
-    _invalidate_cover_cache(cfg, series_id)
+    cover_cache.invalidate(cfg, series_id)
 
 
 @router.post("/series/{series_id}/scan", response_model=ScanResponse)
 def scan_series(request: Request, series_id: int) -> ScanResponse:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     if repo.get_series(series_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     scanner = KomgaSyncService(repo, cfg.comics_root, cfg.manga_root)
     try:
         result = scanner.scan_series(series_id)
@@ -972,7 +665,7 @@ def scan_series(request: Request, series_id: int) -> ScanResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Media folder inaccessible: {exc}",
         ) from None
-    _invalidate_cover_cache(cfg, series_id)
+    cover_cache.invalidate(cfg, series_id)
     owned = repo.list_owned_volumes(series_id)
     return ScanResponse(
         series_id=series_id,
@@ -988,7 +681,7 @@ async def search_series(
     series_id: int,
     volume: int | None = Query(default=None, ge=1, le=2000),
 ) -> list[ScoredRelease]:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     series = repo.get_series(series_id)
     if series is None:
         raise HTTPException(
@@ -1001,7 +694,7 @@ async def search_series(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Unknown quality profile: {series.profile_id}",
         )
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     if not cfg.prowlarr_url or not cfg.prowlarr_api_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -1047,13 +740,13 @@ async def search_series(
 
 @router.post("/series/{series_id}/grab")
 async def grab_release(request: Request, series_id: int, payload: GrabRequest) -> dict[str, str]:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     if repo.get_series(series_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     if not cfg.prowlarr_url or not cfg.prowlarr_api_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -1080,20 +773,20 @@ async def grab_release(request: Request, series_id: int, payload: GrabRequest) -
             detail=f"Prowlarr grab failed: {exc}",
         ) from None
     repo.update_series_status(series_id, SeriesStatus.DOWNLOADING)
-    _scheduler(request).notify_download_started()
+    AppContext.scheduler(request).notify_download_started()
     return {"status": "grabbed"}
 
 
 @router.post("/sync/anilist", response_model=AniListSyncResult)
 async def sync_anilist(request: Request, payload: AniListSyncRequest) -> AniListSyncResult:
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     if not cfg.anilist_token:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AniList token is not configured.",
         )
     client = AniListClient(access_token=cfg.anilist_token.get_secret_value())
-    service = AniListSyncService(_repo(request), client)
+    service = AniListSyncService(AppContext.repo(request), client)
     try:
         return await service.sync_user(user_id=payload.user_id)
     except MetadataRateLimitError as exc:
@@ -1116,7 +809,7 @@ async def sync_anilist(request: Request, payload: AniListSyncRequest) -> AniList
 
 @router.get("/scheduler/status", response_model=SchedulerStatus)
 def scheduler_status(request: Request) -> SchedulerStatus:
-    return _scheduler(request).status()
+    return AppContext.scheduler(request).status()
 
 
 @router.patch("/scheduler/jobs/{job}", response_model=JobStatus)
@@ -1128,14 +821,14 @@ def update_scheduler_job(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unknown scheduler job: {job}",
         )
-    return _scheduler(request).set_job_enabled(job, payload.enabled)
+    return AppContext.scheduler(request).set_job_enabled(job, payload.enabled)
 
 
 @router.patch("/scheduler/settings", response_model=SchedulerStatus)
 def update_scheduler_settings(
     request: Request, payload: SchedulerSettingsUpdate
 ) -> SchedulerStatus:
-    sched = _scheduler(request)
+    sched = AppContext.scheduler(request)
     sched.set_remove_completed_torrents(payload.remove_completed_torrents)
     return sched.status()
 
@@ -1148,7 +841,7 @@ async def run_scheduler_job(request: Request, job: str) -> dict[str, object]:
             detail=f"Unknown scheduler job: {job}",
         )
     try:
-        return await _scheduler(request).run_job(job)
+        return await AppContext.scheduler(request).run_job(job)
     except (httpx.HTTPError, RuntimeError, ValueError, OSError) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -1161,7 +854,7 @@ def system_status(
     request: Request,
     refresh_paths: bool = Query(default=False),
 ) -> SystemStatusResponse:
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     return SystemStatusResponse(
         version=__version__,
         integrations={
@@ -1173,22 +866,22 @@ def system_status(
             "comicvine": bool(cfg.comicvine_api_key),
             "telegram": bool(cfg.telegram_bot_token and cfg.telegram_chat_id),
         },
-        paths=_get_cached_paths(cfg, refresh=refresh_paths),
-        scheduler=_scheduler(request).status(),
+        paths=path_cache.get(cfg, refresh=refresh_paths),
+        scheduler=AppContext.scheduler(request).status(),
     )
 
 
 @router.get("/system/config", response_model=SystemConfigResponse)
 def get_system_config(request: Request) -> SystemConfigResponse:
-    return _build_system_config_response(_settings(request))
+    return SystemConfigResponse.from_settings(AppContext.settings(request))
 
 
 @router.patch("/system/config", response_model=SystemConfigResponse)
 def update_system_config(
     request: Request, payload: SystemConfigUpdate
 ) -> SystemConfigResponse:
-    cfg = _settings(request)
-    repo = _repo(request)
+    cfg = AppContext.settings(request)
+    repo = AppContext.repo(request)
     sent = payload.model_fields_set
 
     # Prevent silent secret exfiltration if an integration URL origin changes without new secret
@@ -1196,8 +889,8 @@ def update_system_config(
         if url_field not in sent:
             continue
         new_url = getattr(payload, url_field)
-        new_origin = _url_origin(new_url)
-        old_origin = _url_origin(getattr(cfg, url_field))
+        new_origin = SystemConfigUpdate.url_origin(new_url)
+        old_origin = SystemConfigUpdate.url_origin(getattr(cfg, url_field))
         has_existing_secret = bool(getattr(cfg, secret_field))
         new_secret = getattr(payload, secret_field) if secret_field in sent else None
         has_new_secret = isinstance(new_secret, str) and bool(new_secret.strip())
@@ -1269,201 +962,15 @@ def update_system_config(
     repo.set_settings_bulk(to_persist)
     for field, value in updates:
         setattr(cfg, field, value)
-    _invalidate_path_cache()
+    path_cache.invalidate()
 
-    return _build_system_config_response(cfg)
+    return SystemConfigResponse.from_settings(cfg)
 
 
 class NamingPreviewResponse(BaseModel):
     valid: bool = True
     previews: list[NamingPreviewItem] = Field(default_factory=list)
     tokens: list[NamingTokenInfo] = Field(default_factory=list)
-
-
-class SeriesRenamePreviewItem(BaseModel):
-    volume_id: int
-    current_filename: str
-    new_filename: str
-    changed: bool
-
-
-class SeriesRenamePreviewResponse(BaseModel):
-    series_id: int
-    rename_enabled: bool
-    items: list[SeriesRenamePreviewItem] = Field(default_factory=list)
-
-
-class SeriesRenameResponse(BaseModel):
-    series_id: int
-    renamed: int
-    skipped: int
-    errors: list[str] = Field(default_factory=list)
-
-
-class LibraryRenameAllResponse(BaseModel):
-    series_processed: int
-    renamed: int
-    skipped: int
-    errors: list[str] = Field(default_factory=list)
-
-
-def _plan_series_renames(
-    series: SeriesResponse,
-    volumes: list[OwnedVolume],
-    naming_cfg: NamingConfig,
-    *,
-    existing_disk_names: set[str] | None = None,
-) -> list[SeriesRenamePreviewItem]:
-    renamer = FileRenamer(naming_cfg, parser=_scorer._parser)
-    tracked_casefold = {v.filename.casefold() for v in volumes}
-    seen: set[str] = set()
-    if existing_disk_names:
-        for name in existing_disk_names:
-            cf = name.casefold()
-            if cf not in tracked_casefold:
-                seen.add(cf)
-    planned_raw: list[tuple[OwnedVolume, str]] = []
-    for vol in sorted(volumes, key=lambda v: v.filename.casefold()):
-        target = renamer.build_filename(
-            series,
-            vol.filename,
-            archive_format=vol.archive_format,
-        )
-        planned_raw.append((vol, target))
-        if target == vol.filename:
-            seen.add(vol.filename.casefold())
-    items: list[SeriesRenamePreviewItem] = []
-    for vol, target in planned_raw:
-        assert vol.id is not None
-        if target == vol.filename:
-            final_name = vol.filename
-        else:
-            final_name = _disambiguate_name(target, "", seen)
-        items.append(
-            SeriesRenamePreviewItem(
-                volume_id=vol.id,
-                current_filename=vol.filename,
-                new_filename=final_name,
-                changed=final_name != vol.filename,
-            )
-        )
-    return items
-
-
-def _rename_series_on_disk(
-    repo: GrimoirrRepository,
-    cfg: GrimoirrSettings,
-    series: SeriesResponse,
-    naming_cfg: NamingConfig,
-) -> tuple[int, int, list[str]]:
-    if not naming_cfg.enabled:
-        return 0, 0, []
-    volumes = repo.list_owned_volumes(series.id)
-    if not volumes:
-        return 0, 0, []
-
-    media_root = (
-        cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
-    ).resolve()
-    series_path = media_root / series.folder_name
-    if series_path.is_symlink():
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Refusing to rename inside symlinked series directory.",
-        )
-    series_dir = series_path.resolve()
-    if not series_dir.is_relative_to(media_root) or series_dir == media_root:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Invalid series directory path.",
-        )
-    if not series_dir.is_dir():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Series directory not found on disk.",
-        )
-
-    existing_disk_names: set[str] = set()
-    with os.scandir(series_dir) as it:
-        for entry in it:
-            existing_disk_names.add(entry.name)
-
-    plan = _plan_series_renames(
-        series, volumes, naming_cfg, existing_disk_names=existing_disk_names
-    )
-    to_rename = [item for item in plan if item.changed]
-    skipped = len(plan) - len(to_rename)
-    if not to_rename:
-        return 0, skipped, []
-
-    errors: list[str] = []
-    staged: list[tuple[SeriesRenamePreviewItem, StdPath, StdPath]] = []
-    for idx, item in enumerate(to_rename):
-        for bad in (item.current_filename, item.new_filename):
-            if "/" in bad or "\\" in bad or "\x00" in bad or bad in {"", ".", ".."}:
-                errors.append(f"Invalid filename: {bad}")
-                break
-        else:
-            src = series_dir / item.current_filename
-            dst = series_dir / item.new_filename
-            if src.is_symlink() or not src.is_file():
-                errors.append(f"Missing or symlinked source file: {item.current_filename}")
-                continue
-            tmp = series_dir / f".grimoirr.rename.{item.volume_id}.{idx}.tmp"
-            try:
-                os.replace(src, tmp)
-                staged.append((item, tmp, dst))
-            except OSError as exc:
-                errors.append(f"{item.current_filename}: {exc}")
-
-    db_updates: list[tuple[int, str, str]] = []
-    for item, tmp, dst in staged:
-        if dst.exists() or dst.is_symlink():
-            errors.append(
-                f"Target already exists on disk: {item.new_filename} "
-                f"(kept {item.current_filename})"
-            )
-            with suppress(OSError):
-                os.replace(tmp, series_dir / item.current_filename)
-            continue
-        try:
-            os.replace(tmp, dst)
-        except OSError as exc:
-            errors.append(f"{item.current_filename} -> {item.new_filename}: {exc}")
-            with suppress(OSError):
-                os.replace(tmp, series_dir / item.current_filename)
-            continue
-        parsed = _scorer._parser.parse(item.current_filename, expected_title=series.title)
-        new_label = format_volume_label(parsed.volumes, item.new_filename)
-        db_updates.append((item.volume_id, item.new_filename, new_label))
-
-    renamed_count = 0
-    if db_updates:
-        renamed_count = repo.rename_owned_volumes_bulk(series.id, db_updates)
-        _invalidate_cover_cache(cfg, series.id)
-    return renamed_count, skipped, errors
-
-
-async def _scan_komga_libraries_for_types(
-    cfg: GrimoirrSettings, touched_types: set[MediaType]
-) -> None:
-    if not touched_types or not cfg.komga_url or not cfg.komga_api_key:
-        return
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as http_client:
-            komga = KomgaClient(
-                cfg.komga_url,
-                cfg.komga_api_key.get_secret_value(),
-                client=http_client,
-            )
-            for lib in await komga.list_libraries():
-                if any(
-                    _matches_komga_library(lib.name, lib.root, mt, cfg)
-                    for mt in touched_types
-                ):
-                    await komga.scan_library(lib.id)
-    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
-        logger.warning("Komga scan after rename failed: %s", exc)
 
 
 @router.post("/system/naming/preview", response_model=NamingPreviewResponse)
@@ -1478,84 +985,57 @@ def preview_naming(payload: NamingConfig) -> NamingPreviewResponse:
 
 @router.get("/series/{series_id}/rename/preview", response_model=SeriesRenamePreviewResponse)
 def preview_series_rename(request: Request, series_id: int) -> SeriesRenamePreviewResponse:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     series = repo.get_series(series_id)
     if series is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    naming_cfg = NamingConfig.from_settings(_settings(request))
-    volumes = repo.list_owned_volumes(series_id)
-    items = _plan_series_renames(series, volumes, naming_cfg)
-    return SeriesRenamePreviewResponse(
-        series_id=series_id,
-        rename_enabled=naming_cfg.enabled,
-        items=items,
-    )
+    renamer = LibraryRenamer(repo, AppContext.settings(request), parser=_scorer._parser)
+    return renamer.preview_series(series)
 
 
 @router.post("/series/{series_id}/rename", response_model=SeriesRenameResponse)
 async def execute_series_rename(request: Request, series_id: int) -> SeriesRenameResponse:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     series = repo.get_series(series_id)
     if series is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    cfg = _settings(request)
-    naming_cfg = NamingConfig.from_settings(cfg)
-    renamed_count, skipped, errors = _rename_series_on_disk(repo, cfg, series, naming_cfg)
-    if renamed_count > 0:
-        await _scan_komga_libraries_for_types(cfg, {series.media_type})
-    return SeriesRenameResponse(
-        series_id=series_id,
-        renamed=renamed_count,
-        skipped=skipped,
-        errors=errors,
+    cfg = AppContext.settings(request)
+    renamer = LibraryRenamer(
+        repo,
+        cfg,
+        parser=_scorer._parser,
+        on_series_renamed=lambda sid: cover_cache.invalidate(cfg, sid),
     )
+    try:
+        return await renamer.rename_series(series)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from None
 
 
 @router.post("/library/rename-all", response_model=LibraryRenameAllResponse)
 async def execute_library_rename_all(request: Request) -> LibraryRenameAllResponse:
-    repo = _repo(request)
-    cfg = _settings(request)
-    naming_cfg = NamingConfig.from_settings(cfg)
-    if not naming_cfg.enabled:
-        return LibraryRenameAllResponse(series_processed=0, renamed=0, skipped=0, errors=[])
-
-    series_processed = 0
-    total_renamed = 0
-    total_skipped = 0
-    errors: list[str] = []
-    touched_types: set[MediaType] = set()
-
-    for series in repo.list_series():
-        if not repo.list_owned_volumes(series.id):
-            continue
-        series_processed += 1
-        try:
-            renamed, skipped, s_errors = _rename_series_on_disk(repo, cfg, series, naming_cfg)
-        except HTTPException as exc:
-            errors.append(f"{series.title}: {exc.detail}")
-            continue
-        total_renamed += renamed
-        total_skipped += skipped
-        if renamed > 0:
-            touched_types.add(series.media_type)
-        for err in s_errors:
-            errors.append(f"{series.title}: {err}")
-
-    if touched_types:
-        await _scan_komga_libraries_for_types(cfg, touched_types)
-
-    return LibraryRenameAllResponse(
-        series_processed=series_processed,
-        renamed=total_renamed,
-        skipped=total_skipped,
-        errors=errors,
+    cfg = AppContext.settings(request)
+    renamer = LibraryRenamer(
+        AppContext.repo(request),
+        cfg,
+        parser=_scorer._parser,
+        on_series_renamed=lambda sid: cover_cache.invalidate(cfg, sid),
     )
+    return await renamer.rename_all()
 
 
 @router.get("/downloads", response_model=DownloadsResponse)
@@ -1563,8 +1043,8 @@ async def list_downloads(
     request: Request,
     show_all: bool = Query(default=False),
 ) -> DownloadsResponse:
-    cfg = _settings(request)
-    series_list = [] if show_all else _repo(request).list_series()
+    cfg = AppContext.settings(request)
+    series_list = [] if show_all else AppContext.repo(request).list_series()
     sab_cat = (cfg.sabnzbd_category or "").strip().casefold()
     allowed_labels = {
         lbl.strip().casefold() for lbl in cfg.transmission_labels.split(",") if lbl.strip()
@@ -1586,7 +1066,10 @@ async def list_downloads(
                         if sab_cat:
                             if (q.category or "").strip().casefold() != sab_cat:
                                 continue
-                        elif _match_series_for_download(q.name, series_list) is None:
+                        elif (
+                            AutomationScheduler.match_series_for_download(q.name, series_list)
+                            is None
+                        ):
                             continue
                     items.append(
                         DownloadQueueItem(
@@ -1605,7 +1088,10 @@ async def list_downloads(
                             if sab_cat:
                                 if (h.category or "").strip().casefold() != sab_cat:
                                     continue
-                            elif _match_series_for_download(h.name, series_list) is None:
+                            elif (
+                                AutomationScheduler.match_series_for_download(h.name, series_list)
+                                is None
+                            ):
                                 continue
                         items.append(
                             DownloadQueueItem(
@@ -1652,7 +1138,10 @@ async def list_downloads(
                                 lbl.strip().casefold() for lbl in t.labels
                             ):
                                 continue
-                        elif _match_series_for_download(t.name, series_list) is None:
+                        elif (
+                            AutomationScheduler.match_series_for_download(t.name, series_list)
+                            is None
+                        ):
                             continue
                     label = (
                         tx_status_map.get(t.status, "Unknown")
@@ -1691,7 +1180,7 @@ async def delete_download(
     history: bool = False,
     delete_data: bool = True,
 ) -> None:
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     try:
         if client == "sabnzbd":
             if not cfg.sabnzbd_url or not cfg.sabnzbd_api_key:
@@ -1735,8 +1224,8 @@ async def delete_download(
 
 @router.get("/library/discover", response_model=list[DiscoveredFolder])
 def discover_library(request: Request) -> list[DiscoveredFolder]:
-    cfg = _settings(request)
-    repo = _repo(request)
+    cfg = AppContext.settings(request)
+    repo = AppContext.repo(request)
     existing = {(s.media_type, s.folder_name) for s in repo.list_series()}
     ignored = _IGNORED_LIBRARY_DIRS | {"#recycle", "lost+found"}
     discovered: list[DiscoveredFolder] = []
@@ -1788,8 +1277,8 @@ def discover_library(request: Request) -> list[DiscoveredFolder]:
 async def import_library_folders(
     request: Request, payload: LibraryImportRequest
 ) -> LibraryImportResponse:
-    repo = _repo(request)
-    cfg = _settings(request)
+    repo = AppContext.repo(request)
+    cfg = AppContext.settings(request)
     scanner = KomgaSyncService(repo, cfg.comics_root, cfg.manga_root)
     added: list[str] = []
     added_ids: list[int] = []
@@ -1818,18 +1307,18 @@ async def import_library_folders(
         try:
             scan_res = await asyncio.to_thread(scanner.scan_series, series.id)
             volumes_added += scan_res.added
-            _invalidate_cover_cache(cfg, series.id)
+            cover_cache.invalidate(cfg, series.id)
         except (ValueError, OSError):
             pass
     if cfg.auto_refresh_metadata and added_ids:
-        _enqueue_metadata_refresh(request.app.state, repo, cfg, added_ids)
+        metadata_service.enqueue(request.app.state, repo, cfg, added_ids)
     return LibraryImportResponse(added=added, skipped=skipped, volumes_added=volumes_added)
 
 
 @router.post("/library/scan-all", response_model=ScanAllResponse)
 def scan_all_series(request: Request) -> ScanAllResponse:
-    repo = _repo(request)
-    cfg = _settings(request)
+    repo = AppContext.repo(request)
+    cfg = AppContext.settings(request)
     scanner = KomgaSyncService(repo, cfg.comics_root, cfg.manga_root)
     discovered = 0
     added = 0
@@ -1839,7 +1328,7 @@ def scan_all_series(request: Request) -> ScanAllResponse:
             res = scanner.scan_series(series.id)
             discovered += res.discovered
             added += res.added
-            _invalidate_cover_cache(cfg, series.id)
+            cover_cache.invalidate(cfg, series.id)
         except (ValueError, OSError):
             continue
     return ScanAllResponse(
@@ -1854,7 +1343,7 @@ async def trigger_komga_scan(
     request: Request,
     media_type: MediaType | None = None,
 ) -> dict[str, object]:
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     if not cfg.komga_url or not cfg.komga_api_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -1869,7 +1358,7 @@ async def trigger_komga_scan(
         scanned: list[str] = []
         for lib in libs:
             if not any(
-                _matches_komga_library(lib.name, lib.root, mtype, cfg)
+                AutomationScheduler.matches_komga_library(lib.name, lib.root, mtype, cfg)
                 for mtype in target_types
             ):
                 continue
@@ -1890,7 +1379,7 @@ async def trigger_komga_scan(
 
 @router.post("/notifications/test")
 async def test_telegram_notification(request: Request) -> dict[str, str]:
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     if not cfg.telegram_bot_token or not cfg.telegram_chat_id:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -1909,7 +1398,7 @@ async def test_telegram_notification(request: Request) -> dict[str, str]:
 
 @router.post("/scoring/preview", response_model=list[ScoredRelease])
 def preview_scoring(request: Request, payload: ScoringPreviewRequest) -> list[ScoredRelease]:
-    profile = _repo(request).get_profile(payload.profile_id)
+    profile = AppContext.repo(request).get_profile(payload.profile_id)
     if profile is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1924,7 +1413,7 @@ def preview_scoring(request: Request, payload: ScoringPreviewRequest) -> list[Sc
 
 @router.get("/series/{series_id}/volumes", response_model=list[OwnedVolume])
 def list_series_volumes(request: Request, series_id: int) -> list[OwnedVolume]:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     if repo.get_series(series_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1935,18 +1424,21 @@ def list_series_volumes(request: Request, series_id: int) -> list[OwnedVolume]:
 
 @router.post("/series/{series_id}/metadata/refresh", response_model=SeriesResponse)
 async def refresh_series_metadata(request: Request, series_id: int) -> SeriesResponse:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     series = repo.get_series(series_id)
     if series is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     try:
-        matches = await _fetch_metadata_matches(cfg, series)
-    except HTTPException:
-        raise
+        matches = await metadata_service.fetch_matches(cfg, series)
+    except MetadataProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from None
     except MetadataRateLimitError as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -1963,23 +1455,18 @@ async def refresh_series_metadata(request: Request, series_id: int) -> SeriesRes
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Metadata lookup failed: {exc}",
         ) from None
-    return _apply_metadata_match(repo, series_id, matches)
-
-
-def _issue_sort_key(item: SingleIssueDetailItem) -> tuple[int, Decimal, int, str]:
-    if item.issue_number is not None:
-        return (
-            0,
-            Decimal(item.issue_number),
-            1 if "." in item.issue_number else 0,
-            item.file.filename.lower(),
-        )
-    return (1, Decimal(0), 0, item.file.filename.lower())
+    try:
+        return metadata_service.apply_match(repo, series_id, matches)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from None
 
 
 @router.get("/series/{series_id}", response_model=SeriesDetailResponse)
 def get_series_detail(request: Request, series_id: int) -> SeriesDetailResponse:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     series = repo.get_series(series_id)
     if series is None:
         raise HTTPException(
@@ -2012,7 +1499,7 @@ def get_series_detail(request: Request, series_id: int) -> SeriesDetailResponse:
             if 1 <= num <= 2000:
                 by_vol.setdefault(num, []).append(effective_vol)
 
-    singles.sort(key=_issue_sort_key)
+    singles.sort(key=lambda item: item.sort_key())
 
     max_vol = min(
         2000,
@@ -2046,7 +1533,7 @@ def update_volume_monitor(
     payload: VolumeMonitorUpdate,
     volume_number: int = FastApiPath(ge=1, le=2000),
 ) -> dict[str, int | bool]:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     if repo.get_series(series_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2084,67 +1571,6 @@ class BulkMonitorVolumesRequest(BaseModel):
         return values
 
 
-def _unlink_volume_file(
-    cfg: GrimoirrSettings, series: SeriesResponse, vol: OwnedVolume
-) -> None:
-    if (
-        "/" in vol.filename
-        or "\\" in vol.filename
-        or "\x00" in vol.filename
-        or vol.filename in {"", ".", ".."}
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Invalid volume filename.",
-        )
-    media_root = (
-        cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
-    ).resolve()
-    series_path = media_root / series.folder_name
-    if series_path.is_symlink():
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Refusing to delete from symlinked series directory.",
-        )
-    series_dir = series_path.resolve()
-    if not series_dir.is_relative_to(media_root) or series_dir == media_root:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Invalid series directory path.",
-        )
-    if series_dir.is_dir():
-        dir_fd: int | None = None
-        try:
-            dir_fd = os.open(series_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                st = os.lstat(vol.filename, dir_fd=dir_fd)
-            except FileNotFoundError:
-                st = None
-            if st is not None:
-                if stat.S_ISLNK(st.st_mode):
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                        detail="Refusing to delete symlinked volume file.",
-                    )
-                if not stat.S_ISREG(st.st_mode):
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                        detail="Refusing to delete non-regular volume path.",
-                    )
-                with suppress(FileNotFoundError):
-                    os.unlink(vol.filename, dir_fd=dir_fd)
-        except HTTPException:
-            raise
-        except OSError as exc:
-            logger.warning("Failed to delete volume file id=%s: %s", vol.id, exc)
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Failed to delete file from disk.",
-            ) from None
-        finally:
-            if dir_fd is not None:
-                os.close(dir_fd)
-
 
 @router.post("/series/{series_id}/volumes/bulk-monitor")
 def bulk_monitor_volumes(
@@ -2152,7 +1578,7 @@ def bulk_monitor_volumes(
     series_id: int,
     payload: BulkMonitorVolumesRequest,
 ) -> dict[str, int | bool]:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     if repo.get_series(series_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -2175,14 +1601,14 @@ def bulk_delete_volumes(
     series_id: int,
     payload: BulkDeleteVolumesRequest,
 ) -> dict[str, int]:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     series = repo.get_series(series_id)
     if series is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     targets: list[OwnedVolume] = []
     not_found = 0
     for vol_id in dict.fromkeys(payload.volume_ids):
@@ -2205,13 +1631,24 @@ def bulk_delete_volumes(
     try:
         for vol in targets:
             if payload.delete_file:
-                _unlink_volume_file(cfg, series, vol)
+                try:
+                    volume_files.unlink_volume(cfg, series, vol)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail=str(exc),
+                    ) from None
+                except OSError:
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Failed to delete file from disk.",
+                    ) from None
             assert vol.id is not None
             repo.delete_owned_volume(series_id, vol.id)
             deleted += 1
     finally:
         if deleted > 0:
-            _invalidate_cover_cache(cfg, series_id)
+            cover_cache.invalidate(cfg, series_id)
     return {"deleted": deleted, "not_found": not_found}
 
 
@@ -2222,7 +1659,7 @@ def delete_series_volume(
     volume_id: int,
     delete_file: bool = True,
 ) -> None:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     series = repo.get_series(series_id)
     if series is None:
         raise HTTPException(
@@ -2235,145 +1672,44 @@ def delete_series_volume(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Volume not found: {volume_id}",
         )
-    cfg = _settings(request)
+    cfg = AppContext.settings(request)
     if delete_file:
-        _unlink_volume_file(cfg, series, vol)
-    repo.delete_owned_volume(series_id, volume_id)
-    _invalidate_cover_cache(cfg, series_id)
-
-
-def _extract_cover_from_folder(folder: os.PathLike[str] | str) -> tuple[bytes, str] | None:
-    try:
-        with os.scandir(folder) as it:
-            cbz_files = sorted(
-                
-                    e.path
-                    for e in it
-                    if not e.is_symlink()
-                    and e.is_file(follow_symlinks=False)
-                    and e.name.lower().endswith(".cbz")
-                
-            )
-    except OSError:
-        return None
-    for cbz_path in cbz_files[:3]:
         try:
-            with zipfile.ZipFile(cbz_path) as zf:
-                entries = zf.infolist()
-                if len(entries) > 2000:
-                    continue
-                images = sorted(
-                    (
-                        info
-                        for info in entries
-                        if not info.is_dir()
-                        and not info.filename.startswith("__MACOSX/")
-                        and "/." not in f"/{info.filename}"
-                        and os.path.splitext(info.filename)[1].lower() in _IMAGE_MEDIA_TYPES
-                    ),
-                    key=lambda info: info.filename,
-                )
-                if not images:
-                    continue
-                first = images[0]
-                if first.file_size > _MAX_COVER_BYTES:
-                    continue
-                ext = os.path.splitext(first.filename)[1].lower()
-                with zf.open(first) as src:
-                    data = src.read(_MAX_COVER_BYTES + 1)
-                if (
-                    not data
-                    or len(data) > _MAX_COVER_BYTES
-                    or not _is_valid_cover_magic(data, ext)
-                ):
-                    continue
-                return data, _IMAGE_MEDIA_TYPES[ext]
-        except (
-            zipfile.BadZipFile,
-            zipfile.LargeZipFile,
-            OSError,
-            RuntimeError,
-            zlib.error,
-            EOFError,
-            NotImplementedError,
-        ):
-            continue
-    return None
+            volume_files.unlink_volume(cfg, series, vol)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from None
+        except OSError:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Failed to delete file from disk.",
+            ) from None
+    repo.delete_owned_volume(series_id, volume_id)
+    cover_cache.invalidate(cfg, series_id)
 
 
 @router.get("/series/{series_id}/cover")
 def get_series_cover(request: Request, series_id: int) -> Response:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     series = repo.get_series(series_id)
     if series is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Series not found: {series_id}",
         )
-    cfg = _settings(request)
-    cache_headers = {
-        "Cache-Control": "private, max-age=86400",
-        "X-Content-Type-Options": "nosniff",
-    }
-    cache_key = (str(cfg.db_path), series_id)
-    missing_ts = _cover_missing_cache.get(cache_key)
-    if missing_ts is not None:
-        if (time.monotonic() - missing_ts) < _COVER_MISSING_TTL_SECONDS:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
-        _cover_missing_cache.pop(cache_key, None)
-
-    # Check SSD cover cache first before touching MergerFS
-    cache_dir = _cover_cache_dir(cfg)
-    if cache_dir.is_dir():
-        for ext, mt in _IMAGE_MEDIA_TYPES.items():
-            cached_path = cache_dir / f"{series_id}{ext}"
-            if cached_path.is_file():
-                with suppress(OSError):
-                    return Response(
-                        content=cached_path.read_bytes(),
-                        media_type=mt,
-                        headers=cache_headers,
-                    )
-
-    media_root = cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
-    root_resolved = media_root.resolve()
-    series_dir = (media_root / series.folder_name).resolve()
-    if not series_dir.is_relative_to(root_resolved) or series_dir == root_resolved:
-        _cover_missing_cache[cache_key] = time.monotonic()
+    result = cover_cache.get_or_extract(AppContext.settings(request), series)
+    if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
-    extracted = _extract_cover_from_folder(series_dir)
-    if extracted is None:
-        _cover_missing_cache[cache_key] = time.monotonic()
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover not found.")
-    img_bytes, media_type = extracted
-
-    ext_for_type = next(
-        (ext for ext, mt in _IMAGE_MEDIA_TYPES.items() if mt == media_type),
-        ".jpg",
-    )
-    tmp_path: StdPath | None = None
-    try:
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        for other_ext in _IMAGE_MEDIA_TYPES:
-            if other_ext != ext_for_type:
-                (cache_dir / f"{series_id}{other_ext}").unlink(missing_ok=True)
-        with tempfile.NamedTemporaryFile(
-            dir=cache_dir, prefix=f".{series_id}.", suffix=".tmp", delete=False
-        ) as tmp:
-            tmp_path = StdPath(tmp.name)
-            tmp.write(img_bytes)
-        os.chmod(tmp_path, 0o644)
-        os.replace(tmp_path, cache_dir / f"{series_id}{ext_for_type}")
-        tmp_path = None
-    except OSError:
-        if tmp_path is not None:
-            with suppress(OSError):
-                tmp_path.unlink(missing_ok=True)
-
+    img_bytes, media_type = result
     return Response(
         content=img_bytes,
         media_type=media_type,
-        headers=cache_headers,
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -2384,7 +1720,7 @@ def list_history(
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
 ) -> list[ImportHistoryEntry]:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     response.headers["X-Total-Count"] = str(repo.count_import_history())
     return repo.list_import_history(limit=limit, offset=offset)
 
@@ -2396,14 +1732,14 @@ def list_blocklist(
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
 ) -> list[BlocklistEntry]:
-    repo = _repo(request)
+    repo = AppContext.repo(request)
     response.headers["X-Total-Count"] = str(repo.count_blocklist())
     return repo.list_blocklist(limit=limit, offset=offset)
 
 
 @router.delete("/blocklist/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_blocklist_entry(request: Request, entry_id: int) -> None:
-    deleted = _repo(request).delete_blocklist_entry(entry_id)
+    deleted = AppContext.repo(request).delete_blocklist_entry(entry_id)
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

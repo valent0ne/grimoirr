@@ -43,75 +43,6 @@ logger = logging.getLogger(__name__)
 _NORM_RE = re.compile(r"[^\W_]+", re.UNICODE)
 
 
-def _norm(text: str) -> str:
-    return " ".join(_NORM_RE.findall(text.casefold()))
-
-
-def _match_series_for_download(
-    download_name: str, series_list: list[SeriesResponse]
-) -> SeriesResponse | None:
-    """Match a download folder/file name strictly by prefix + boundary token; None on ties."""
-    matches: list[tuple[int, SeriesResponse]] = []
-    for series in series_list:
-        best_len = 0
-        for candidate in (series.folder_name, series.title):
-            if candidate and title_matches_expected(download_name, candidate):
-                best_len = max(best_len, len(_norm(candidate)))
-        if best_len > 0:
-            matches.append((best_len, series))
-    if not matches:
-        return None
-    matches.sort(key=lambda item: item[0], reverse=True)
-    if len(matches) > 1 and matches[0][0] == matches[1][0]:
-        return None
-    return matches[0][1]
-
-
-def _is_confined_existing(candidate: Path, base_resolved: Path) -> bool:
-    if not candidate.exists() or candidate.is_symlink():
-        return False
-    resolved = candidate.resolve()
-    return resolved.is_relative_to(base_resolved) and resolved != base_resolved
-
-
-def _resolve_under(base_dir: Path, raw_path: str | None, fallback_name: str) -> Path | None:
-    """Resolve a download path safely confined inside the container's mounted root."""
-    base_resolved = base_dir.resolve()
-    if raw_path:
-        direct = Path(raw_path)
-        if _is_confined_existing(direct, base_resolved):
-            return direct
-        if direct.name and direct.name not in {".", ".."}:
-            rebased = base_dir / direct.name
-            if _is_confined_existing(rebased, base_resolved):
-                return rebased
-    if fallback_name and fallback_name not in {".", ".."}:
-        candidate = base_dir / fallback_name
-        if _is_confined_existing(candidate, base_resolved):
-            return candidate
-    return None
-
-
-def _matches_komga_library(
-    lib_name: str, lib_root: str, media_type: MediaType, cfg: GrimoirrSettings
-) -> bool:
-    root_path = cfg.comics_root if media_type == MediaType.COMICS else cfg.manga_root
-    target_root = str(root_path).rstrip("/")
-    if lib_root and target_root:
-        lr = lib_root.rstrip("/")
-        leaf = lr.rsplit("/", 1)[-1]
-        if (
-            lr == target_root
-            or lr.endswith(f"/{media_type.value}")
-            or target_root.endswith(f"/{leaf}")
-        ):
-            return True
-    lname = lib_name.lower()
-    if media_type == MediaType.MANGA:
-        return "manga" in lname
-    return "comic" in lname
-
-
 class JobStatus(BaseModel):
     name: str
     interval_seconds: int
@@ -128,12 +59,6 @@ class SchedulerStatus(BaseModel):
     jobs: list[JobStatus]
 
 
-def _parse_bool_setting(raw: str | None, default: bool) -> bool:
-    if raw is None:
-        return default
-    return raw.strip().lower() not in {"false", "0", "no", "off"}
-
-
 _PROCESSED_SETTINGS_KEY = "sched:processed_downloads"
 _PROCESSED_MAX_ENTRIES = 500
 _SEARCH_LAST_RUN_KEY = "sched:last_run:search"
@@ -141,6 +66,83 @@ _SEARCH_LAST_RUN_KEY = "sched:last_run:search"
 
 class AutomationScheduler:
     """Pure-asyncio periodic automation loop for hands-off comics & manga workflows."""
+
+    @staticmethod
+    def normalize_text(text: str) -> str:
+        """Normalize text to space-joined Unicode word tokens for matching."""
+        return " ".join(_NORM_RE.findall(text.casefold()))
+
+    @staticmethod
+    def parse_bool_setting(raw: str | None, default: bool) -> bool:
+        """Parse a persisted boolean setting string with a fallback default."""
+        if raw is None:
+            return default
+        return raw.strip().lower() not in {"false", "0", "no", "off"}
+
+    @staticmethod
+    def is_confined_existing(candidate: Path, base_resolved: Path) -> bool:
+        """Return True when candidate exists, is not a symlink, and lies inside base_resolved."""
+        if not candidate.exists() or candidate.is_symlink():
+            return False
+        resolved = candidate.resolve()
+        return resolved.is_relative_to(base_resolved) and resolved != base_resolved
+
+    @classmethod
+    def resolve_under(cls, base_dir: Path, raw_path: str | None, fallback_name: str) -> Path | None:
+        """Resolve a download path safely confined inside the container's mounted root."""
+        base_resolved = base_dir.resolve()
+        if raw_path:
+            direct = Path(raw_path)
+            if cls.is_confined_existing(direct, base_resolved):
+                return direct
+            if direct.name and direct.name not in {".", ".."}:
+                rebased = base_dir / direct.name
+                if cls.is_confined_existing(rebased, base_resolved):
+                    return rebased
+        if fallback_name and fallback_name not in {".", ".."}:
+            candidate = base_dir / fallback_name
+            if cls.is_confined_existing(candidate, base_resolved):
+                return candidate
+        return None
+
+    @classmethod
+    def match_series_for_download(
+        cls, download_name: str, series_list: list[SeriesResponse]
+    ) -> SeriesResponse | None:
+        """Match a download folder/file name strictly by prefix + boundary token; None on ties."""
+        matches: list[tuple[int, SeriesResponse]] = []
+        for series in series_list:
+            best_len = 0
+            for candidate in (series.folder_name, series.title):
+                if candidate and title_matches_expected(download_name, candidate):
+                    best_len = max(best_len, len(cls.normalize_text(candidate)))
+            if best_len > 0:
+                matches.append((best_len, series))
+        if not matches:
+            return None
+        matches.sort(key=lambda item: item[0], reverse=True)
+        if len(matches) > 1 and matches[0][0] == matches[1][0]:
+            return None
+        return matches[0][1]
+
+    @staticmethod
+    def matches_komga_library(
+        lib_name: str, lib_root: str, media_type: MediaType, cfg: GrimoirrSettings
+    ) -> bool:
+        """Return True if a Komga library corresponds to the given media type root."""
+        root_path = cfg.comics_root if media_type == MediaType.COMICS else cfg.manga_root
+        target_root = str(root_path).rstrip("/")
+        if lib_root and target_root:
+            lr = lib_root.rstrip("/")
+            leaf = lr.rsplit("/", 1)[-1]
+            if (
+                lr == target_root
+                or lr.endswith(f"/{media_type.value}")
+                or target_root.endswith(f"/{leaf}")
+            ):
+                return True
+        lname = lib_name.lower()
+        return "manga" in lname if media_type == MediaType.MANGA else "comic" in lname
 
     def __init__(self, settings: GrimoirrSettings, repo: GrimoirrRepository) -> None:
         self._settings = settings
@@ -153,7 +155,7 @@ class AutomationScheduler:
             "watchdog": asyncio.Lock(),
             "search": asyncio.Lock(),
         }
-        self._remove_completed_torrents = _parse_bool_setting(
+        self._remove_completed_torrents = self.parse_bool_setting(
             self._repo.get_setting("remove_completed_torrents"),
             settings.remove_completed_torrents,
         )
@@ -174,21 +176,21 @@ class AutomationScheduler:
             "import": JobStatus(
                 name="import",
                 interval_seconds=max(10, settings.import_poll_seconds),
-                enabled=_parse_bool_setting(
+                enabled=self.parse_bool_setting(
                     self._repo.get_setting("scheduler_job_import_enabled"), True
                 ),
             ),
             "watchdog": JobStatus(
                 name="watchdog",
                 interval_seconds=max(60, settings.watchdog_interval_minutes * 60),
-                enabled=_parse_bool_setting(
+                enabled=self.parse_bool_setting(
                     self._repo.get_setting("scheduler_job_watchdog_enabled"), True
                 ),
             ),
             "search": JobStatus(
                 name="search",
                 interval_seconds=max(60, settings.search_interval_minutes * 60),
-                enabled=_parse_bool_setting(
+                enabled=self.parse_bool_setting(
                     self._repo.get_setting("scheduler_job_search_enabled"), True
                 ),
             ),
@@ -424,11 +426,11 @@ class AutomationScheduler:
                     proc_key = f"sab:{item.nzo_id}"
                     if proc_key in self._processed_set:
                         continue
-                    series = _match_series_for_download(item.name, series_list)
+                    series = self.match_series_for_download(item.name, series_list)
                     if series is None:
                         continue
                     saw_active_or_unprocessed = True
-                    src_path = _resolve_under(cfg.sabnzbd_download_dir, item.storage, item.name)
+                    src_path = self.resolve_under(cfg.sabnzbd_download_dir, item.storage, item.name)
                     if src_path is None:
                         current = self._repo.get_series(series.id)
                         if current is not None and current.status == SeriesStatus.DOWNLOADING:
@@ -482,7 +484,7 @@ class AutomationScheduler:
                     proc_key = f"tx:{torrent.id}:{torrent.total_size}:{torrent.name}"
                     if proc_key in self._processed_set:
                         continue
-                    series = _match_series_for_download(torrent.name, series_list)
+                    series = self.match_series_for_download(torrent.name, series_list)
                     if series is None:
                         continue
                     saw_active_or_unprocessed = True
@@ -491,7 +493,9 @@ class AutomationScheduler:
                         if torrent.download_dir
                         else None
                     )
-                    src_path = _resolve_under(cfg.transmission_download_dir, raw, torrent.name)
+                    src_path = self.resolve_under(
+                        cfg.transmission_download_dir, raw, torrent.name
+                    )
                     if src_path is None:
                         current = self._repo.get_series(series.id)
                         if current is not None and current.status == SeriesStatus.DOWNLOADING:
@@ -550,7 +554,7 @@ class AutomationScheduler:
                 libs = await komga.list_libraries()
                 for lib in libs:
                     if any(
-                        _matches_komga_library(lib.name, lib.root, mtype, cfg)
+                        self.matches_komga_library(lib.name, lib.root, mtype, cfg)
                         for mtype in touched_types
                     ):
                         await komga.scan_library(lib.id)
@@ -620,7 +624,7 @@ class AutomationScheduler:
                 s for s in self._repo.list_series() if s.status == SeriesStatus.DOWNLOADING
             ]
             for release_name in failed_names:
-                matched = _match_series_for_download(release_name, downloading)
+                matched = self.match_series_for_download(release_name, downloading)
                 if matched is not None:
                     self._repo.update_series_status(matched.id, SeriesStatus.WANTED)
 
