@@ -1,6 +1,7 @@
 """Typed repository layer for Grimoirr persistence."""
 
 import json
+import re
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -32,6 +33,23 @@ from grimoirr.models import (
     UpgradeMode,
     sanitize_folder_name,
 )
+
+_RELEASE_EXT_RE = re.compile(
+    r"\.(?:nzb|torrent|cbz|cbr|cb7|cbt|zip|rar|7z|pdf|epub)$",
+    re.IGNORECASE,
+)
+
+
+def normalize_release_title(title: str) -> str:
+    """Return a canonical lowercase space-separated key for release title matching."""
+    cleaned = re.sub(r"^_UNPACK_", "", title.strip(), flags=re.IGNORECASE)
+    while True:
+        stripped = _RELEASE_EXT_RE.sub("", cleaned)
+        if stripped == cleaned:
+            break
+        cleaned = stripped.rstrip()
+    return re.sub(r"[\W_]+", " ", cleaned.casefold()).strip()
+
 
 DEFAULT_COMICS_PROFILE_ID = "comics-collected-default"
 DEFAULT_MANGA_PROFILE_ID = "manga-tankobon-default"
@@ -403,8 +421,15 @@ class GrimoirrRepository:
             return int(res.rowcount or 0)
 
     def is_blocklisted(self, release_title: str, series_id: int | None = None) -> bool:
+        norm = normalize_release_title(release_title)
         with self._session_factory() as session:
-            stmt = select(BlocklistTable).where(BlocklistTable.release_title == release_title)
+            title_clause = (
+                (BlocklistTable.normalized_title == norm)
+                | (BlocklistTable.release_title == release_title)
+                if norm
+                else (BlocklistTable.release_title == release_title)
+            )
+            stmt = select(BlocklistTable).where(title_clause)
             if series_id is not None:
                 stmt = stmt.where(
                     (BlocklistTable.series_id == series_id) | (BlocklistTable.series_id.is_(None))
@@ -426,11 +451,24 @@ class GrimoirrRepository:
         reason: str,
         series_id: int | None = None,
     ) -> None:
+        norm = normalize_release_title(release_title)
         with self._session_factory() as session:
+            dup_stmt = select(BlocklistTable).where(
+                BlocklistTable.normalized_title == norm
+                if norm
+                else BlocklistTable.release_title == release_title
+            )
+            if series_id is not None:
+                dup_stmt = dup_stmt.where(BlocklistTable.series_id == series_id)
+            else:
+                dup_stmt = dup_stmt.where(BlocklistTable.series_id.is_(None))
+            if session.scalars(dup_stmt).first() is not None:
+                return
             session.add(
                 BlocklistTable(
                     series_id=series_id,
                     release_title=release_title,
+                    normalized_title=norm,
                     protocol=protocol.value,
                     reason=reason,
                 )

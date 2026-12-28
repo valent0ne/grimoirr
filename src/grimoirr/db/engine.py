@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -93,3 +93,25 @@ def init_db(engine: Engine) -> None:
                 "UPDATE quality_profiles SET singles_policy = "
                 "CASE WHEN allow_singles THEN 'manual' ELSE 'off' END"
             )
+        blocklist_cols = {
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(blocklist)").fetchall()
+        }
+        if "normalized_title" not in blocklist_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE blocklist ADD COLUMN normalized_title VARCHAR(500) NOT NULL DEFAULT ''"
+            )
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_blocklist_normalized_title "
+            "ON blocklist (normalized_title)"
+        )
+        rows = conn.exec_driver_sql(
+            "SELECT id, release_title FROM blocklist WHERE normalized_title = ''"
+        ).fetchall()
+        if rows:
+            from grimoirr.db.repository import normalize_release_title
+
+            for row_id, rel_title in rows:
+                conn.execute(
+                    text("UPDATE blocklist SET normalized_title = :norm WHERE id = :id"),
+                    {"norm": normalize_release_title(rel_title or ""), "id": row_id},
+                )

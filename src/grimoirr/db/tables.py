@@ -88,6 +88,9 @@ class BlocklistTable(Base):
         Integer, ForeignKey("series.id", ondelete="CASCADE"), nullable=True, index=True
     )
     release_title: Mapped[str] = mapped_column(String(500), nullable=False, index=True)
+    normalized_title: Mapped[str] = mapped_column(
+        String(500), default="", nullable=False, index=True
+    )
     protocol: Mapped[str] = mapped_column(String(16), nullable=False)
     reason: Mapped[str] = mapped_column(String(300), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
