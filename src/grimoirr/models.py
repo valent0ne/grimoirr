@@ -489,3 +489,13 @@ class VolumeMonitorUpdate(BaseModel):
     """Payload to toggle monitoring for an individual volume number."""
 
     monitored: bool
+
+
+class SystemStats(BaseModel):
+    """Aggregate library counts for dashboard widgets."""
+
+    series: int = 0
+    wanted: int = 0
+    downloading: int = 0
+    complete: int = 0
+    owned_volumes: int = 0

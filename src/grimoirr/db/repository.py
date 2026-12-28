@@ -30,6 +30,7 @@ from grimoirr.models import (
     SeriesStatus,
     SeriesUpdate,
     SinglesPolicy,
+    SystemStats,
     UpgradeMode,
     sanitize_folder_name,
 )
@@ -692,4 +693,21 @@ class GrimoirrRepository:
         with self._session_factory() as session:
             return int(
                 session.scalar(select(func.count()).select_from(ImportHistoryTable)) or 0
+            )
+
+    def get_system_stats(self) -> SystemStats:
+        with self._session_factory() as session:
+            rows = session.execute(
+                select(SeriesTable.status, func.count()).group_by(SeriesTable.status)
+            ).all()
+            by_status = {str(st): int(cnt) for st, cnt in rows}
+            owned_volumes = int(
+                session.scalar(select(func.count()).select_from(OwnedVolumeTable)) or 0
+            )
+            return SystemStats(
+                series=sum(by_status.values()),
+                wanted=by_status.get(SeriesStatus.WANTED.value, 0),
+                downloading=by_status.get(SeriesStatus.DOWNLOADING.value, 0),
+                complete=by_status.get(SeriesStatus.COMPLETE.value, 0),
+                owned_volumes=owned_volumes,
             )

@@ -67,6 +67,7 @@ from grimoirr.models import (
     SeriesUpdate,
     SingleIssueDetailItem,
     SinglesPolicy,
+    SystemStats,
     VolumeDetailItem,
     VolumeMonitorUpdate,
 )
@@ -844,6 +845,11 @@ async def run_scheduler_job(request: Request, job: str) -> dict[str, object]:
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Scheduler job '{job}' failed: {exc}",
         ) from None
+
+
+@router.get("/system/stats", response_model=SystemStats)
+def system_stats(request: Request) -> SystemStats:
+    return AppContext.repo(request).get_system_stats()
 
 
 @router.get("/system/status", response_model=SystemStatusResponse)

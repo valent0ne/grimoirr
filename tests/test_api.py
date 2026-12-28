@@ -84,6 +84,63 @@ def test_webui_serves_index_and_history_endpoints(tmp_path: Path) -> None:
         assert client.get("/api/v1/history?limit=0").status_code == 422
 
 
+def test_api_system_stats(tmp_path: Path) -> None:
+    from grimoirr.models import ArchiveFormat, EditionTier, OwnedVolume
+
+    settings = GrimoirrSettings(db_path=tmp_path / "stats.db")
+    with TestClient(create_app(settings)) as client:
+        empty = client.get("/api/v1/system/stats")
+        assert empty.status_code == 200
+        assert empty.json() == {
+            "series": 0,
+            "wanted": 0,
+            "downloading": 0,
+            "complete": 0,
+            "owned_volumes": 0,
+        }
+
+        s1 = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Stats Wanted",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "status": "wanted",
+            },
+        )
+        s2 = client.post(
+            "/api/v1/series",
+            json={
+                "title": "Stats Complete",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "status": "complete",
+            },
+        )
+        assert s1.status_code == 201 and s2.status_code == 201
+        repo = client.app.state.repo
+        repo.add_owned_volume(
+            OwnedVolume(
+                series_id=s2.json()["id"],
+                volume_label="v01",
+                filename="Stats Complete v01.cbz",
+                archive_format=ArchiveFormat.CBZ,
+                edition_tier=EditionTier.VOLUME,
+                score=900,
+                size_bytes=10_000_000,
+            )
+        )
+        stats = client.get("/api/v1/system/stats")
+        assert stats.status_code == 200
+        assert stats.json() == {
+            "series": 2,
+            "wanted": 1,
+            "downloading": 0,
+            "complete": 1,
+            "owned_volumes": 1,
+        }
+
+
 def test_api_profile_mismatch_scan_blocklist_and_unconfigured_integrations(tmp_path: Path) -> None:
     from grimoirr.models import ReleaseProtocol
 
