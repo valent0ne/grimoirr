@@ -420,3 +420,131 @@ def test_scheduler_skips_processed_download_and_prefilters_complete_wanted(
     assert sched._wake_events["import"].is_set()
     assert sched._wake_events["watchdog"].is_set()
     assert sched._idle_import_mode is False
+
+
+def test_corrupt_download_blocklists_and_stops_regrab_loop(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="Gantz",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+            status=SeriesStatus.DOWNLOADING,
+            total_volumes=37,
+        )
+    )
+    sab_dir = tmp_path / "sab_done"
+    rel_dir = sab_dir / "Gantz.v15.(2011).(null-DCP)"
+    rel_dir.mkdir(parents=True)
+    bad_cbz = rel_dir / "Gantz.v15.(2011).(null-DCP).cbz"
+    bad_cbz.write_bytes(b"not a valid archive")
+
+    class FakeSab:
+        async def get_history(self, limit: int = 30):
+            return [
+                SabnzbdItem(
+                    nzo_id="n-gantz-15",
+                    name="Gantz.v15.(2011).(null-DCP)",
+                    status="Completed",
+                    storage=str(rel_dir),
+                )
+            ]
+
+    grabbed: list[ReleaseCandidate] = []
+
+    class FakeProwlarr:
+        async def search(self, query: str):
+            return [
+                ReleaseCandidate(
+                    title="Gantz v15 (2011) (null-DCP)",
+                    protocol=ReleaseProtocol.USENET,
+                    guid="gantz-v15-bad",
+                    indexer_id=1,
+                    size_bytes=200_000_000,
+                )
+            ]
+
+        async def grab(self, candidate: ReleaseCandidate) -> None:
+            grabbed.append(candidate)
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "sched.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        sabnzbd_download_dir=sab_dir,
+        scheduler_enabled=False,
+        search_delay_seconds=0,
+    )
+    sched = AutomationScheduler(settings, repo)
+    imp = asyncio.run(sched.run_import_sweep(sab_client=FakeSab()))
+    assert imp["imported"] == 0
+    assert repo.get_series(series.id).status == SeriesStatus.WANTED
+    assert repo.is_blocklisted("Gantz v15 (2011) (null-DCP)", series_id=series.id) is True
+
+    res = asyncio.run(sched.run_wanted_search(prowlarr_client=FakeProwlarr()))
+    assert res["grabbed"] == []
+    assert grabbed == []
+
+
+def test_empty_and_all_skipped_downloads_are_blocklisted(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="LoopGuard",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+            status=SeriesStatus.DOWNLOADING,
+            total_volumes=5,
+        )
+    )
+    sab_dir = tmp_path / "sab_done"
+    empty_dir = sab_dir / "LoopGuard.v02.(2024)"
+    empty_dir.mkdir(parents=True)
+    (empty_dir / "readme.nfo").write_text("no archive here")
+
+    dup_dir = sab_dir / "LoopGuard.v01.(2024)"
+    dup_dir.mkdir(parents=True)
+    dup_cbz = dup_dir / "LoopGuard v01 (2024).cbz"
+    with zipfile.ZipFile(dup_cbz, "w") as zf:
+        zf.writestr("001.jpg", b"\xff\xd8\xff\xe0" + b"x" * 1_050_000)
+
+    # Pre-seed identical file in manga library so import skips it
+    dest_dir = tmp_path / "manga" / "LoopGuard"
+    dest_dir.mkdir(parents=True)
+    dest_cbz = dest_dir / "LoopGuard - v01 (2024).cbz"
+    dest_cbz.write_bytes(dup_cbz.read_bytes())
+
+    class FakeSab:
+        async def get_history(self, limit: int = 30):
+            return [
+                SabnzbdItem(
+                    nzo_id="n-empty",
+                    name="LoopGuard.v02.(2024)",
+                    status="Completed",
+                    storage=str(empty_dir),
+                ),
+                SabnzbdItem(
+                    nzo_id="n-dup",
+                    name="LoopGuard.v01.(2024)",
+                    status="Completed",
+                    storage=str(dup_dir),
+                ),
+            ]
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "sched.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        sabnzbd_download_dir=sab_dir,
+        scheduler_enabled=False,
+        search_delay_seconds=0,
+    )
+    sched = AutomationScheduler(settings, repo)
+    rep = asyncio.run(sched.run_import_sweep(sab_client=FakeSab()))
+    assert rep["imported"] == 0
+    assert rep["skipped"] == 1
+    assert repo.get_series(series.id).status == SeriesStatus.WANTED
+
+    entries = {e.release_title: e.reason for e in repo.list_blocklist()}
+    assert entries["LoopGuard.v02.(2024)"] == "no importable archive files found"
+    assert entries["LoopGuard.v01.(2024)"] == "all files already owned (skipped)"
