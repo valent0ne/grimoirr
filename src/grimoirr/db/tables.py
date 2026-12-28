@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from grimoirr.db.engine import Base
 
 
-def _utcnow() -> datetime:
+def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
@@ -55,10 +55,10 @@ class SeriesTable(Base):
     publication_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
     genres: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, index=True
+        DateTime(timezone=True), default=utcnow, index=True
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
 
 
@@ -91,7 +91,7 @@ class BlocklistTable(Base):
     protocol: Mapped[str] = mapped_column(String(16), nullable=False)
     reason: Mapped[str] = mapped_column(String(300), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, index=True
+        DateTime(timezone=True), default=utcnow, index=True
     )
 
 
@@ -107,7 +107,7 @@ class QueueItemTable(Base):
     release_title: Mapped[str] = mapped_column(String(500), nullable=False, index=True)
     state: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, index=True
+        DateTime(timezone=True), default=utcnow, index=True
     )
 
 
@@ -122,7 +122,7 @@ class ImportHistoryTable(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     imported_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, index=True
+        DateTime(timezone=True), default=utcnow, index=True
     )
 
 
