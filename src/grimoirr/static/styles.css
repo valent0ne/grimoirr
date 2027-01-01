@@ -1388,14 +1388,12 @@ td.vol-files-cell { min-width: 240px; }
   .modal-two-col { grid-template-columns: 1fr; }
   #series-status-filter { width: 100%; }
 
-  .automation-bar .toolbar-actions,
   #tab-settings .panel-head .toolbar-actions {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     width: 100%;
     gap: var(--space-2);
   }
-  .automation-bar .toolbar-actions .btn,
   #tab-settings .panel-head .toolbar-actions .btn {
     flex-direction: column;
     gap: var(--space-1);
@@ -1406,25 +1404,26 @@ td.vol-files-cell { min-width: 240px; }
     text-align: center;
   }
 
-  .checkbox-row { padding-top: var(--space-1); }
-
-  /* Keep compact labels visible on mobile for self-evident actions */
+  /* Compact icons-only toolbar rows on mobile (matches card & detail icon bars) */
+  .automation-bar .toolbar-actions,
   .library-toolbar-actions {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
     gap: var(--space-2);
   }
+  .automation-bar .toolbar-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .library-toolbar-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .automation-bar .toolbar-actions .btn,
   .library-toolbar-actions .btn {
-    flex-direction: column;
-    gap: var(--space-1);
-    min-height: 48px;
+    min-height: 40px;
     padding: var(--space-2);
-    font-size: var(--text-xs);
-    white-space: normal;
-    text-align: center;
+    justify-content: center;
   }
-  .library-toolbar-actions .btn-label { display: inline; }
+  .automation-bar .toolbar-actions .btn svg { width: 16px; height: 16px; }
+  .automation-bar .toolbar-actions .btn-label,
+  .library-toolbar-actions .btn-label { display: none; }
+
+  .checkbox-row { padding-top: var(--space-1); }
 
   .detail-header {
     grid-template-columns: 72px minmax(0, 1fr);
