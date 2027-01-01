@@ -6,7 +6,7 @@ import logging
 import re
 import threading
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -43,6 +43,8 @@ from grimoirr.scoring.parser import ReleaseParser
 from grimoirr.watchdog import QueueWatchdog
 
 logger = logging.getLogger(__name__)
+
+STALE_DOWNLOADING_GRACE_MINUTES = 10
 _NORM_RE = re.compile(r"[^\W_]+", re.UNICODE)
 
 
@@ -423,6 +425,7 @@ class AutomationScheduler:
         errors: list[str] = []
         touched_types: set[MediaType] = set()
         touched_titles: dict[str, int] = {}
+        touched_covers: dict[str, str | None] = {}
 
         if not series_list:
             return {"imported": 0, "skipped": 0, "scanned_libraries": 0, "errors": []}
@@ -487,6 +490,7 @@ class AutomationScheduler:
                         touched_titles[series.title] = (
                             touched_titles.get(series.title, 0) + len(report.imported_files)
                         )
+                        touched_covers.setdefault(series.title, series.cover_url)
                         if self._on_series_imported is not None:
                             with suppress(Exception):
                                 self._on_series_imported(series.id)
@@ -552,6 +556,7 @@ class AutomationScheduler:
                         touched_titles[series.title] = (
                             touched_titles.get(series.title, 0) + len(report.imported_files)
                         )
+                        touched_covers.setdefault(series.title, series.cover_url)
                         if self._on_series_imported is not None:
                             with suppress(Exception):
                                 self._on_series_imported(series.id)
@@ -615,7 +620,7 @@ class AutomationScheduler:
         ):
             for title, count in touched_titles.items():
                 try:
-                    await tg.notify_imported(title, count)
+                    await tg.notify_imported(title, count, cover_url=touched_covers.get(title))
                 except Exception as exc:
                     logger.exception("Telegram notification failed")
                     errors.append(f"telegram: {exc}")
@@ -646,13 +651,17 @@ class AutomationScheduler:
         )
         blocklisted: list[str] = []
         removed: list[str] = []
+        reset_stale: list[str] = []
         errors: list[str] = []
+        sab_ok = True
+        tx_ok = True
         sab = sab_client or self._build_sab_client()
         if sab is not None:
             try:
                 rep = await wd.sweep_sabnzbd(sab)
                 blocklisted.extend(rep.blocklisted_nzbs)
             except Exception as exc:
+                sab_ok = False
                 logger.exception("SABnzbd watchdog sweep failed")
                 errors.append(f"sabnzbd: {exc}")
         tx = tx_client or self._build_tx_client()
@@ -661,6 +670,7 @@ class AutomationScheduler:
                 rep = await wd.sweep_transmission(tx)
                 removed.extend(rep.removed_torrents)
             except Exception as exc:
+                tx_ok = False
                 logger.exception("Transmission watchdog sweep failed")
                 errors.append(f"transmission: {exc}")
 
@@ -675,9 +685,45 @@ class AutomationScheduler:
                 if matched is not None:
                     self._repo.update_series_status(matched.id, SeriesStatus.WANTED)
 
+        # Reconcile orphaned DOWNLOADING series with no active queue item past grace period
+        if sab_ok and tx_ok and (sab is not None or tx is not None):
+            active_names: list[str] = []
+            if sab is not None:
+                try:
+                    active_names.extend(it.name for it in await sab.get_queue())
+                except Exception as exc:
+                    sab_ok = False
+                    logger.exception("SABnzbd queue check failed during stale reconciliation")
+                    errors.append(f"sabnzbd queue: {exc}")
+            if tx is not None and sab_ok:
+                try:
+                    active_names.extend(t.name for t in await tx.list_torrents())
+                except Exception as exc:
+                    tx_ok = False
+                    logger.exception("Transmission queue check failed during stale reconciliation")
+                    errors.append(f"transmission queue: {exc}")
+            if sab_ok and tx_ok:
+                cutoff = datetime.now(UTC) - timedelta(minutes=STALE_DOWNLOADING_GRACE_MINUTES)
+                for s in self._repo.list_series():
+                    if s.status != SeriesStatus.DOWNLOADING:
+                        continue
+                    updated = s.updated_at
+                    if updated.tzinfo is None:
+                        updated = updated.replace(tzinfo=UTC)
+                    if updated > cutoff:
+                        continue
+                    if any(
+                        self.match_series_for_download(name, [s]) is not None
+                        for name in active_names
+                    ):
+                        continue
+                    self._repo.update_series_status(s.id, SeriesStatus.WANTED)
+                    reset_stale.append(s.title)
+
         return {
             "blocklisted_nzbs": blocklisted,
             "removed_torrents": removed,
+            "reset_stale": reset_stale,
             "errors": errors,
         }
 
@@ -686,12 +732,16 @@ class AutomationScheduler:
         *,
         prowlarr_client: ProwlarrClient | None = None,
         notifier: TelegramNotifier | None = None,
+        series_ids: set[int] | None = None,
     ) -> dict[str, object]:
         cfg = self._settings
         if prowlarr_client is None and (not cfg.prowlarr_url or not cfg.prowlarr_api_key):
             return {"status": "prowlarr_unconfigured", "searched": 0, "grabbed": [], "errors": []}
 
-        wanted = [s for s in self._repo.list_series() if s.status == SeriesStatus.WANTED]
+        if series_ids is not None:
+            wanted = [s for s in self._repo.list_series() if s.id in series_ids]
+        else:
+            wanted = [s for s in self._repo.list_series() if s.status == SeriesStatus.WANTED]
         if not wanted:
             return {"searched": 0, "grabbed": [], "errors": []}
         grabbed: list[str] = []
@@ -815,7 +865,12 @@ class AutomationScheduler:
                         and self._settings.telegram_notify_on_grab
                     ):
                         with suppress(Exception):
-                            await tg.notify_grabbed(series.title, pick.candidate.title, pick.score)
+                            await tg.notify_grabbed(
+                                series.title,
+                                pick.candidate.title,
+                                pick.score,
+                                cover_url=series.cover_url,
+                            )
                 except Exception as exc:
                     logger.exception("Wanted search failed for '%s'", series.title)
                     errors.append(f"{series.title}: {exc}")

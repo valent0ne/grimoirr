@@ -7,10 +7,10 @@ from grimoirr.notifications import TelegramNotifier
 
 
 def test_telegram_notifier_sends_messages() -> None:
-    sent: list[dict] = []
+    sent: list[tuple[str, dict]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        sent.append(json.loads(request.content))
+        sent.append((request.url.path, json.loads(request.content)))
         return httpx.Response(200, json={"ok": True})
 
     async def run() -> None:
@@ -24,15 +24,67 @@ def test_telegram_notifier_sends_messages() -> None:
 
     asyncio.run(run())
     assert len(sent) == 5
-    assert all(msg["chat_id"] == "12345" for msg in sent)
-    assert all(msg["parse_mode"] == "HTML" for msg in sent)
-    assert "Grimoirr — Test Notification" in sent[0]["text"]
-    assert "A &lt;B&gt; &amp; C" in sent[1]["text"]
-    assert "Grimoirr — Release Grabbed" in sent[1]["text"]
-    assert "Grimoirr — Library Updated" in sent[2]["text"]
-    assert "2 volumes" in sent[2]["text"]
-    assert "Grimoirr — Upgrade Available" in sent[3]["text"]
-    assert "Grimoirr — Manual Action Required" in sent[4]["text"]
+    assert all(path.endswith("/sendMessage") for path, _ in sent)
+    assert all(msg["chat_id"] == "12345" for _, msg in sent)
+    assert all(msg["parse_mode"] == "HTML" for _, msg in sent)
+    assert "Test Notification" in sent[0][1]["text"]
+    assert "A &lt;B&gt; &amp; C" in sent[1][1]["text"]
+    assert "Release Grabbed" in sent[1][1]["text"]
+    assert "Now Available" in sent[2][1]["text"]
+    assert "2 volumes" in sent[2][1]["text"]
+    assert "Upgrade Available" in sent[3][1]["text"]
+    assert "Manual Action Required" in sent[4][1]["text"]
+
+
+def test_telegram_send_photo_with_fallback() -> None:
+    calls: list[tuple[str, dict]] = []
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    def reject_photo_handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, json.loads(request.content)))
+        if request.url.path.endswith("/sendPhoto"):
+            return httpx.Response(400, json={"ok": False, "description": "wrong type"})
+        return httpx.Response(200, json={"ok": True})
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as http:
+            notifier = TelegramNotifier("tok", "99", client=http)
+            await notifier.notify_imported(
+                "Akira",
+                1,
+                cover_url="https://cdn.example.com/akira.jpg",
+            )
+            # Caption > 1024 skips sendPhoto and uses sendMessage
+            await notifier.send(
+                "x" * 1100,
+                photo_url="https://cdn.example.com/akira.jpg",
+            )
+            # Invalid scheme skips sendPhoto
+            await notifier.send("hi", photo_url="ftp://example.com/cover.jpg")
+
+        assert calls[0][0].endswith("/sendPhoto")
+        assert calls[0][1]["photo"] == "https://cdn.example.com/akira.jpg"
+        assert "<b>Akira</b>" in calls[0][1]["caption"]
+        assert "<i>Now Available</i>" in calls[0][1]["caption"]
+        assert calls[1][0].endswith("/sendMessage")
+        assert calls[2][0].endswith("/sendMessage")
+
+        calls.clear()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reject_photo_handler)) as http:
+            notifier = TelegramNotifier("tok", "99", client=http)
+            await notifier.notify_grabbed(
+                "Blame!",
+                "Blame v01.cbz",
+                900,
+                cover_url="https://cdn.example.com/bad.jpg",
+            )
+        assert [p.rsplit("/", 1)[-1] for p, _ in calls] == ["sendPhoto", "sendMessage"]
+        assert "<b>Blame!</b>" in calls[1][1]["text"]
+
+    asyncio.run(run())
 
 
 def test_telegram_truncates_and_redacts_token_on_error() -> None:
