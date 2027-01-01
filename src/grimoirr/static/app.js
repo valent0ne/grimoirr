@@ -695,13 +695,13 @@ async function loadDownloadsSection() {
               const bad = ["failed", "aborted"].includes(d.status.toLowerCase());
               const clientLabel = d.client === "sabnzbd" ? "SABnzbd" : d.client === "transmission" ? "Transmission" : d.client;
               return `<tr>
-                <td class="dl-name-cell"><strong>${escapeHtml(d.name)}</strong></td>
+                <td class="dl-name-cell" title="${escapeHtml(d.name)}"><strong>${escapeHtml(d.name)}</strong></td>
                 <td class="dl-client-cell"><span class="badge">${escapeHtml(clientLabel)}</span></td>
                 <td class="dl-status-cell${bad ? " status-bad" : ""}">${escapeHtml(d.status)}${d.fail_message ? `<div class="muted">${escapeHtml(d.fail_message)}</div>` : ""}</td>
                 <td class="dl-progress-cell"><span class="progress-cell"><span class="progress-track"><span class="progress-fill" style="width:${pct}%"></span></span><span class="dl-pct">${Math.round(pct)}%</span></span></td>
                 <td class="dl-size-cell">${escapeHtml(d.size)}</td>
                 <td class="dl-speed-cell">${escapeHtml([rateStr, peerStr].filter(Boolean).join(" · "))}</td>
-                <td class="dl-action-cell"><button type="button" class="btn small danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${pct}" aria-label="Delete ${escapeHtml(d.name)}">${ICONS.remove}<span>Delete</span></button></td>
+                <td class="dl-action-cell"><button type="button" class="btn small icon-btn danger" data-dl-client="${escapeHtml(d.client)}" data-dl-id="${escapeHtml(d.id)}" data-dl-history="${d.is_history ? "true" : "false"}" data-dl-name="${escapeHtml(d.name)}" data-dl-progress="${pct}" title="Delete download" aria-label="Delete ${escapeHtml(d.name)}">${ICONS.remove}</button></td>
               </tr>`;
             })
             .join("")}</tbody></table>`
