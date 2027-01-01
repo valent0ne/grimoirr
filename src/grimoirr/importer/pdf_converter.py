@@ -2,6 +2,7 @@
 
 import os
 import tempfile
+import time
 import zipfile
 from contextlib import suppress
 from pathlib import Path
@@ -10,6 +11,34 @@ import pymupdf
 from pydantic import BaseModel
 
 _LOSSLESS_EXTS = frozenset({"jpeg", "jpg", "png", "webp"})
+_TMP_PREFIX = ".grimoirr-pdf-"
+_TMP_SUFFIX = ".cbz.tmp"
+
+
+def cleanup_stale_pdf_temps(
+    root: Path,
+    *,
+    max_age_seconds: int = 3600,
+    recursive: bool = False,
+) -> int:
+    """Delete leftover PDF-to-CBZ temporary files older than ``max_age_seconds``."""
+    if not root.is_dir():
+        return 0
+    pattern = f"{_TMP_PREFIX}*{_TMP_SUFFIX}"
+    entries = root.rglob(pattern) if recursive else root.glob(pattern)
+    removed = 0
+    now = time.time()
+    for path in entries:
+        if not path.is_file():
+            continue
+        try:
+            if max_age_seconds > 0 and (now - path.stat().st_mtime) < max_age_seconds:
+                continue
+            path.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 class PdfConversionResult(BaseModel):
@@ -33,25 +62,33 @@ class PdfToCbzConverter:
     def convert(self, pdf_path: Path, dst_cbz: Path) -> PdfConversionResult:
         """Convert ``pdf_path`` atomically into ``dst_cbz``."""
         dst_cbz.parent.mkdir(parents=True, exist_ok=True)
+        cleanup_stale_pdf_temps(dst_cbz.parent, max_age_seconds=3600, recursive=False)
         lossless_pages = 0
         rendered_pages = 0
         tmp_path: Path | None = None
 
         doc = pymupdf.open(pdf_path)
         try:
+            if doc.needs_pass:
+                raise ValueError("PDF is password-protected.")
             page_count = len(doc)
             if page_count == 0:
                 raise ValueError("PDF contains no pages.")
 
             fd, raw_tmp = tempfile.mkstemp(
-                prefix=".grimoirr-pdf-",
-                suffix=".cbz.tmp",
+                prefix=_TMP_PREFIX,
+                suffix=_TMP_SUFFIX,
                 dir=dst_cbz.parent,
             )
             os.close(fd)
             tmp_path = Path(raw_tmp)
 
-            with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_STORED) as zf:
+            with zipfile.ZipFile(
+                tmp_path,
+                "w",
+                compression=zipfile.ZIP_STORED,
+                allowZip64=True,
+            ) as zf:
                 for idx in range(page_count):
                     page = doc[idx]
                     page_num = idx + 1
@@ -67,6 +104,8 @@ class PdfToCbzConverter:
                         rendered_pages += 1
                     pymupdf.TOOLS.store_shrink(100)
 
+            if os.name == "posix":
+                os.chmod(tmp_path, 0o664)
             os.replace(tmp_path, dst_cbz)
             tmp_path = None
         except Exception:
@@ -90,7 +129,9 @@ class PdfToCbzConverter:
     def _try_extract_single_image(
         doc: pymupdf.Document, page: pymupdf.Page
     ) -> tuple[bytes, str] | None:
-        """Return (image_bytes, ext) when a page is a single unmasked image with no text layer."""
+        """Return (image_bytes, ext) for a full-page unmasked Gray/RGB image with no text layer."""
+        if page.rotation != 0:
+            return None
         images = page.get_images(full=True)
         if len(images) != 1:
             return None
@@ -99,8 +140,16 @@ class PdfToCbzConverter:
             return None
         if page.get_text("text").strip():
             return None
+        rects = page.get_image_rects(xref)
+        if rects:
+            page_area = abs(page.rect.get_area())
+            img_area = abs(rects[0].get_area())
+            if page_area > 0 and img_area < page_area * 0.80:
+                return None
         info = doc.extract_image(xref)
         if not info:
+            return None
+        if info.get("colorspace") not in (1, 3):
             return None
         ext = str(info.get("ext", "")).lower()
         img_bytes = info.get("image")
