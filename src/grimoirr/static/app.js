@@ -982,8 +982,8 @@ function renderSearchModalResults(seriesId, results, headingLabel = "Results", s
               !canGrab
                 ? `<span class="muted">No guid</span>`
                 : isGrabbed
-                  ? `<button type="button" class="btn small" disabled>${ICONS.check}<span>Grabbed</span></button>`
-                  : `<button type="button" class="btn small${r.accepted ? " secondary" : ""}" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}"${r.accepted ? "" : ' title="Override rejection and grab anyway"'}>${ICONS.download}<span>Grab</span></button>`
+                  ? `<button type="button" class="btn small icon-btn status-ok" disabled title="Grabbed" aria-label="Grabbed">${ICONS.check}</button>`
+                  : `<button type="button" class="btn small icon-btn${r.accepted ? " secondary" : ""}" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}" title="${r.accepted ? "Grab release" : "Override rejection and grab anyway"}" aria-label="${r.accepted ? "Grab" : "Override and grab"} ${escapeHtml(r.candidate.title)}">${ICONS.download}</button>`
             }</td>
           </tr>`;
         })
@@ -1038,7 +1038,10 @@ if (searchModalEl) {
     if (grabbed && grabBtn.isConnected) {
       grabBtn.disabled = true;
       grabBtn.classList.remove("secondary");
-      grabBtn.innerHTML = `${ICONS.check}<span>Grabbed</span>`;
+      grabBtn.classList.add("status-ok");
+      grabBtn.title = "Grabbed";
+      grabBtn.setAttribute("aria-label", "Grabbed");
+      grabBtn.innerHTML = ICONS.check;
     }
   });
 }
