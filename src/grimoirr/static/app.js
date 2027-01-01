@@ -676,7 +676,23 @@ async function loadProfiles() {
   if (seriesCache.length) renderSeriesList();
 }
 
+function updateMediaFilterCounts() {
+  const total = seriesCache.length;
+  const comics = seriesCache.filter((s) => s.media_type === "comics").length;
+  const manga = seriesCache.filter((s) => s.media_type === "manga").length;
+  const labels = {
+    all: total > 0 ? `All (${total})` : "All",
+    comics: total > 0 ? `Comics (${comics})` : "Comics",
+    manga: total > 0 ? `Manga (${manga})` : "Manga",
+  };
+  document.querySelectorAll("#library-list-view .chip[data-filter]").forEach((chip) => {
+    const key = chip.dataset.filter;
+    if (key in labels) chip.textContent = labels[key];
+  });
+}
+
 function renderSeriesList() {
+  updateMediaFilterCounts();
   const el = document.getElementById("series-list");
   const q = currentSearchText.trim().toLowerCase();
   const filtered = seriesCache.filter((s) => {
@@ -707,7 +723,7 @@ function renderSeriesList() {
         s.cover_url && s.cover_url.startsWith("https://") ? s.cover_url : "";
       const monitored = isSeriesMonitored(s.status);
       return `
-      <div class="card series-card" data-series-id="${s.id}">
+      <div class="card series-card" data-series-id="${s.id}" data-media-type="${escapeHtml(s.media_type)}">
         <div class="series-top">
           <div class="cover-box cover-box-btn" data-action="open-detail" data-id="${s.id}" role="button" tabindex="0" aria-label="Open ${escapeHtml(s.title)} details" data-initials="${escapeHtml(getInitials(s.title))}">
             <img class="cover-img" src="/api/v1/series/${s.id}/cover" alt="${escapeHtml(s.title)} cover" loading="lazy" data-fallback-cover="${escapeHtml(safeFallback)}" />
@@ -718,7 +734,10 @@ function renderSeriesList() {
               <h3><button type="button" class="series-title-btn" data-action="open-detail" data-id="${s.id}" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</button></h3>
               <span class="badge">${escapeHtml(volText)}</span>
             </div>
-            <p class="muted series-sub">${escapeHtml(labelMediaType(s.media_type))}${s.external_provider ? ` · ${escapeHtml(labelProvider(s.external_provider))}` : ""}</p>
+            <div class="series-sub">
+              <span class="media-pill media-pill-${escapeHtml(s.media_type)}">${escapeHtml(labelMediaType(s.media_type))}</span>
+              ${s.external_provider ? `<span class="muted series-provider">${escapeHtml(labelProvider(s.external_provider))}</span>` : ""}
+            </div>
             <div class="series-status-row">
               <button type="button" class="monitor-toggle${monitored ? " is-monitored" : ""}" data-action="toggle-monitor" data-id="${s.id}" data-status="${escapeHtml(s.status)}" aria-pressed="${monitored ? "true" : "false"}" title="${monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}">
                 ${monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
