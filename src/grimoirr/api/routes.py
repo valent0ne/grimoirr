@@ -728,14 +728,17 @@ async def search_series(
             detail="Prowlarr is not configured.",
         )
     client = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key.get_secret_value())
+    categories = ProwlarrClient.categories_for_media_type(series.media_type)
     try:
         if volume is not None:
-            candidates = await client.search(f"{series.title} v{volume:02d}")
+            candidates = await client.search(
+                f"{series.title} v{volume:02d}", categories=categories
+            )
             ranked = _scorer.rank(candidates, profile, expected_title=series.title)
             matched = [r for r in ranked if r.accepted and volume in r.parsed.volumes]
             if matched:
                 return matched
-            broad_candidates = await client.search(series.title)
+            broad_candidates = await client.search(series.title, categories=categories)
             if broad_candidates:
                 seen_keys = {
                     (c.guid, c.indexer_id, c.title) for c in candidates
@@ -746,7 +749,7 @@ async def search_series(
                         candidates.append(bc)
                         seen_keys.add(key)
         else:
-            candidates = await client.search(series.title)
+            candidates = await client.search(series.title, categories=categories)
     except httpx.TimeoutException:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,

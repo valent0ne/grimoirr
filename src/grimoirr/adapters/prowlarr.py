@@ -4,7 +4,10 @@ from collections.abc import Sequence
 
 import httpx
 
-from grimoirr.models import ReleaseCandidate, ReleaseProtocol
+from grimoirr.models import MediaType, ReleaseCandidate, ReleaseProtocol
+
+PROWLARR_COMICS_CATEGORIES: tuple[int, ...] = (7030,)
+PROWLARR_MANGA_CATEGORIES: tuple[int, ...] = (7030, 7000)
 
 _BOOKS_CAT_MIN = 7000
 _BOOKS_CAT_MAX = 7999
@@ -49,10 +52,19 @@ class ProwlarrClient:
         self._headers = {"X-Api-Key": api_key}
         self._client = client
 
+    @staticmethod
+    def categories_for_media_type(media_type: MediaType) -> tuple[int, ...]:
+        return (
+            PROWLARR_MANGA_CATEGORIES
+            if media_type == MediaType.MANGA
+            else PROWLARR_COMICS_CATEGORIES
+        )
+
     async def search(
         self,
         query: str,
         indexer_ids: Sequence[int] | None = None,
+        categories: Sequence[int] | None = None,
         limit: int = 50,
     ) -> list[ReleaseCandidate]:
         params: list[tuple[str, str]] = [
@@ -62,6 +74,8 @@ class ProwlarrClient:
         ]
         if indexer_ids:
             params.extend(("indexerIds", str(iid)) for iid in indexer_ids)
+        if categories:
+            params.extend(("categories", str(cid)) for cid in categories)
 
         async with self._use_client() as client:
             resp = await client.get(

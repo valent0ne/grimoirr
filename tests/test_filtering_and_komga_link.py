@@ -399,4 +399,25 @@ def test_post_blocklist_endpoint(tmp_path: Path) -> None:
         assert r4.status_code == 422
 
 
+def test_prowlarr_search_passes_category_params() -> None:
+    assert ProwlarrClient.categories_for_media_type(MediaType.COMICS) == (7030,)
+    assert ProwlarrClient.categories_for_media_type(MediaType.MANGA) == (7030, 7000)
+
+    seen_params: list[list[str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_params.append(request.url.params.get_list("categories"))
+        return httpx.Response(200, json=[])
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as hc:
+            client = ProwlarrClient("http://prowlarr:9696", "key", client=hc)
+            await client.search("Low", categories=(7030,))
+            await client.search("Biomega", categories=(7030, 7000))
+
+    asyncio.run(_run())
+    assert seen_params == [["7030"], ["7030", "7000"]]
+
+
+
 
