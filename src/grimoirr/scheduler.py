@@ -424,9 +424,9 @@ class AutomationScheduler:
         removed_torrents = 0
         errors: list[str] = []
         touched_types: set[MediaType] = set()
-        touched_titles: dict[str, int] = {}
-        touched_covers: dict[str, str | None] = {}
-        touched_series_ids: dict[str, int] = {}
+        touched_counts: dict[int, int] = {}
+        touched_titles: dict[int, str] = {}
+        touched_covers: dict[int, str | None] = {}
 
         if not series_list:
             return {"imported": 0, "skipped": 0, "scanned_libraries": 0, "errors": []}
@@ -489,11 +489,11 @@ class AutomationScheduler:
                     if report.imported_files:
                         imported_count += len(report.imported_files)
                         touched_types.add(series.media_type)
-                        touched_titles[series.title] = (
-                            touched_titles.get(series.title, 0) + len(report.imported_files)
+                        touched_counts[series.id] = (
+                            touched_counts.get(series.id, 0) + len(report.imported_files)
                         )
-                        touched_covers.setdefault(series.title, series.cover_url)
-                        touched_series_ids.setdefault(series.title, series.id)
+                        touched_titles[series.id] = series.title
+                        touched_covers.setdefault(series.id, series.cover_url)
                         if self._on_series_imported is not None:
                             with suppress(Exception):
                                 self._on_series_imported(series.id)
@@ -556,11 +556,11 @@ class AutomationScheduler:
                     if report.imported_files:
                         imported_count += len(report.imported_files)
                         touched_types.add(series.media_type)
-                        touched_titles[series.title] = (
-                            touched_titles.get(series.title, 0) + len(report.imported_files)
+                        touched_counts[series.id] = (
+                            touched_counts.get(series.id, 0) + len(report.imported_files)
                         )
-                        touched_covers.setdefault(series.title, series.cover_url)
-                        touched_series_ids.setdefault(series.title, series.id)
+                        touched_titles[series.id] = series.title
+                        touched_covers.setdefault(series.id, series.cover_url)
                         if self._on_series_imported is not None:
                             with suppress(Exception):
                                 self._on_series_imported(series.id)
@@ -622,13 +622,13 @@ class AutomationScheduler:
             and self._settings.telegram_enabled
             and self._settings.telegram_notify_on_import
         ):
-            for title, count in touched_titles.items():
+            for sid, count in touched_counts.items():
                 try:
                     await tg.notify_imported(
-                        title,
+                        touched_titles[sid],
                         count,
-                        cover_url=touched_covers.get(title),
-                        series_id=touched_series_ids.get(title),
+                        cover_url=touched_covers.get(sid),
+                        series_id=sid,
                     )
                 except Exception as exc:
                     logger.exception("Telegram notification failed")
@@ -697,16 +697,48 @@ class AutomationScheduler:
         # Reconcile orphaned DOWNLOADING series with no active queue item past grace period
         if sab_ok and tx_ok and (sab is not None or tx is not None):
             active_names: list[str] = []
+            allowed_sab_cat = (
+                self._settings.sabnzbd_category.strip().casefold()
+                if self._settings.sabnzbd_category
+                else None
+            )
+            allowed_tx_labels = {
+                lbl.strip().casefold()
+                for lbl in (self._settings.transmission_labels or "").split(",")
+                if lbl.strip()
+            }
             if sab is not None:
                 try:
-                    active_names.extend(it.name for it in await sab.get_queue())
+                    for it in await sab.get_queue():
+                        if allowed_sab_cat and (it.category or "").strip().casefold() != (
+                            allowed_sab_cat
+                        ):
+                            continue
+                        active_names.append(it.name)
+                    for hist in await sab.get_history(limit=30):
+                        if allowed_sab_cat and (hist.category or "").strip().casefold() != (
+                            allowed_sab_cat
+                        ):
+                            continue
+                        if (
+                            hist.status.strip().lower() == "completed"
+                            and not self._is_processed(f"sab:{hist.nzo_id}")
+                        ):
+                            active_names.append(hist.name)
                 except Exception as exc:
                     sab_ok = False
                     logger.exception("SABnzbd queue check failed during stale reconciliation")
                     errors.append(f"sabnzbd queue: {exc}")
             if tx is not None and sab_ok:
                 try:
-                    active_names.extend(t.name for t in await tx.list_torrents())
+                    for t in await tx.list_torrents():
+                        if allowed_tx_labels and not any(
+                            lbl.strip().casefold() in allowed_tx_labels for lbl in t.labels
+                        ):
+                            continue
+                        proc_key = f"tx:{t.id}:{t.total_size}:{t.name}"
+                        if t.percent_done < 1.0 or not self._is_processed(proc_key):
+                            active_names.append(t.name)
                 except Exception as exc:
                     tx_ok = False
                     logger.exception("Transmission queue check failed during stale reconciliation")

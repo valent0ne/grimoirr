@@ -263,9 +263,10 @@ a.badge-link svg {
 }
 .toast-close:hover,
 .toast-close:focus-visible {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-3);
   color: var(--text-strong);
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .toast-progress {
   position: absolute;
@@ -290,6 +291,12 @@ a.badge-link svg {
 @keyframes toast-progress {
   from { transform: scaleX(1); }
   to { transform: scaleX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .toast-leaving {
+    animation: none;
+  }
 }
 @media (max-width: 768px) {
   .toast-container {
@@ -1026,12 +1033,6 @@ input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
   gap: var(--space-2);
 }
 .card-title-row h3 { min-width: 0; }
-.library-controls {
-  display: flex;
-  gap: var(--space-2);
-  margin-bottom: var(--space-4);
-  flex-wrap: wrap;
-}
 .search-input-wrap {
   position: relative;
   flex: 1 1 auto;
@@ -1487,14 +1488,14 @@ input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr);
+  grid-template-columns: 220px minmax(0, 1fr);
   gap: var(--space-6);
   align-items: start;
 }
 .detail-cover {
-  width: 210px;
-  min-width: 210px;
-  height: 315px;
+  width: 220px;
+  min-width: 220px;
+  height: 330px;
   border-radius: var(--radius-lg);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
@@ -1502,9 +1503,9 @@ input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
 .detail-hero-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 0.6rem;
   min-width: 0;
-  min-height: 315px;
+  min-height: 330px;
 }
 .detail-eyebrow {
   display: flex;
@@ -1593,7 +1594,7 @@ input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
   align-items: center;
   gap: var(--space-2);
   margin-top: auto;
-  padding-top: var(--space-3);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--border-subtle);
 }
 .detail-actions .action-menu { margin-left: auto; }
@@ -1607,10 +1608,10 @@ input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
   right: 0;
   min-width: 210px;
   padding: var(--space-1);
-  background: var(--surface-elevated, var(--surface));
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg, 0 10px 28px rgba(0, 0, 0, 0.35));
+  box-shadow: var(--shadow-lg);
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -1624,7 +1625,7 @@ input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
   min-height: 36px;
   padding: var(--space-2) var(--space-3);
   border: 0;
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -1637,13 +1638,14 @@ input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
 .action-menu-item svg { flex-shrink: 0; opacity: 0.85; }
 .action-menu-item:hover,
 .action-menu-item:focus-visible {
-  background: var(--surface-hover, rgba(255, 255, 255, 0.08));
-  outline: none;
+  background: var(--surface-3);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
-.action-menu-item.danger { color: var(--danger-text, #f87171); }
+.action-menu-item.danger { color: var(--bad-text); }
 .action-menu-item.danger:hover,
 .action-menu-item.danger:focus-visible {
-  background: var(--danger-soft, rgba(239, 68, 68, 0.14));
+  background: var(--bad-soft);
 }
 .action-menu-divider {
   height: 1px;
@@ -2099,7 +2101,6 @@ td.vol-files-cell { min-width: 240px; }
   .downloads-table .dl-name-cell strong { white-space: normal; overflow: visible; text-overflow: clip; }
   .downloads-table .dl-action-cell { grid-area: action; align-self: start; justify-self: end; }
   .downloads-table .dl-action-cell .btn { padding: var(--space-1) var(--space-2); min-height: 32px; }
-  .downloads-table .dl-action-cell .btn span { display: none; }
   .downloads-table .dl-client-cell { grid-area: client; }
   .downloads-table .dl-status-cell { grid-area: status; justify-self: end; text-align: right; font-size: var(--text-xs); overflow-wrap: anywhere; }
   .downloads-table .dl-progress-cell { grid-area: progress; }

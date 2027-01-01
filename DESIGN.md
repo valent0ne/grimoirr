@@ -41,7 +41,7 @@ All inline status/metadata pills share a single geometry so mixed rows (e.g., Se
 | Context | Desktop | Mobile (`<=640px`) |
 |---|---|---|
 | Library card (`.cover-box`) | `92 × 138px` | `84 × 126px` |
-| Series Detail (`.detail-cover`) | `210 × 315px` | `170 × 255px` (centered hero) |
+| Series Detail (`.detail-cover`) | `220 × 330px` | `170 × 255px` (centered hero) |
 | Add Series results (`.add-result-cover`) | `92 × 138px` | `80 × 120px` |
 | Telegram notification cover | `600 × 900px` full-bleed center-crop JPEG (matches Seerr `w600_and_h900_bestv2`) | Same |
 
@@ -52,7 +52,7 @@ PDF-to-CBZ conversion prefers lossless extraction of embedded single images; vec
 - **Active sidebar nav (`.nav-item.active`):** Soft rounded fill (`background: var(--accent-soft); border-color: var(--accent-border); color: var(--text-strong);`).
 - **Library header (`.library-header`):** Single header row with `Series` title + compact `#scheduler-badge` (`Auto ON`) on the left, and `Search Wanted` + `+ Add Series` + `⋮ Actions` overflow menu on the right.
 - **Filter bar (`.library-filter-bar`):** Segmented media control (`All (N) | Comics (N) | Manga (N)`), search input (with leading icon, inline `×` clear, `Esc` shortcut), and status dropdown.
-- **Series Detail action bar (`.detail-actions`):** Keep 3 primary actions visible (`Search Missing`, `Manual Search`, `Scan`) and group secondary/destructive actions (`Refresh Metadata`, `Rename Files`, `Convert All PDFs`, `Edit Series`, divider, `Remove Series`) inside the `⋮ More` popover (`.action-menu`).
+- **Series Detail hero (`.detail-hero`):** Editorial card with subtle blurred ambient cover backdrop (`.detail-hero-backdrop` scrim fading to `var(--surface)` so contrast stays high while `.detail-header-card` keeps `overflow: visible` for `.action-menu-popover`). Desktop: `220 × 330px` cover left + right info column with bottom-anchored action bar. Mobile (`<=640px`): centered `170 × 255px` poster hero with centered metadata/pills.
 - **Mobile button height parity (`<=640px`):** All buttons in `.library-header-actions` and `.detail-actions` share an explicit `height: 40px; min-height: 40px; box-sizing: border-box;` (icon-only buttons are `40 × 40px` with `padding: 0`).
 
 ## 6. Tables, Modals & Toasts
