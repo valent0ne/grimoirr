@@ -44,7 +44,7 @@ _LANGUAGE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "fr",
         re.compile(
-            r"\b(?:french|int[eé]grale|vf|vff|vostfr|tome\s*\d+)\b"
+            r"\b(?:french|int[eé]grale|vff|vostfr|tome\s*\d+)\b"
             r"|(?<![A-Za-z0-9])t0\d{1,2}(?![A-Za-z0-9])"
             r"|(?<=[\[\(])fr(?=[\]\)])"
             r"|paprika\+",
@@ -64,8 +64,9 @@ _NON_COMIC_MEDIA_RE = re.compile(
     r"1080p|2160p|720p|480p|uhd|ntsc|pal|dvd5|dvd9|dvdr|dvdrip|bluray|bdrip|brrip"
     r"|web-dl|webrip|hdtv|remux|x264|x265|h\.?264|h\.?265|xvid|divx|hevc|ac3|ddp?\.?[25]\.[01]|atmos|truehd"
     r"|flac|mp3|aac|dts-hd|alac|wav|ape|lossless|image\.cue|s\d{2}e\d{2}"
-    r"|rune|codex|skidrow|fitgirl|dodi|elamigos|tenoke|plaza|repack|update\.v\d+\.\d+"
-    r")(?![A-Za-z0-9])",
+    r"|update\.v\d+\.\d+"
+    r")(?![A-Za-z0-9])"
+    r"|-(?:rune|codex|skidrow|fitgirl|dodi|elamigos|tenoke|plaza)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _PAR2_BLOCK_RE = re.compile(r"\.vol\d+\+\d+\.par2\b", re.IGNORECASE)
@@ -148,6 +149,7 @@ class ReleaseParser:
             release_group = (group_match.group(1) or group_match.group(2) or "").strip() or None
 
         detected_language = self._detect_language(cleaned_title)
+        media_check_title = self._strip_expected_title_prefix(cleaned_title, expected_title)
         return ParsedRelease(
             raw_title=raw_title,
             edition_tier=edition_tier,
@@ -158,7 +160,7 @@ class ReleaseParser:
             is_digital=bool(_DIGITAL_RE.search(cleaned_title)),
             detected_language=detected_language,
             is_non_english=detected_language is not None,
-            is_non_comic_media=bool(_NON_COMIC_MEDIA_RE.search(cleaned_title)) or is_junk,
+            is_non_comic_media=bool(_NON_COMIC_MEDIA_RE.search(media_check_title)) or is_junk,
             year=int(year_match.group(1)) if year_match else None,
             release_group=release_group,
         )

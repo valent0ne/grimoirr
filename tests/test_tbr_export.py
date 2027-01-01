@@ -41,6 +41,8 @@ def _make_repo(tmp_path: Path) -> GrimoirrRepository:
 def test_dedupe_title_normalization_and_editions() -> None:
     assert normalize_series_title("Tokyo Ghost Deluxe Edition") == "tokyo ghost"
     assert normalize_series_title("Saga, Vol. 1") == "saga"
+    assert normalize_series_title("Saga (Vol. 1)") == "saga"
+    assert normalize_series_title("Black Science (Omnibus 1)") == "black science"
     assert normalize_series_title("Black Science Compendium") == "black science"
     assert normalize_series_title("BIOMEGA - Master Edition (2019)") == "biomega"
     assert normalize_series_title("Carbon & Silicon") == "carbon and silicon"
@@ -53,6 +55,10 @@ def test_dedupe_title_normalization_and_editions() -> None:
 
     keys = extract_title_keys("Tokyo Ghost, Vol. 1: Atomic Garden (Tokyo Ghost, #1)")
     assert "tokyo ghost" in keys
+    # Distinct subtitled franchise series must NOT collide on base franchise name
+    assert extract_title_keys("Batman: Year One").isdisjoint(
+        extract_title_keys("Batman: The Long Halloween")
+    )
     assert authors_overlap("Rick Remender, Sean Murphy", "Rick Remender")
     assert not authors_overlap("Rick Remender", "Kieron Gillen")
 
@@ -193,8 +199,9 @@ def test_anilist_export_skips_all_statuses_and_related_editions(tmp_path: Path) 
                     "Page": {
                         "media": [
                             {
-                                "id": 108832,
-                                "title": {"english": "HEART GEAR"},
+                                "id": 208832,
+                                "title": {"english": "Heart Gear"},
+                                "synonyms": [],
                             }
                         ]
                     }
@@ -221,6 +228,7 @@ def test_anilist_export_skips_all_statuses_and_related_editions(tmp_path: Path) 
             reasons = {s.title: s.reason for s in res.skipped_existing}
             assert "DROPPED" in reasons["Biomega"]
             assert "related/alternate" in reasons["Rebuild World"]
+            assert "alternate title" in reasons["Heart Gear"]
             assert "PAUSED" in reasons["Heart Gear"]
 
     asyncio.run(_run())
@@ -309,6 +317,149 @@ def test_goodreads_parse_export_csv() -> None:
     assert len(books) == 1
     assert books[0].shelf == "read"
     assert books[0].isbn == "1234567890"
+
+    # UTF-8 BOM CSV must still parse cleanly
+    bom_csv = "\ufeff" + sample
+    bom_books = GoodreadsClient.parse_export_csv(bom_csv)
+    assert len(bom_books) == 1
+    assert bom_books[0].title == "Punk Rock Jesus Deluxe Edition"
+
+
+def test_goodreads_security_and_pagination_guards() -> None:
+    import pytest
+
+    from grimoirr.adapters.goodreads import validate_goodreads_user_id
+
+    # Invalid user IDs blocked
+    for bad_id in ("../admin", "123?foo=bar", "123#frag", "not-a-valid-id"):
+        with pytest.raises(ValueError):
+            validate_goodreads_user_id(bad_id)
+
+    # Unsafe XML / malformed XML raises ValueError (not ParseError / 500)
+    with pytest.raises(ValueError):
+        GoodreadsClient.parse_rss_xml("<!DOCTYPE foo><rss/>")
+    with pytest.raises(ValueError):
+        GoodreadsClient.parse_rss_xml("<html><body>Login required</body></html>")
+
+    # Secret rss_key must never appear in exception message on HTTP 404
+    def err_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, text="Not Found")
+
+    async def _run_err() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as hc:
+            client = GoodreadsClient(client=hc)
+            with pytest.raises(RuntimeError) as exc_info:
+                await client.fetch_rss_library("12345", rss_key="super-secret-rss-key")
+            assert "super-secret-rss-key" not in str(exc_info.value)
+            assert "404" in str(exc_info.value)
+
+    asyncio.run(_run_err())
+
+    # Pagination continues past a <200-item page (Goodreads caps at 100)
+    pages_seen: list[str] = []
+
+    def page_handler(req: httpx.Request) -> httpx.Response:
+        page = req.url.params.get("page", "1")
+        pages_seen.append(page)
+        if page == "1":
+            items = "".join(
+                f"<item><book_id>{i}</book_id><title>Book {i}</title></item>" for i in range(1, 51)
+            )
+            return httpx.Response(200, text=f"<rss><channel>{items}</channel></rss>")
+        if page == "2":
+            xml_p2 = (
+                "<rss><channel><item><book_id>51</book_id>"
+                "<title>Book 51</title></item></channel></rss>"
+            )
+            return httpx.Response(200, text=xml_p2)
+        return httpx.Response(200, text="<rss><channel></channel></rss>")
+
+    async def _run_pages() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(page_handler)) as hc:
+            client = GoodreadsClient(client=hc)
+            books = await client.fetch_rss_library("12345")
+            assert len(books) == 51
+            assert pages_seen == ["1", "2", "3"]
+
+    asyncio.run(_run_pages())
+
+
+def test_anilist_export_no_fuzzy_match_and_viewer_mismatch(tmp_path: Path) -> None:
+    import pytest
+
+    repo = _make_repo(tmp_path)
+    repo.create_series(
+        SeriesCreate(
+            title="Obscure Nonexistent Manga",
+            media_type=MediaType.MANGA,
+            profile_id="manga-tankobon-default",
+            status=SeriesStatus.WANTED,
+        )
+    )
+    mutated: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode())
+        q = body["query"]
+        if "Viewer" in q:
+            return httpx.Response(200, json={"data": {"Viewer": {"id": 42}}})
+        if "MediaListCollection" in q:
+            return httpx.Response(200, json={"data": {"MediaListCollection": {"lists": []}}})
+        if "SaveMediaListEntry" in q:
+            mutated.append(body["variables"]["mediaId"])
+            return httpx.Response(
+                200, json={"data": {"SaveMediaListEntry": {"id": 1, "status": "PLANNING"}}}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "Page": {
+                        "media": [
+                            {
+                                "id": 9999,
+                                "title": {"english": "Completely Different Manga"},
+                                "synonyms": [],
+                            }
+                        ]
+                    }
+                }
+            },
+        )
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as hc:
+            client = AniListClient(access_token="tok", client=hc)
+            svc = AniListExportService(repo, client)
+
+            # Fuzzy mismatch must go to unmatched, NOT mutate AniList
+            res = await svc.export_tbr(dry_run=False)
+            assert res.unmatched == ["Obscure Nonexistent Manga"]
+            assert mutated == []
+
+            # Mismatched user_id must be rejected on non-dry-run export
+            with pytest.raises(ValueError, match="authenticated token"):
+                await svc.export_tbr(user_id=999, dry_run=False)
+
+    asyncio.run(_run())
+
+
+def test_goodreads_csv_formula_sanitization(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    s = repo.create_series(
+        SeriesCreate(
+            title="=HYPERLINK(\"http://evil\")",
+            media_type=MediaType.COMICS,
+            profile_id="comics-collected-default",
+            authors="+SUM(1,2)",
+            publisher="@cmd",
+        )
+    )
+    csv_out = GoodreadsClient.build_tbr_csv([s])
+    rows = list(csv.DictReader(io.StringIO(csv_out)))
+    assert rows[0]["Title"].startswith("'")
+    assert rows[0]["Author"].startswith("'")
+    assert rows[0]["Publisher"].startswith("'")
 
 
 def test_export_api_routes_and_modal_html(tmp_path: Path) -> None:

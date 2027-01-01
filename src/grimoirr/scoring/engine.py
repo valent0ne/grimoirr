@@ -37,12 +37,15 @@ LANGUAGE_PRIORITY_STEP = 150
 _BRACKET_TAG_RE = re.compile(r"\[[^\]]*\]")
 _LEADING_BRACKET_RE = re.compile(r"^(?:\s*\[[^\]]*\])+\s*")
 _LEADING_PUBLISHER_RE = re.compile(
-    r"^(?:image[\s._-]+comics|dc[\s._-]+comics|dark[\s._-]+horse(?:[\s._-]+comics)?"
-    r"|marvel(?:[\s._-]+comics)?|vertigo|idw(?:[\s._-]+publishing)?|boom!?[\s._-]+studios"
-    r"|dynamite(?:[\s._-]+entertainment)?|valiant(?:[\s._-]+comics)?|oni[\s._-]+press"
-    r"|skybound|aftershock(?:[\s._-]+comics)?|vault[\s._-]+comics|titan[\s._-]+comics"
-    r"|humanoids|magnetic[\s._-]+press|kodansha(?:[\s._-]+comics)?|viz[\s._-]+media"
-    r"|seven[\s._-]+seas|yen[\s._-]+press)[\s._-]+",
+    r"^(?:"
+    r"(?:image[\s._-]+comics|dc[\s._-]+comics|dark[\s._-]+horse(?:[\s._-]+comics)?"
+    r"|marvel[\s._-]+comics|idw[\s._-]+publishing|boom!?[\s._-]+studios"
+    r"|dynamite[\s._-]+entertainment|valiant[\s._-]+comics|oni[\s._-]+press"
+    r"|aftershock[\s._-]+comics|vault[\s._-]+comics|titan[\s._-]+comics"
+    r"|magnetic[\s._-]+press|kodansha[\s._-]+comics|viz[\s._-]+media"
+    r"|seven[\s._-]+seas|yen[\s._-]+press)[\s._:–-]+"
+    r"|(?:marvel|vertigo|valiant|dynamite|skybound|aftershock|humanoids|idw|kodansha)[\s._]*[-–:]\s*"
+    r")",
     re.IGNORECASE,
 )
 _TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
@@ -77,7 +80,7 @@ class TitleMatcher:
     @classmethod
     def matches(cls, candidate_title: str, expected_title: str) -> bool:
         """Verify expected_title matches as a contiguous prefix outside leading bracket tags."""
-        stripped = _LEADING_BRACKET_RE.sub("", candidate_title)
+        stripped = _LEADING_BRACKET_RE.sub("", candidate_title.lstrip())
         if _LEADING_PUBLISHER_RE.match(expected_title.strip() + " ") is None:
             stripped = _LEADING_PUBLISHER_RE.sub("", stripped)
         unbracketed = _BRACKET_TAG_RE.sub(" ", stripped).casefold()

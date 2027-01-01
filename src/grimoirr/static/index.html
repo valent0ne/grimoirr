@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Grimoirr — Volume-First Comics &amp; Manga</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔮</text></svg>" />
-    <link rel="stylesheet" href="/static/styles.css?v=0.29.0" />
+    <link rel="stylesheet" href="/static/styles.css?v=0.30.0-dev" />
   </head>
   <body>
     <header class="topbar">
@@ -483,6 +483,7 @@
           <button type="button" id="tracker-sync-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
+          <div id="tracker-modal-error" class="status-bad settings-hint hidden" role="alert"></div>
           <div class="filters tracker-mode-tabs" role="group" aria-label="Tracker action">
             <button type="button" class="chip active" aria-pressed="true" data-tracker-mode="import-anilist">Import AniList</button>
             <button type="button" class="chip" aria-pressed="false" data-tracker-mode="export-anilist">Export &rarr; AniList</button>
@@ -518,7 +519,7 @@
               <button type="button" id="anilist-export-preview-btn" class="btn"><span>Preview</span></button>
               <button type="submit" id="anilist-export-submit-btn" class="btn primary"><span>Export to AniList</span></button>
             </div>
-            <div id="anilist-export-results" class="tracker-results hidden"></div>
+            <div id="anilist-export-results" class="tracker-results hidden" aria-live="polite"></div>
           </form>
 
           <form id="goodreads-export-form" class="tracker-pane hidden" data-tracker-pane="export-goodreads">
@@ -548,12 +549,12 @@
               <button type="submit" id="goodreads-export-submit-btn" class="btn primary"><span>Generate TBR CSV</span></button>
               <button type="button" id="goodreads-download-csv-btn" class="btn secondary hidden"><span>Download CSV</span></button>
             </div>
-            <div id="goodreads-export-results" class="tracker-results hidden"></div>
+            <div id="goodreads-export-results" class="tracker-results hidden" aria-live="polite"></div>
           </form>
         </div>
       </div>
     </dialog>
 
-    <script src="/static/app.js?v=0.29.0"></script>
+    <script src="/static/app.js?v=0.30.0-dev"></script>
   </body>
 </html>

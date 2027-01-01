@@ -10,6 +10,10 @@ from pydantic import BaseModel, Field
 from grimoirr.models import MediaType, MetadataMatch, MetadataRateLimitError
 
 ANILIST_GRAPHQL_URL = "https://graphql.anilist.co"
+ANILIST_PROVIDER = "anilist"
+ANILIST_MEDIA_TYPE_MANGA = "MANGA"
+ANILIST_STATUS_PLANNING = "PLANNING"
+ANILIST_STATUS_UNKNOWN = "UNKNOWN"
 ANILIST_RELATED_EDITION_TYPES: frozenset[str] = frozenset(
     {"ALTERNATIVE", "ADAPTATION", "PARENT", "COMPILATION", "CONTAINS", "OTHER"}
 )
@@ -36,6 +40,7 @@ query ($search: String!) {
       status
       volumes
       title { english romaji native }
+      synonyms
       startDate { year }
       endDate { year }
       description(asHtml: false)
@@ -159,6 +164,20 @@ class AniListClient:
         media_items = ((data.get("data") or {}).get("Page") or {}).get("media") or []
         return [m for item in media_items if (m := self._to_match(item)) is not None]
 
+    async def search_manga_with_titles(self, query: str) -> list[tuple[int, list[str]]]:
+        """Search AniList manga returning (media_id, all titles + synonyms)."""
+        data = await self._gql(_SEARCH_QUERY, {"search": query})
+        media_items = ((data.get("data") or {}).get("Page") or {}).get("media") or []
+        results: list[tuple[int, list[str]]] = []
+        for item in media_items:
+            mid = item.get("id")
+            if not isinstance(mid, int):
+                continue
+            titles = self._collect_titles(item.get("title"), item.get("synonyms"))
+            if titles:
+                results.append((mid, titles))
+        return results
+
     async def get_manga_by_id(self, media_id: int) -> MetadataMatch | None:
         try:
             data = await self._gql(_BY_ID_QUERY, {"id": media_id})
@@ -224,7 +243,7 @@ class AniListClient:
                 if not isinstance(mid, int) or mid in seen_ids:
                     continue
                 seen_ids.add(mid)
-                status_val = str(raw_entry.get("status") or "UNKNOWN")
+                status_val = str(raw_entry.get("status") or ANILIST_STATUS_UNKNOWN)
                 titles = self._collect_titles(media.get("title"), media.get("synonyms"))
                 related_ids: set[int] = set()
                 related_titles: list[str] = []
@@ -234,7 +253,7 @@ class AniListClient:
                     node = edge.get("node") or {}
                     if rel_type not in ANILIST_RELATED_EDITION_TYPES:
                         continue
-                    if node.get("type") != "MANGA":
+                    if node.get("type") != ANILIST_MEDIA_TYPE_MANGA:
                         continue
                     nid = node.get("id")
                     if isinstance(nid, int):
@@ -287,7 +306,7 @@ class AniListClient:
     def _parse_retry_after(headers: httpx.Headers) -> float:
         retry_raw = headers.get("Retry-After", "")
         try:
-            return float(retry_raw)
+            return max(1.0, float(retry_raw))
         except ValueError:
             pass
         reset_raw = headers.get("X-RateLimit-Reset", "")

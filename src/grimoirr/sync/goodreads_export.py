@@ -9,8 +9,9 @@ from grimoirr.adapters.goodreads import (
 )
 from grimoirr.db import GrimoirrRepository
 from grimoirr.models import MediaType, SeriesResponse, SeriesStatus
-from grimoirr.sync.anilist_export import TbrExportItem, TbrSkippedItem
 from grimoirr.sync.dedupe import (
+    TbrExportItem,
+    TbrSkippedItem,
     authors_overlap,
     extract_goodreads_series_name,
     extract_title_keys,

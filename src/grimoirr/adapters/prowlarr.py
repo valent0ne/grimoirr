@@ -13,6 +13,9 @@ _BOOKS_CAT_MIN = 7000
 _BOOKS_CAT_MAX = 7999
 _NON_BOOK_CAT_MIN = 1000
 _NON_BOOK_CAT_MAX = 6999
+_OTHER_CAT_MIN = 8000
+_OTHER_CAT_MAX = 8999
+_CUSTOM_CAT_MIN = 100000
 
 
 def _extract_category_ids(raw_categories: object) -> list[int]:
@@ -29,14 +32,17 @@ def _extract_category_ids(raw_categories: object) -> list[int]:
 
 
 def _is_non_book_only_categories(cat_ids: list[int]) -> bool:
-    if not cat_ids:
+    std_ids = [cid for cid in cat_ids if cid < _CUSTOM_CAT_MIN]
+    if not std_ids:
         return False
     has_book_or_other = any(
-        (_BOOKS_CAT_MIN <= cid <= _BOOKS_CAT_MAX) or cid >= 8000 for cid in cat_ids
+        (_BOOKS_CAT_MIN <= cid <= _BOOKS_CAT_MAX)
+        or (_OTHER_CAT_MIN <= cid <= _OTHER_CAT_MAX)
+        for cid in std_ids
     )
     if has_book_or_other:
         return False
-    return all(_NON_BOOK_CAT_MIN <= cid <= _NON_BOOK_CAT_MAX for cid in cat_ids)
+    return all(_NON_BOOK_CAT_MIN <= cid <= _NON_BOOK_CAT_MAX for cid in std_ids)
 
 
 class ProwlarrClient:

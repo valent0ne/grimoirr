@@ -1,15 +1,19 @@
-"""Shared title normalization and alternate-edition deduplication helpers."""
+"""Shared title normalization, alternate-edition deduplication, and TBR models."""
 
 import re
 import unicodedata
 
+from pydantic import BaseModel
+
 _NON_ASCII_COMBINING = "Mn"
+_MAX_TITLE_INPUT_LEN = 512
 _GOODREADS_SERIES_RE = re.compile(r"\(([^()]+?)(?:,\s*|\s+)#\d+(?:\s*[-–]\s*\d+)?\)\s*$")
 _PAREN_META_RE = re.compile(
     r"\s*[\(\[]\s*(?:"
     r"\d{4}"
-    r"|[^)\]]*(?:#\d+|deluxe|omnibus|compendium|edition|collection|complete|hardcover|tpb"
-    r"|digital|manga|graphic novel|box set|kanzenban|full color|vol\.?|volume|book|tome)"
+    r"|[^()\[\]]*(?:#\d+|\b(?:deluxe|omnibus|compendium|edition|collection|complete"
+    r"|hardcover|tpb|digital|manga|graphic novel|box set|kanzenban|full color"
+    r"|vol\.?|volume|book|tome)\b)[^()\[\]]*"
     r")\s*[\)\]]",
     re.IGNORECASE,
 )
@@ -59,17 +63,40 @@ _MIN_BASE_TITLE_LEN = 5
 _MIN_BASE_TITLE_WORDS = 2
 
 
+class TbrExportItem(BaseModel):
+    """A series exported (or queued for export) to a tracker TBR list."""
+
+    series_id: int
+    title: str
+    external_id: str | None = None
+
+
+class TbrSkippedItem(BaseModel):
+    """A series skipped during TBR export because it already exists."""
+
+    series_id: int
+    title: str
+    reason: str
+    matched_title: str | None = None
+    matched_status: str | None = None
+
+
 def _strip_accents_lower(raw: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", raw)
+    bounded = raw[:_MAX_TITLE_INPUT_LEN]
+    decomposed = unicodedata.normalize("NFKD", bounded)
     stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != _NON_ASCII_COMBINING)
     return stripped.lower().replace("&", " and ")
+
+
+def _strip_punct_ws(text: str) -> str:
+    return _WS_RE.sub(" ", _PUNCT_RE.sub(" ", text)).strip()
 
 
 def extract_goodreads_series_name(raw_title: str) -> str | None:
     """Extract normalized series name from Goodreads notation like '(Tokyo Ghost, #1)'."""
     if not raw_title:
         return None
-    match = _GOODREADS_SERIES_RE.search(raw_title.strip())
+    match = _GOODREADS_SERIES_RE.search(raw_title[:_MAX_TITLE_INPUT_LEN].strip())
     if not match:
         return None
     cleaned = _clean_normalized(_strip_accents_lower(match.group(1)))
@@ -85,9 +112,7 @@ def _clean_normalized(text: str) -> str:
         cur = _VOLUME_SUFFIX_RE.sub("", cur).strip()
         cur = _EDITION_SUFFIX_RE.sub("", cur).strip()
         cur = cur.rstrip(" ,:-–")
-    cur = _PUNCT_RE.sub(" ", cur)
-    cur = _WS_RE.sub(" ", cur).strip()
-    return cur
+    return _strip_punct_ws(cur)
 
 
 def normalize_series_title(raw: str) -> str:
@@ -98,25 +123,36 @@ def normalize_series_title(raw: str) -> str:
 
 
 def extract_title_keys(raw_title: str) -> set[str]:
-    """Return normalized match keys for a title including Goodreads series and base subtitle."""
+    """Return normalized match keys for a title including Goodreads series and volume base."""
     keys: set[str] = set()
     if not raw_title or not raw_title.strip():
         return keys
 
-    norm_full = normalize_series_title(raw_title)
+    bounded = raw_title[:_MAX_TITLE_INPUT_LEN].strip()
+    norm_full = normalize_series_title(bounded)
     if norm_full:
         keys.add(norm_full)
 
-    gr_series = extract_goodreads_series_name(raw_title)
+    gr_series = extract_goodreads_series_name(bounded)
     if gr_series:
         keys.add(gr_series)
 
-    base_parts = _SPLIT_BASE_RE.split(raw_title.strip(), maxsplit=1)
+    base_parts = _SPLIT_BASE_RE.split(bounded, maxsplit=1)
     if len(base_parts) > 1:
-        norm_base = normalize_series_title(base_parts[0])
-        if norm_base and (
-            len(norm_base) >= _MIN_BASE_TITLE_LEN
-            or len(norm_base.split()) >= _MIN_BASE_TITLE_WORDS
+        raw_base = _strip_accents_lower(base_parts[0])
+        plain_base = _strip_punct_ws(raw_base)
+        norm_base = _clean_normalized(raw_base)
+        # Emit base title only when a volume/edition marker was stripped from it
+        # (e.g. "Tokyo Ghost, Vol. 1: Atomic Garden" -> "tokyo ghost"), preventing
+        # distinct subtitled franchise series from colliding (e.g. "Batman: Year One"
+        # vs "Batman: The Long Halloween").
+        if (
+            norm_base
+            and norm_base != plain_base
+            and (
+                len(norm_base) >= _MIN_BASE_TITLE_LEN
+                or len(norm_base.split()) >= _MIN_BASE_TITLE_WORDS
+            )
         ):
             keys.add(norm_base)
 
@@ -132,7 +168,7 @@ def _author_last_names(raw: str | None) -> set[str]:
     if not raw:
         return set()
     last_names: set[str] = set()
-    for part in _AUTHOR_SPLIT_RE.split(raw):
+    for part in _AUTHOR_SPLIT_RE.split(raw[:_MAX_TITLE_INPUT_LEN]):
         tokens = _TOKEN_RE.findall(_strip_accents_lower(part))
         if tokens:
             last_names.add(tokens[-1])

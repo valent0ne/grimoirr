@@ -3,28 +3,23 @@
 import httpx
 from pydantic import BaseModel, Field
 
-from grimoirr.adapters.anilist import AniListClient, AniListListEntry
+from grimoirr.adapters.anilist import (
+    ANILIST_PROVIDER,
+    ANILIST_STATUS_PLANNING,
+    AniListClient,
+    AniListListEntry,
+)
 from grimoirr.db import GrimoirrRepository
 from grimoirr.models import MediaType, MetadataRateLimitError, SeriesResponse, SeriesStatus
-from grimoirr.sync.dedupe import extract_title_keys, normalize_series_title
+from grimoirr.sync.dedupe import (
+    TbrExportItem,
+    TbrSkippedItem,
+    extract_title_keys,
+    is_short_title_key,
+    normalize_series_title,
+)
 
-
-class TbrExportItem(BaseModel):
-    """A series exported (or queued for export) to a tracker TBR list."""
-
-    series_id: int
-    title: str
-    external_id: str | None = None
-
-
-class TbrSkippedItem(BaseModel):
-    """A series skipped during TBR export because it already exists."""
-
-    series_id: int
-    title: str
-    reason: str
-    matched_title: str | None = None
-    matched_status: str | None = None
+__all__ = ["AniListExportResult", "AniListExportService", "TbrExportItem", "TbrSkippedItem"]
 
 
 class AniListExportResult(BaseModel):
@@ -51,13 +46,50 @@ class AniListExportService:
         status_filter: SeriesStatus | None = None,
         dry_run: bool = False,
     ) -> AniListExportResult:
+        if self._client._client is not None:
+            return await self._export_with_client(
+                self._client,
+                user_id=user_id,
+                status_filter=status_filter,
+                dry_run=dry_run,
+            )
+        async with httpx.AsyncClient(timeout=20.0) as shared_http:
+            shared_client = AniListClient(
+                access_token=self._client._access_token, client=shared_http
+            )
+            return await self._export_with_client(
+                shared_client,
+                user_id=user_id,
+                status_filter=status_filter,
+                dry_run=dry_run,
+            )
+
+    async def _export_with_client(
+        self,
+        client: AniListClient,
+        *,
+        user_id: int | None,
+        status_filter: SeriesStatus | None,
+        dry_run: bool,
+    ) -> AniListExportResult:
         result = AniListExportResult(dry_run=dry_run)
-        resolved_user_id = user_id if user_id is not None else await self._client.get_viewer_id()
-        existing_entries = await self._client.get_all_manga_entries(resolved_user_id)
+        if not dry_run:
+            viewer_id = await client.get_viewer_id()
+            if user_id is not None and user_id != viewer_id:
+                raise ValueError(
+                    "Cannot export to another user's AniList list; "
+                    "user_id must match the authenticated token."
+                )
+            resolved_user_id = viewer_id
+        else:
+            resolved_user_id = user_id if user_id is not None else await client.get_viewer_id()
+
+        existing_entries = await client.get_all_manga_entries(resolved_user_id)
 
         by_id: dict[int, AniListListEntry] = {}
         by_related_id: dict[int, AniListListEntry] = {}
         by_norm_title: dict[str, AniListListEntry] = {}
+        by_short_title: dict[str, AniListListEntry] = {}
 
         for entry in existing_entries:
             by_id[entry.media_id] = entry
@@ -65,7 +97,10 @@ class AniListExportService:
                 by_related_id.setdefault(rel_id, entry)
             for raw_title in (*entry.titles, *entry.related_titles):
                 for key in extract_title_keys(raw_title):
-                    by_norm_title.setdefault(key, entry)
+                    if is_short_title_key(key):
+                        by_short_title.setdefault(key, entry)
+                    else:
+                        by_norm_title.setdefault(key, entry)
 
         candidates = [
             s
@@ -76,38 +111,45 @@ class AniListExportService:
         for series in candidates:
             try:
                 await self._process_series(
+                    client,
                     series,
                     by_id=by_id,
                     by_related_id=by_related_id,
                     by_norm_title=by_norm_title,
+                    by_short_title=by_short_title,
                     result=result,
                     dry_run=dry_run,
                 )
             except MetadataRateLimitError:
                 raise
+            except httpx.HTTPStatusError as exc:
+                result.errors.append(f"{series.title}: AniList HTTP {exc.response.status_code}")
             except (httpx.HTTPError, RuntimeError, ValueError) as exc:
                 result.errors.append(f"{series.title}: {exc}")
 
         return result
 
-    async def _resolve_media_id(self, series: SeriesResponse) -> tuple[int | None, str | None]:
+    @staticmethod
+    async def _resolve_media_id(
+        client: AniListClient, series: SeriesResponse
+    ) -> tuple[int | None, str | None]:
         if (
             series.external_id
             and series.external_id.strip().isdigit()
-            and series.external_provider in ("anilist", None)
+            and series.external_provider in (ANILIST_PROVIDER, None)
         ):
             return int(series.external_id.strip()), series.title
 
-        matches = await self._client.search_manga(series.title)
-        if not matches:
+        results = await client.search_manga_with_titles(series.title)
+        if not results:
             return None, None
         target_norm = normalize_series_title(series.title)
-        for match in matches:
-            if normalize_series_title(match.title) == target_norm and match.external_id.isdigit():
-                return int(match.external_id), match.title
-        best = matches[0]
-        if best.external_id.isdigit():
-            return int(best.external_id), best.title
+        if not target_norm:
+            return None, None
+        for media_id, all_titles in results:
+            for candidate_title in all_titles:
+                if normalize_series_title(candidate_title) == target_norm:
+                    return media_id, all_titles[0]
         return None, None
 
     @staticmethod
@@ -116,15 +158,17 @@ class AniListExportService:
 
     async def _process_series(
         self,
+        client: AniListClient,
         series: SeriesResponse,
         *,
         by_id: dict[int, AniListListEntry],
         by_related_id: dict[int, AniListListEntry],
         by_norm_title: dict[str, AniListListEntry],
+        by_short_title: dict[str, AniListListEntry],
         result: AniListExportResult,
         dry_run: bool,
     ) -> None:
-        media_id, resolved_title = await self._resolve_media_id(series)
+        media_id, resolved_title = await self._resolve_media_id(client, series)
         if media_id is None:
             result.unmatched.append(series.title)
             return
@@ -162,35 +206,44 @@ class AniListExportService:
         title_keys = extract_title_keys(series.title)
         if resolved_title:
             title_keys |= extract_title_keys(resolved_title)
+        series_full_norm = normalize_series_title(series.title)
         for key in title_keys:
-            if key in by_norm_title:
-                entry = by_norm_title[key]
-                matched_title = self._entry_display_title(entry)
+            matched_entry = None
+            if is_short_title_key(key):
+                if key == series_full_norm and key in by_short_title:
+                    matched_entry = by_short_title[key]
+            elif key in by_norm_title:
+                matched_entry = by_norm_title[key]
+            if matched_entry is not None:
+                matched_title = self._entry_display_title(matched_entry)
                 result.skipped_existing.append(
                     TbrSkippedItem(
                         series_id=series.id,
                         title=series.title,
                         reason=(
                             f"Already on AniList under alternate title: "
-                            f"{matched_title} ({entry.status})"
+                            f"{matched_title} ({matched_entry.status})"
                         ),
                         matched_title=matched_title,
-                        matched_status=entry.status,
+                        matched_status=matched_entry.status,
                     )
                 )
                 return
 
         if not dry_run:
-            await self._client.add_to_planning(media_id)
+            await client.add_to_planning(media_id)
 
         placeholder = AniListListEntry(
             media_id=media_id,
-            status="PLANNING",
+            status=ANILIST_STATUS_PLANNING,
             titles=[resolved_title or series.title],
         )
         by_id[media_id] = placeholder
         for key in title_keys:
-            by_norm_title.setdefault(key, placeholder)
+            if is_short_title_key(key):
+                by_short_title.setdefault(key, placeholder)
+            else:
+                by_norm_title.setdefault(key, placeholder)
 
         result.added.append(
             TbrExportItem(
