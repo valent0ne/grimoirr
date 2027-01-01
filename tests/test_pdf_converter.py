@@ -1,13 +1,23 @@
 """Offline tests for PDF-to-CBZ post-processing converter, auto-import, and manual endpoint."""
 
+import os
+import stat
+import time
 import zipfile
 from pathlib import Path
 
 import pymupdf
+import pytest
 from fastapi.testclient import TestClient
 
 from grimoirr.config import GrimoirrSettings
-from grimoirr.importer import ArchiveImporter, ArchiveValidator, ImportMode, PdfToCbzConverter
+from grimoirr.importer import (
+    ArchiveImporter,
+    ArchiveValidator,
+    ImportMode,
+    PdfToCbzConverter,
+    cleanup_stale_pdf_temps,
+)
 from grimoirr.main import create_app
 from grimoirr.models import ArchiveFormat, EditionTier, OwnedVolume
 
@@ -43,6 +53,8 @@ def test_pdf_to_cbz_converter_hybrid_pages(tmp_path: Path) -> None:
     assert res.lossless_pages == 1
     assert res.rendered_pages == 1
     assert dst_cbz.is_file()
+    if os.name == "posix":
+        assert (stat.S_IMODE(dst_cbz.stat().st_mode) & 0o444) == 0o444
     assert res.size_bytes == dst_cbz.stat().st_size
 
     val = ArchiveValidator(min_size_bytes=100).validate(dst_cbz)
@@ -220,3 +232,66 @@ def test_convert_series_pdfs_filters_by_volume_ids(tmp_path: Path) -> None:
             "SelectivePdf v01.cbz": ArchiveFormat.CBZ,
             "SelectivePdf v02.pdf": ArchiveFormat.PDF,
         }
+
+
+def test_pdf_converter_fallbacks_rotated_and_partial_image(tmp_path: Path) -> None:
+    src_pdf = tmp_path / "edge.pdf"
+    dst_cbz = tmp_path / "edge.cbz"
+    doc = pymupdf.open()
+
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 120, 160), False)
+    pix.clear_with(180)
+    jpeg_bytes = pix.tobytes("jpeg", jpg_quality=85)
+
+    # Page 1: full-page image but rotated 90 degrees -> render fallback
+    p1 = doc.new_page(width=120, height=160)
+    p1.insert_image(pymupdf.Rect(0, 0, 120, 160), stream=jpeg_bytes)
+    p1.set_rotation(90)
+
+    # Page 2: small embedded image covering <25% of page -> render fallback
+    p2 = doc.new_page(width=200, height=200)
+    p2.insert_image(pymupdf.Rect(10, 10, 50, 50), stream=jpeg_bytes)
+
+    doc.save(src_pdf)
+    doc.close()
+
+    res = PdfToCbzConverter(dpi=72, jpeg_quality=80).convert(src_pdf, dst_cbz)
+    assert res.page_count == 2
+    assert res.lossless_pages == 0
+    assert res.rendered_pages == 2
+
+
+def test_pdf_converter_rejects_encrypted_pdf(tmp_path: Path) -> None:
+    src_pdf = tmp_path / "locked.pdf"
+    dst_cbz = tmp_path / "locked.cbz"
+    doc = pymupdf.open()
+    page = doc.new_page(width=100, height=100)
+    page.insert_text((10, 50), "Secret")
+    doc.save(src_pdf, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="secret")
+    doc.close()
+
+    with pytest.raises(ValueError, match="password-protected"):
+        PdfToCbzConverter().convert(src_pdf, dst_cbz)
+    assert not dst_cbz.exists()
+
+
+def test_cleanup_stale_pdf_temps(tmp_path: Path) -> None:
+    sub = tmp_path / "SeriesA"
+    sub.mkdir()
+    old_file = sub / ".grimoirr-pdf-old.cbz.tmp"
+    fresh_file = sub / ".grimoirr-pdf-fresh.cbz.tmp"
+    keep_file = sub / "normal.cbz"
+    old_file.write_bytes(b"old")
+    fresh_file.write_bytes(b"fresh")
+    keep_file.write_bytes(b"keep")
+    old_ts = time.time() - 7200
+    os.utime(old_file, (old_ts, old_ts))
+
+    assert cleanup_stale_pdf_temps(sub, max_age_seconds=3600, recursive=False) == 1
+    assert not old_file.exists()
+    assert fresh_file.exists()
+    assert keep_file.exists()
+
+    assert cleanup_stale_pdf_temps(tmp_path, max_age_seconds=0, recursive=True) == 1
+    assert not fresh_file.exists()
+    assert keep_file.exists()

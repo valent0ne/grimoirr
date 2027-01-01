@@ -32,6 +32,7 @@ from grimoirr.auth import (
 )
 from grimoirr.config import GrimoirrSettings, apply_persisted_settings
 from grimoirr.db import GrimoirrRepository, create_session_factory, create_sqlite_engine, init_db
+from grimoirr.importer import cleanup_stale_pdf_temps
 from grimoirr.scheduler import AutomationScheduler
 
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -55,6 +56,8 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         repo = GrimoirrRepository(create_session_factory(engine))
         repo.seed_default_profiles()
         apply_persisted_settings(cfg, repo)
+        cleanup_stale_pdf_temps(cfg.comics_root, max_age_seconds=0, recursive=True)
+        cleanup_stale_pdf_temps(cfg.manga_root, max_age_seconds=0, recursive=True)
         application.state.settings = cfg
         application.state.engine = engine
         application.state.repo = repo
