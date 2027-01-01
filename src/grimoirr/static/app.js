@@ -40,6 +40,8 @@ const ICONS = {
   download: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
   play: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>`,
   external: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+  convertPdf: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15l2 2 4-4"/></svg>`,
+  more: `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="12" cy="19" r="1.75"/></svg>`,
 };
 
 const INTEGRATION_META = {
@@ -943,6 +945,21 @@ function syncSelectAllStates(detail) {
   setTriState("unnumbered-select-all", unnum.length, unnum.filter((f) => selectedUnnumberedIds.has(f.id)).length);
 }
 
+function isPdfFile(f) {
+  return Boolean(f && (f.archive_format === "pdf" || /\.pdf$/i.test(f.filename || "")));
+}
+
+function closeDetailMoreMenu({ restoreFocus = false } = {}) {
+  const popover = document.getElementById("detail-more-popover");
+  const trigger = document.querySelector('#detail-more-menu .action-menu-trigger');
+  if (!popover || popover.classList.contains("hidden")) return;
+  popover.classList.add("hidden");
+  if (trigger) {
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus && typeof trigger.focus === "function") trigger.focus();
+  }
+}
+
 function renderDetailBulkBar(detail) {
   const bar = document.getElementById("detail-bulk-bar");
   if (!bar || !detail) return;
@@ -954,18 +971,24 @@ function renderDetailBulkBar(detail) {
       return;
     }
     const ownedIds = new Set();
+    const pdfIds = new Set();
     for (const v of detail.volumes || []) {
       if (selectedVolumeNumbers.has(v.volume_number) && v.files?.length) {
-        for (const f of v.files) ownedIds.add(f.id);
+        for (const f of v.files) {
+          ownedIds.add(f.id);
+          if (isPdfFile(f)) pdfIds.add(f.id);
+        }
       }
     }
     const ownedCount = ownedIds.size;
+    const pdfCount = pdfIds.size;
     bar.classList.remove("hidden");
     bar.innerHTML = `
       <span><strong>${count}</strong> volume(s) selected</span>
       <div class="bulk-bar-actions">
         <button type="button" class="btn small secondary" data-detail-action="bulk-monitor-on">${ICONS.bookmarkOn}<span>Monitor</span></button>
         <button type="button" class="btn small" data-detail-action="bulk-monitor-off">${ICONS.bookmarkOff}<span>Unmonitor</span></button>
+        ${pdfCount ? `<button type="button" class="btn small" data-detail-action="bulk-convert-pdfs">${ICONS.convertPdf}<span>Convert PDFs (${pdfCount})</span></button>` : ""}
         ${ownedCount ? `<button type="button" class="btn small danger" data-detail-action="bulk-delete-volumes">${ICONS.remove}<span>Delete Files (${ownedCount})</span></button>` : ""}
         <button type="button" class="btn small" data-detail-action="bulk-clear">Clear</button>
       </div>`;
@@ -976,10 +999,14 @@ function renderDetailBulkBar(detail) {
       bar.innerHTML = "";
       return;
     }
+    const pdfCount = (detail.singles || []).filter(
+      (it) => selectedSingleIds.has(it.file.id) && isPdfFile(it.file)
+    ).length;
     bar.classList.remove("hidden");
     bar.innerHTML = `
       <span><strong>${count}</strong> single(s) selected</span>
       <div class="bulk-bar-actions">
+        ${pdfCount ? `<button type="button" class="btn small" data-detail-action="bulk-convert-pdfs">${ICONS.convertPdf}<span>Convert PDFs (${pdfCount})</span></button>` : ""}
         <button type="button" class="btn small danger" data-detail-action="bulk-delete-singles">${ICONS.remove}<span>Delete Selected (${count})</span></button>
         <button type="button" class="btn small" data-detail-action="bulk-clear">Clear</button>
       </div>`;
@@ -990,10 +1017,14 @@ function renderDetailBulkBar(detail) {
       bar.innerHTML = "";
       return;
     }
+    const pdfCount = (detail.unnumbered_files || []).filter(
+      (f) => selectedUnnumberedIds.has(f.id) && isPdfFile(f)
+    ).length;
     bar.classList.remove("hidden");
     bar.innerHTML = `
       <span><strong>${count}</strong> file(s) selected</span>
       <div class="bulk-bar-actions">
+        ${pdfCount ? `<button type="button" class="btn small" data-detail-action="bulk-convert-pdfs">${ICONS.convertPdf}<span>Convert PDFs (${pdfCount})</span></button>` : ""}
         <button type="button" class="btn small danger" data-detail-action="bulk-delete-unnumbered">${ICONS.remove}<span>Delete Selected (${count})</span></button>
         <button type="button" class="btn small" data-detail-action="bulk-clear">Clear</button>
       </div>`;
@@ -1095,22 +1126,29 @@ function renderSeriesDetail(detail) {
         return `<p class="detail-synopsis" data-full="${escapeHtml(full)}" data-short="${escapeHtml(short)}" data-expanded="false"><span class="synopsis-text">${escapeHtml(short)}</span><button type="button" class="synopsis-toggle" data-detail-action="toggle-synopsis" aria-expanded="false">Show more</button></p>`;
       })()}
       <div class="detail-actions">
-        <button type="button" class="btn small primary" data-detail-action="search-missing" title="Auto-search and grab missing volumes" aria-label="Search missing volumes">${ICONS.search}<span class="btn-label">Search Missing</span></button>
-        <button type="button" class="btn small" data-detail-action="search" title="Manual release search" aria-label="Manual release search">${ICONS.manualSearch}<span class="btn-label">Manual Search</span></button>
-        <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Metadata</span></button>
-        <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan</span></button>
-        ${(s.owned_volumes > 0 || singles.length > 0 || unnumbered.length > 0) ? `<button type="button" class="btn small" data-detail-action="rename-files" title="Preview & rename files" aria-label="Rename files">${ICONS.rename}<span class="btn-label">Rename</span></button>` : ""}
-        ${(() => {
-          const allFiles = [
-            ...vols.flatMap((v) => v.files || []),
-            ...singles,
-            ...unnumbered,
-          ];
-          const hasPdf = allFiles.some((f) => f.archive_format === "pdf" || /\.pdf$/i.test(f.filename || ""));
-          return hasPdf ? `<button type="button" class="btn small" data-detail-action="convert-pdfs" title="Convert PDF files to CBZ" aria-label="Convert PDFs to CBZ">${ICONS.scan}<span class="btn-label">Convert PDFs</span></button>` : "";
-        })()}
-        <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit</span></button>
-        <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove</span></button>
+        <button type="button" class="btn small primary detail-action-primary" data-detail-action="search-missing" title="Auto-search and grab missing volumes" aria-label="Search missing volumes">${ICONS.search}<span class="btn-label">Search Missing</span></button>
+        <button type="button" class="btn small detail-action-secondary" data-detail-action="search" title="Manual release search" aria-label="Manual release search">${ICONS.manualSearch}<span class="btn-label">Manual Search</span></button>
+        <button type="button" class="btn small detail-action-secondary" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan</span></button>
+        <div class="action-menu" id="detail-more-menu">
+          <button type="button" class="btn small action-menu-trigger" data-detail-action="toggle-more-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="detail-more-popover" title="More actions" aria-label="More actions">${ICONS.more}<span class="btn-label">More</span></button>
+          <div id="detail-more-popover" class="action-menu-popover hidden" role="menu">
+            <button type="button" class="action-menu-item" role="menuitem" data-detail-action="refresh-metadata">${ICONS.metadata}<span>Refresh Metadata</span></button>
+            ${(s.owned_volumes > 0 || singles.length > 0 || unnumbered.length > 0) ? `<button type="button" class="action-menu-item" role="menuitem" data-detail-action="rename-files">${ICONS.rename}<span>Rename Files</span></button>` : ""}
+            ${(() => {
+              const allFiles = [
+                ...vols.flatMap((v) => v.files || []),
+                ...singles.map((it) => it.file),
+                ...unnumbered,
+              ];
+              return allFiles.some(isPdfFile)
+                ? `<button type="button" class="action-menu-item" role="menuitem" data-detail-action="convert-pdfs">${ICONS.convertPdf}<span>Convert All PDFs</span></button>`
+                : "";
+            })()}
+            <button type="button" class="action-menu-item" role="menuitem" data-detail-action="edit">${ICONS.edit}<span>Edit Series</span></button>
+            <div class="action-menu-divider" role="separator"></div>
+            <button type="button" class="action-menu-item danger" role="menuitem" data-detail-action="remove" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}">${ICONS.remove}<span>Remove Series</span></button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -1804,8 +1842,11 @@ sidebarToggleBtn.addEventListener("click", () => {
 });
 sidebarBackdrop.addEventListener("click", () => closeSidebar());
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && sidebar.classList.contains("open")) {
-    closeSidebar({ restoreFocus: true });
+  if (e.key === "Escape") {
+    closeDetailMoreMenu({ restoreFocus: true });
+    if (sidebar.classList.contains("open")) {
+      closeSidebar({ restoreFocus: true });
+    }
   }
 });
 const brandHomeLink = document.getElementById("brand-home-link");
@@ -1919,6 +1960,7 @@ document.getElementById("series-status-filter").addEventListener("change", (e) =
 
 // Global delegated scheduler run buttons (library toolbar + system tab)
 document.addEventListener("click", (e) => {
+  if (!e.target.closest(".action-menu")) closeDetailMoreMenu();
   const jobBtn = e.target.closest("button[data-run-job]");
   if (jobBtn) runSchedulerJob(jobBtn.dataset.runJob, jobBtn);
 });
@@ -3021,6 +3063,19 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   }
   const action = btn.dataset.detailAction;
   const id = currentDetailSeriesId;
+  if (action === "toggle-more-menu") {
+    const popover = document.getElementById("detail-more-popover");
+    if (popover) {
+      const nextOpen = popover.classList.toggle("hidden") === false;
+      btn.setAttribute("aria-expanded", String(nextOpen));
+    }
+    return;
+  }
+  const inMoreMenu = Boolean(btn.closest(".action-menu-popover"));
+  const spinnerBtn = inMoreMenu
+    ? btn.closest(".action-menu")?.querySelector(".action-menu-trigger") || btn
+    : btn;
+  if (inMoreMenu) closeDetailMoreMenu();
   if (action === "back") {
     closeSeriesDetail();
     return;
@@ -3054,11 +3109,11 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     return;
   }
   if (action === "edit" && currentDetailData?.series) {
-    openSeriesEditModal(currentDetailData.series, btn);
+    openSeriesEditModal(currentDetailData.series, spinnerBtn);
     return;
   }
   if (action === "convert-pdfs") {
-    await withButtonSpinner(btn, async () => {
+    await withButtonSpinner(spinnerBtn, async () => {
       try {
         const res = await api(`/api/v1/series/${id}/convert-pdfs`, { method: "POST" });
         const failed = res.failed || [];
@@ -3083,7 +3138,7 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     return;
   }
   if (action === "rename-files") {
-    await withButtonSpinner(btn, () => openRenamePreviewModal(id, btn));
+    await withButtonSpinner(spinnerBtn, () => openRenamePreviewModal(id, spinnerBtn));
     return;
   }
   if (action === "toggle-synopsis") {
@@ -3098,7 +3153,7 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     return;
   }
   if (action === "refresh-metadata") {
-    await withButtonSpinner(btn, async () => {
+    await withButtonSpinner(spinnerBtn, async () => {
       try {
         await api(`/api/v1/series/${id}/metadata/refresh`, { method: "POST" });
         showToast("Metadata refreshed.", "success");
@@ -3299,6 +3354,63 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
         await openSeriesDetail(id, { updateHash: false, preserveScroll: true });
       } catch (err) {
         showToast(`Bulk monitor failed: ${err.message}`, "error");
+      }
+    });
+    return;
+  }
+  if (action === "bulk-convert-pdfs") {
+    let pdfIds = [];
+    if (activeDetailFilesTab === "volumes" && currentDetailData) {
+      const idSet = new Set();
+      for (const v of currentDetailData.volumes || []) {
+        if (selectedVolumeNumbers.has(v.volume_number) && v.files?.length) {
+          for (const f of v.files) {
+            if (isPdfFile(f)) idSet.add(f.id);
+          }
+        }
+      }
+      pdfIds = [...idSet];
+    } else if (activeDetailFilesTab === "singles" && currentDetailData) {
+      pdfIds = (currentDetailData.singles || [])
+        .filter((it) => selectedSingleIds.has(it.file.id) && isPdfFile(it.file))
+        .map((it) => it.file.id);
+    } else if (currentDetailData) {
+      pdfIds = (currentDetailData.unnumbered_files || [])
+        .filter((f) => selectedUnnumberedIds.has(f.id) && isPdfFile(f))
+        .map((f) => f.id);
+    }
+    if (!pdfIds.length) return;
+    await withButtonSpinner(btn, async () => {
+      try {
+        let converted = 0;
+        const failed = [];
+        for (let i = 0; i < pdfIds.length; i += 500) {
+          const res = await api(`/api/v1/series/${id}/convert-pdfs`, {
+            method: "POST",
+            body: JSON.stringify({ volume_ids: pdfIds.slice(i, i + 500) }),
+          });
+          converted += res.converted || 0;
+          if (res.failed?.length) failed.push(...res.failed);
+        }
+        if (activeDetailFilesTab === "volumes") selectedVolumeNumbers.clear();
+        else if (activeDetailFilesTab === "singles") selectedSingleIds.clear();
+        else selectedUnnumberedIds.clear();
+        if (converted > 0) {
+          showToast(
+            `Converted ${converted} PDF(s) to CBZ${failed.length ? ` (${failed.length} failed)` : ""}.`,
+            failed.length ? "warning" : "success"
+          );
+        } else if (failed.length) {
+          showToast(`PDF conversion failed: ${failed.join(" | ")}`, "error");
+        } else {
+          showToast("No PDF files found to convert.", "info");
+        }
+        await Promise.all([
+          loadSeries(),
+          openSeriesDetail(id, { updateHash: false, preserveScroll: true }),
+        ]);
+      } catch (err) {
+        showToast(`Convert PDFs failed: ${err.message}`, "error");
       }
     });
     return;

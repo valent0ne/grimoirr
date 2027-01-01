@@ -149,3 +149,74 @@ def test_manual_convert_pdfs_endpoint_and_setting_toggle(tmp_path: Path) -> None
         assert len(vols) == 1
         assert vols[0].filename == "PdfComic v01.cbz"
         assert vols[0].archive_format == ArchiveFormat.CBZ
+
+
+def test_convert_series_pdfs_filters_by_volume_ids(tmp_path: Path) -> None:
+    comics = tmp_path / "comics"
+    manga = tmp_path / "manga"
+    cfg = GrimoirrSettings(
+        db_path=tmp_path / "selective.db",
+        comics_root=comics,
+        manga_root=manga,
+        scheduler_enabled=False,
+    )
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/v1/series",
+            json={
+                "title": "SelectivePdf",
+                "media_type": "comics",
+                "profile_id": DEFAULT_COMICS_PROFILE_ID,
+            },
+        ).json()
+        series_dir = comics / created["folder_name"]
+        series_dir.mkdir(parents=True, exist_ok=True)
+        pdf1 = _make_sample_pdf(series_dir / "SelectivePdf v01.pdf")
+        pdf2 = _make_sample_pdf(series_dir / "SelectivePdf v02.pdf")
+        repo = app.state.repo
+        repo.add_owned_volume(
+            OwnedVolume(
+                series_id=created["id"],
+                volume_label="v01",
+                filename=pdf1.name,
+                archive_format=ArchiveFormat.PDF,
+                edition_tier=EditionTier.VOLUME,
+                score=100,
+                size_bytes=pdf1.stat().st_size,
+            )
+        )
+        repo.add_owned_volume(
+            OwnedVolume(
+                series_id=created["id"],
+                volume_label="v02",
+                filename=pdf2.name,
+                archive_format=ArchiveFormat.PDF,
+                edition_tier=EditionTier.VOLUME,
+                score=100,
+                size_bytes=pdf2.stat().st_size,
+            )
+        )
+        vols = sorted(repo.list_owned_volumes(created["id"]), key=lambda v: v.filename)
+        vol1_id = vols[0].id
+
+        resp = client.post(
+            f"/api/v1/series/{created['id']}/convert-pdfs",
+            json={"volume_ids": [vol1_id]},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["converted"] == 1
+        assert data["failed"] == []
+        assert data["files"] == ["SelectivePdf v01.cbz"]
+
+        assert not pdf1.exists()
+        assert (series_dir / "SelectivePdf v01.cbz").is_file()
+        assert pdf2.is_file()
+        assert not (series_dir / "SelectivePdf v02.cbz").exists()
+
+        after = {v.filename: v.archive_format for v in repo.list_owned_volumes(created["id"])}
+        assert after == {
+            "SelectivePdf v01.cbz": ArchiveFormat.CBZ,
+            "SelectivePdf v02.pdf": ArchiveFormat.PDF,
+        }
