@@ -736,7 +736,10 @@ class AutomationScheduler:
                     if idx > 0 and cfg.search_delay_seconds > 0:
                         await asyncio.sleep(cfg.search_delay_seconds)
 
-                    candidates = await prowlarr.search(series.title)
+                    candidates = await prowlarr.search(
+                        series.title,
+                        categories=ProwlarrClient.categories_for_media_type(series.media_type),
+                    )
                     ranked = self._scorer.rank(candidates, profile, expected_title=series.title)
                     pick = None
                     for item in ranked:
