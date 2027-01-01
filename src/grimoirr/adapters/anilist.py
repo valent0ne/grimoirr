@@ -5,13 +5,28 @@ import re
 import time
 
 import httpx
+from pydantic import BaseModel, Field
 
 from grimoirr.models import MediaType, MetadataMatch, MetadataRateLimitError
 
 ANILIST_GRAPHQL_URL = "https://graphql.anilist.co"
+ANILIST_RELATED_EDITION_TYPES: frozenset[str] = frozenset(
+    {"ALTERNATIVE", "ADAPTATION", "PARENT", "COMPILATION", "CONTAINS", "OTHER"}
+)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 _AUTHOR_ROLE_KEYS = ("story", "art", "original creator", "author", "writer")
+
+
+class AniListListEntry(BaseModel):
+    """Existing AniList user manga list entry with titles and related editions."""
+
+    media_id: int
+    status: str
+    format: str | None = None
+    titles: list[str] = Field(default_factory=list)
+    related_manga_ids: set[int] = Field(default_factory=set)
+    related_titles: list[str] = Field(default_factory=list)
 
 _SEARCH_QUERY = """
 query ($search: String!) {
@@ -81,6 +96,53 @@ query ($userId: Int!, $statuses: [MediaListStatus]) {
 """
 
 
+_VIEWER_QUERY = """
+query {
+  Viewer {
+    id
+  }
+}
+"""
+
+_ALL_MANGA_ENTRIES_QUERY = """
+query ($userId: Int!) {
+  MediaListCollection(userId: $userId, type: MANGA) {
+    lists {
+      entries {
+        status
+        media {
+          id
+          format
+          title { english romaji native }
+          synonyms
+          relations {
+            edges {
+              relationType
+              node {
+                id
+                type
+                format
+                title { english romaji native }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+_SAVE_PLANNING_MUTATION = """
+mutation ($mediaId: Int!) {
+  SaveMediaListEntry(mediaId: $mediaId, status: PLANNING) {
+    id
+    status
+  }
+}
+"""
+
+
 class AniListClient:
     """Async AniList GraphQL client."""
 
@@ -137,6 +199,89 @@ class AniListClient:
                 if m is not None:
                     matches.append(m)
         return matches
+
+    async def get_viewer_id(self) -> int:
+        if not self._access_token:
+            raise ValueError("AniList token is required to resolve the authenticated user ID.")
+        data = await self._gql(_VIEWER_QUERY, {})
+        viewer = (data.get("data") or {}).get("Viewer") or {}
+        vid = viewer.get("id")
+        if not isinstance(vid, int):
+            raise RuntimeError("AniList Viewer response did not include a numeric user ID.")
+        return vid
+
+    async def get_all_manga_entries(self, user_id: int) -> list[AniListListEntry]:
+        data = await self._gql(_ALL_MANGA_ENTRIES_QUERY, {"userId": user_id})
+        lists = (
+            ((data.get("data") or {}).get("MediaListCollection") or {}).get("lists") or []
+        )
+        entries: list[AniListListEntry] = []
+        seen_ids: set[int] = set()
+        for lst in lists:
+            for raw_entry in (lst.get("entries") or []):
+                media = raw_entry.get("media") or {}
+                mid = media.get("id")
+                if not isinstance(mid, int) or mid in seen_ids:
+                    continue
+                seen_ids.add(mid)
+                status_val = str(raw_entry.get("status") or "UNKNOWN")
+                titles = self._collect_titles(media.get("title"), media.get("synonyms"))
+                related_ids: set[int] = set()
+                related_titles: list[str] = []
+                rel_edges = ((media.get("relations") or {}).get("edges")) or []
+                for edge in rel_edges:
+                    rel_type = str(edge.get("relationType") or "")
+                    node = edge.get("node") or {}
+                    if rel_type not in ANILIST_RELATED_EDITION_TYPES:
+                        continue
+                    if node.get("type") != "MANGA":
+                        continue
+                    nid = node.get("id")
+                    if isinstance(nid, int):
+                        related_ids.add(nid)
+                    related_titles.extend(self._collect_titles(node.get("title"), None))
+                entries.append(
+                    AniListListEntry(
+                        media_id=mid,
+                        status=status_val,
+                        format=media.get("format"),
+                        titles=titles,
+                        related_manga_ids=related_ids,
+                        related_titles=related_titles,
+                    )
+                )
+        return entries
+
+    async def add_to_planning(self, media_id: int) -> int:
+        if not self._access_token:
+            raise ValueError("AniList token is required to add entries to PLANNING.")
+        data = await self._gql(_SAVE_PLANNING_MUTATION, {"mediaId": media_id})
+        saved = (data.get("data") or {}).get("SaveMediaListEntry") or {}
+        entry_id = saved.get("id")
+        if not isinstance(entry_id, int):
+            raise RuntimeError("AniList SaveMediaListEntry did not return an entry ID.")
+        return entry_id
+
+    @staticmethod
+    def _collect_titles(title_obj: object, synonyms: object) -> list[str]:
+        collected: list[str] = []
+        seen: set[str] = set()
+        if isinstance(title_obj, dict):
+            for key in ("english", "romaji", "native"):
+                val = title_obj.get(key)
+                if isinstance(val, str):
+                    cleaned = val.strip()
+                    if cleaned and cleaned not in seen:
+                        seen.add(cleaned)
+                        collected.append(cleaned)
+        if isinstance(synonyms, list):
+            for val in synonyms:
+                if isinstance(val, str):
+                    cleaned = val.strip()
+                    if cleaned and cleaned not in seen:
+                        seen.add(cleaned)
+                        collected.append(cleaned)
+        return collected
 
     @staticmethod
     def _parse_retry_after(headers: httpx.Headers) -> float:

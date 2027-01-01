@@ -124,7 +124,9 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-st
 - `POST /api/v1/series/{series_id}/rename` — rename owned series files on disk and update database records
 - `POST /api/v1/series/{series_id}/search` — search Prowlarr and rank candidates (optional `?volume=N` filter)
 - `POST /api/v1/series/{series_id}/grab` — grab a ranked release via Prowlarr
-- `POST /api/v1/sync/anilist` — sync wanted manga (`PLANNING` / `CURRENT`) from AniList
+- `POST /api/v1/sync/anilist` — sync wanted manga (`PLANNING` / `CURRENT`) from AniList (`user_id` optional when `GRIMOIRR_ANILIST_TOKEN` is configured)
+- `POST /api/v1/export/anilist` — idempotent export of Grimoirr manga to AniList `PLANNING` (skips any existing status or related/alternate edition; supports `dry_run`)
+- `POST /api/v1/export/goodreads` — deduplicated Goodreads `to-read` CSV export (checks all shelves via RSS and/or uploaded export CSV, skipping alternate editions)
 - `GET /api/v1/system/status` — non-secret integration, storage path, and scheduler health
 - `GET /api/v1/system/stats` — aggregate library counts (`series`, `wanted`, `downloading`, `complete`, `owned_volumes`) for dashboards such as Homepage
 - `GET /api/v1/system/config` — read live integration URLs, paths, naming rules, and secret presence flags (never raw secrets)
@@ -162,6 +164,8 @@ All settings use the `GRIMOIRR_` environment prefix (`pydantic-settings`). Secre
 | `GRIMOIRR_TRANSMISSION_URL` / `GRIMOIRR_TRANSMISSION_USERNAME` / `GRIMOIRR_TRANSMISSION_PASSWORD` | Transmission RPC connection |
 | `GRIMOIRR_KOMGA_URL` / `GRIMOIRR_KOMGA_API_KEY` | Komga API connection |
 | `GRIMOIRR_ANILIST_TOKEN` | AniList OAuth bearer token |
+| `GRIMOIRR_GOODREADS_USER_ID` | Optional Goodreads user ID for RSS deduplication during TBR CSV export |
+| `GRIMOIRR_GOODREADS_RSS_KEY` | Optional Goodreads RSS key for private shelves |
 | `GRIMOIRR_COMICVINE_API_KEY` | ComicVine API key |
 | `GRIMOIRR_TELEGRAM_BOT_TOKEN` / `GRIMOIRR_TELEGRAM_CHAT_ID` | Optional Telegram notifications |
 | `GRIMOIRR_AUTH_USERNAME` / `GRIMOIRR_AUTH_PASSWORD` | Optional built-in Form Login (signed cookie + Basic Auth fallback) |
