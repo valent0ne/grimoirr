@@ -895,6 +895,8 @@ let searchModalState = {
   prevFocus: null,
   requestId: 0,
   abortController: null,
+  grabbedKeys: new Set(),
+  dirty: false,
 };
 
 function closeSearchModal() {
@@ -903,6 +905,9 @@ function closeSearchModal() {
     searchModalState.abortController.abort();
     searchModalState.abortController = null;
   }
+  const shouldRefresh = searchModalState.dirty;
+  const refreshSid = searchModalState.seriesId;
+  searchModalState.dirty = false;
   const dialog = document.getElementById("search-modal");
   if (!dialog) return;
   if (dialog.open) dialog.close();
@@ -911,6 +916,14 @@ function closeSearchModal() {
   if (prev && typeof prev.focus === "function" && prev.isConnected) {
     prev.focus();
   }
+  if (shouldRefresh) {
+    void (async () => {
+      await loadSeries();
+      if (currentDetailSeriesId === refreshSid) {
+        await openSeriesDetail(refreshSid, { updateHash: false, preserveScroll: true });
+      }
+    })();
+  }
 }
 
 function openSearchModal(title, loadingText, triggerBtn = null) {
@@ -918,6 +931,8 @@ function openSearchModal(title, loadingText, triggerBtn = null) {
     searchModalState.abortController.abort();
   }
   searchModalState.requestId += 1;
+  searchModalState.grabbedKeys = new Set();
+  searchModalState.dirty = false;
   const controller = new AbortController();
   searchModalState.abortController = controller;
   const requestId = searchModalState.requestId;
@@ -953,6 +968,8 @@ function renderSearchModalResults(seriesId, results, headingLabel = "Results", s
     ? `<div class="table-wrap"><table><thead><tr><th>Score</th><th>Tier/Fmt</th><th>Proto</th><th>Size</th><th>Seed</th><th>Release</th><th>Action</th></tr></thead><tbody>${visible
         .map((r) => {
           const canGrab = Boolean(r.candidate.guid && r.candidate.indexer_id != null);
+          const grabKey = `${r.candidate.indexer_id}:${r.candidate.guid}`;
+          const isGrabbed = searchModalState.grabbedKeys.has(grabKey);
           const notes = r.rejection_reasons?.length ? `<div class="status-bad">${escapeHtml(r.rejection_reasons.join("; "))}</div>` : "";
           return `<tr>
             <td class="${r.accepted ? "status-ok" : "status-bad"}">${r.score}</td>
@@ -962,9 +979,11 @@ function renderSearchModalResults(seriesId, results, headingLabel = "Results", s
             <td>${r.candidate.seeders ?? "—"}</td>
             <td>${escapeHtml(r.candidate.title)}${notes}</td>
             <td>${
-              canGrab
-                ? `<button type="button" class="btn small${r.accepted ? " secondary" : ""}" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}"${r.accepted ? "" : ' title="Override rejection and grab anyway"'}>${ICONS.download}<span>Grab</span></button>`
-                : `<span class="muted">No guid</span>`
+              !canGrab
+                ? `<span class="muted">No guid</span>`
+                : isGrabbed
+                  ? `<button type="button" class="btn small" disabled>${ICONS.check}<span>Grabbed</span></button>`
+                  : `<button type="button" class="btn small${r.accepted ? " secondary" : ""}" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}"${r.accepted ? "" : ' title="Override rejection and grab anyway"'}>${ICONS.download}<span>Grab</span></button>`
             }</td>
           </tr>`;
         })
@@ -995,6 +1014,8 @@ if (searchModalEl) {
     const grabBtn = ev.target.closest('button[data-modal-action="grab"]');
     if (!grabBtn) return;
     const sid = Number(grabBtn.dataset.id);
+    const grabKey = `${grabBtn.dataset.indexerId}:${grabBtn.dataset.guid}`;
+    let grabbed = false;
     await withButtonSpinner(grabBtn, async () => {
       try {
         await api(`/api/v1/series/${sid}/grab`, {
@@ -1006,16 +1027,19 @@ if (searchModalEl) {
             protocol: grabBtn.dataset.protocol || "usenet",
           }),
         });
+        grabbed = true;
+        searchModalState.grabbedKeys.add(grabKey);
+        searchModalState.dirty = true;
         showToast(`Grabbed "${grabBtn.dataset.title}" — marked downloading.`, "success");
-        closeSearchModal();
-        await loadSeries();
-        if (currentDetailSeriesId === sid) {
-          await openSeriesDetail(sid, { updateHash: false, preserveScroll: true });
-        }
       } catch (err) {
         showToast(`Grab failed: ${err.message}`, "error");
       }
     });
+    if (grabbed && grabBtn.isConnected) {
+      grabBtn.disabled = true;
+      grabBtn.classList.remove("secondary");
+      grabBtn.innerHTML = `${ICONS.check}<span>Grabbed</span>`;
+    }
   });
 }
 
