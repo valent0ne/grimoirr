@@ -1,5 +1,6 @@
 """SABnzbd async API client with optional self-signed TLS support."""
 
+import math
 from urllib.parse import quote, quote_plus
 
 import httpx
@@ -15,6 +16,7 @@ class SabnzbdItem(BaseModel):
     storage: str | None = None
     fail_message: str | None = None
     category: str | None = None
+    rate_bps: int = 0
 
 
 class SabnzbdClient:
@@ -34,18 +36,43 @@ class SabnzbdClient:
 
     async def get_queue(self) -> list[SabnzbdItem]:
         data = await self._call({"mode": "queue"})
-        slots = data.get("queue", {}).get("slots", [])
-        return [
-            SabnzbdItem(
-                nzo_id=str(slot.get("nzo_id", "")),
-                name=str(slot.get("filename", "")),
-                status=str(slot.get("status", "")),
-                size=str(slot.get("size", "")),
-                percentage=int(float(slot.get("percentage", 0) or 0)),
-                category=slot.get("cat") or slot.get("category") or None,
+        queue = data.get("queue", {})
+        slots = queue.get("slots", [])
+        queue_status = str(queue.get("status", "")).lower()
+        try:
+            kbpersec = float(queue.get("kbpersec", 0) or 0)
+        except (TypeError, ValueError):
+            kbpersec = 0.0
+        queue_rate_bps = (
+            int(kbpersec * 1024)
+            if (
+                queue_status == "downloading"
+                and math.isfinite(kbpersec)
+                and kbpersec > 0
+                and math.isfinite(kbpersec * 1024)
             )
-            for slot in slots
-        ]
+            else 0
+        )
+        assigned_speed = False
+        items: list[SabnzbdItem] = []
+        for slot in slots:
+            slot_status = str(slot.get("status", ""))
+            slot_rate = 0
+            if not assigned_speed and queue_rate_bps > 0 and slot_status.lower() == "downloading":
+                slot_rate = queue_rate_bps
+                assigned_speed = True
+            items.append(
+                SabnzbdItem(
+                    nzo_id=str(slot.get("nzo_id", "")),
+                    name=str(slot.get("filename", "")),
+                    status=slot_status,
+                    size=str(slot.get("size", "")),
+                    percentage=int(float(slot.get("percentage", 0) or 0)),
+                    category=slot.get("cat") or slot.get("category") or None,
+                    rate_bps=slot_rate,
+                )
+            )
+        return items
 
     async def get_history(self, limit: int = 30) -> list[SabnzbdItem]:
         data = await self._call({"mode": "history", "limit": str(limit)})

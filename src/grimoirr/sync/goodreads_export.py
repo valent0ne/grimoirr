@@ -32,24 +32,17 @@ class GoodreadsExportResult(BaseModel):
 class GoodreadsExportService:
     """Builds a deduplicated Goodreads to-read CSV skipping any already-tracked editions."""
 
-    def __init__(self, repo: GrimoirrRepository, client: GoodreadsClient) -> None:
+    def __init__(self, repo: GrimoirrRepository) -> None:
         self._repo = repo
-        self._client = client
 
     async def export_tbr_csv(
         self,
         *,
-        user_id: str | None = None,
-        rss_key: str | None = None,
         existing_csv: str | None = None,
         media_types: list[MediaType] | None = None,
         status_filter: SeriesStatus | None = None,
     ) -> GoodreadsExportResult:
         library_books: list[GoodreadsBook] = []
-        if user_id and user_id.strip():
-            library_books.extend(
-                await self._client.fetch_rss_library(user_id.strip(), rss_key=rss_key)
-            )
         if existing_csv and existing_csv.strip():
             library_books.extend(GoodreadsClient.parse_export_csv(existing_csv))
 

@@ -608,7 +608,11 @@ class AutomationScheduler:
 
         # 4. Notify Telegram if configured
         tg = notifier or self._build_telegram_notifier()
-        if tg is not None:
+        if (
+            tg is not None
+            and self._settings.telegram_enabled
+            and self._settings.telegram_notify_on_import
+        ):
             for title, count in touched_titles.items():
                 try:
                     await tg.notify_imported(title, count)
@@ -805,7 +809,11 @@ class AutomationScheduler:
                     self._repo.update_series_status(series.id, SeriesStatus.DOWNLOADING)
                     self.notify_download_started()
                     grabbed.append(pick.candidate.title)
-                    if tg is not None:
+                    if (
+                        tg is not None
+                        and self._settings.telegram_enabled
+                        and self._settings.telegram_notify_on_grab
+                    ):
                         with suppress(Exception):
                             await tg.notify_grabbed(series.title, pick.candidate.title, pick.score)
                 except Exception as exc:
@@ -886,6 +894,6 @@ class AutomationScheduler:
 
     def _build_telegram_notifier(self) -> TelegramNotifier | None:
         cfg = self._settings
-        if not cfg.telegram_bot_token or not cfg.telegram_chat_id:
+        if not cfg.telegram_enabled or not cfg.telegram_bot_token or not cfg.telegram_chat_id:
             return None
         return TelegramNotifier(cfg.telegram_bot_token.get_secret_value(), cfg.telegram_chat_id)

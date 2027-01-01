@@ -548,3 +548,172 @@ def test_empty_and_all_skipped_downloads_are_blocklisted(tmp_path: Path) -> None
     entries = {e.release_title: e.reason for e in repo.list_blocklist()}
     assert entries["LoopGuard.v02.(2024)"] == "no importable archive files found"
     assert entries["LoopGuard.v01.(2024)"] == "all files already owned (skipped)"
+
+
+def test_scheduler_respects_telegram_notification_toggles(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    series = repo.create_series(
+        SeriesCreate(
+            title="QuietHero",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+            status=SeriesStatus.WANTED,
+        )
+    )
+
+    sab_dir = tmp_path / "sab_tg"
+    item_dir = sab_dir / "QuietHero.v01.(2024)"
+    item_dir.mkdir(parents=True)
+    cbz_path = item_dir / "QuietHero v01 (2024).cbz"
+    with zipfile.ZipFile(cbz_path, "w") as zf:
+        zf.writestr("001.jpg", b"\xff\xd8\xff\xe0" + b"x" * 1_050_000)
+
+    class FakeSab:
+        async def get_history(self, limit: int = 30):
+            return [
+                SabnzbdItem(
+                    nzo_id="n-tg",
+                    name="QuietHero.v01.(2024)",
+                    status="Completed",
+                    storage=str(item_dir),
+                )
+            ]
+
+    class FakeProwlarr:
+        async def search(self, query: str, **_kwargs):
+            return [
+                ReleaseCandidate(
+                    title="QuietHero v01 (2024) (Digital)",
+                    protocol=ReleaseProtocol.USENET,
+                    guid="qh-v01",
+                    indexer_id=1,
+                    size_bytes=100_000_000,
+                )
+            ]
+
+        async def grab(self, candidate: ReleaseCandidate) -> None:
+            return None
+
+    events: list[tuple[str, str]] = []
+
+    class FakeNotifier:
+        async def notify_grabbed(self, series_title: str, release_title: str, score: int) -> None:
+            events.append(("grab", series_title))
+
+        async def notify_imported(self, series_title: str, count: int) -> None:
+            events.append(("import", series_title))
+
+    # Master switch off: _build_telegram_notifier returns None and explicit notifier skipped
+    off_cfg = GrimoirrSettings(
+        db_path=tmp_path / "sched.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        sabnzbd_download_dir=sab_dir,
+        telegram_bot_token="tok",
+        telegram_chat_id="123",
+        telegram_enabled=False,
+        scheduler_enabled=False,
+        search_delay_seconds=0,
+    )
+    sched_off = AutomationScheduler(off_cfg, repo)
+    assert sched_off._build_telegram_notifier() is None
+    asyncio.run(
+        sched_off.run_wanted_search(prowlarr_client=FakeProwlarr(), notifier=FakeNotifier())
+    )
+    asyncio.run(sched_off.run_import_sweep(sab_client=FakeSab(), notifier=FakeNotifier()))
+    assert events == []
+
+    # Per-event grab toggle off
+    repo.update_series_status(series.id, SeriesStatus.WANTED)
+    no_grab_cfg = GrimoirrSettings(
+        db_path=tmp_path / "sched.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        sabnzbd_download_dir=sab_dir,
+        telegram_bot_token="tok",
+        telegram_chat_id="123",
+        telegram_enabled=True,
+        telegram_notify_on_grab=False,
+        telegram_notify_on_import=True,
+        scheduler_enabled=False,
+        search_delay_seconds=0,
+    )
+    sched_no_grab = AutomationScheduler(no_grab_cfg, repo)
+    asyncio.run(
+        sched_no_grab.run_wanted_search(prowlarr_client=FakeProwlarr(), notifier=FakeNotifier())
+    )
+    assert events == []
+
+    # Per-event import toggle off
+    no_import_cfg = GrimoirrSettings(
+        db_path=tmp_path / "sched.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        sabnzbd_download_dir=sab_dir,
+        telegram_bot_token="tok",
+        telegram_chat_id="123",
+        telegram_enabled=True,
+        telegram_notify_on_grab=True,
+        telegram_notify_on_import=False,
+        scheduler_enabled=False,
+        search_delay_seconds=0,
+    )
+    sched_no_import = AutomationScheduler(no_import_cfg, repo)
+    asyncio.run(sched_no_import.run_import_sweep(sab_client=FakeSab(), notifier=FakeNotifier()))
+    assert events == []
+
+    # Enabled toggles DO send grab and import notifications
+    class FakeProwlarr2:
+        async def search(self, query: str, **_kwargs):
+            return [
+                ReleaseCandidate(
+                    title="QuietHero v02 (2024) (Digital)",
+                    protocol=ReleaseProtocol.USENET,
+                    guid="qh-v02",
+                    indexer_id=1,
+                    size_bytes=100_000_000,
+                )
+            ]
+
+        async def grab(self, candidate: ReleaseCandidate) -> None:
+            return None
+
+    repo.update_series_status(series.id, SeriesStatus.WANTED)
+    on_cfg = GrimoirrSettings(
+        db_path=tmp_path / "sched.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        sabnzbd_download_dir=sab_dir,
+        telegram_bot_token="tok",
+        telegram_chat_id="123",
+        telegram_enabled=True,
+        telegram_notify_on_grab=True,
+        telegram_notify_on_import=True,
+        scheduler_enabled=False,
+        search_delay_seconds=0,
+    )
+    sched_on = AutomationScheduler(on_cfg, repo)
+    assert sched_on._build_telegram_notifier() is not None
+    asyncio.run(
+        sched_on.run_wanted_search(prowlarr_client=FakeProwlarr2(), notifier=FakeNotifier())
+    )
+    assert ("grab", "QuietHero") in events
+
+    item_dir2 = sab_dir / "QuietHero.v02.(2024)"
+    item_dir2.mkdir(parents=True)
+    with zipfile.ZipFile(item_dir2 / "QuietHero v02 (2024).cbz", "w") as zf:
+        zf.writestr("001.jpg", b"\xff\xd8\xff\xe0" + b"x" * 1_050_000)
+
+    class FakeSab2:
+        async def get_history(self, limit: int = 30):
+            return [
+                SabnzbdItem(
+                    nzo_id="n-tg-2",
+                    name="QuietHero.v02.(2024)",
+                    status="Completed",
+                    storage=str(item_dir2),
+                )
+            ]
+
+    asyncio.run(sched_on.run_import_sweep(sab_client=FakeSab2(), notifier=FakeNotifier()))
+    assert ("import", "QuietHero") in events

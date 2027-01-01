@@ -18,7 +18,6 @@ from sqlalchemy.exc import IntegrityError
 from grimoirr import __version__
 from grimoirr.adapters.anilist import AniListClient
 from grimoirr.adapters.comicvine import ComicVineClient
-from grimoirr.adapters.goodreads import GoodreadsClient, validate_goodreads_user_id
 from grimoirr.adapters.komga import KomgaClient
 from grimoirr.adapters.prowlarr import ProwlarrClient
 from grimoirr.adapters.sabnzbd import SabnzbdClient
@@ -150,7 +149,9 @@ class SystemConfigResponse(BaseModel):
     komga_url: str | None = None
     komga_external_url: str | None = None
     telegram_chat_id: str | None = None
-    goodreads_user_id: str | None = None
+    telegram_enabled: bool = True
+    telegram_notify_on_grab: bool = True
+    telegram_notify_on_import: bool = True
     comics_root: str
     manga_root: str
     sabnzbd_download_dir: str
@@ -167,7 +168,6 @@ class SystemConfigResponse(BaseModel):
     has_komga_api_key: bool = False
     has_anilist_token: bool = False
     has_comicvine_api_key: bool = False
-    has_goodreads_rss_key: bool = False
     has_telegram_bot_token: bool = False
 
     @classmethod
@@ -181,7 +181,9 @@ class SystemConfigResponse(BaseModel):
             komga_url=cfg.komga_url,
             komga_external_url=cfg.komga_external_url,
             telegram_chat_id=cfg.telegram_chat_id,
-            goodreads_user_id=cfg.goodreads_user_id,
+            telegram_enabled=cfg.telegram_enabled,
+            telegram_notify_on_grab=cfg.telegram_notify_on_grab,
+            telegram_notify_on_import=cfg.telegram_notify_on_import,
             comics_root=str(cfg.comics_root),
             manga_root=str(cfg.manga_root),
             sabnzbd_download_dir=str(cfg.sabnzbd_download_dir),
@@ -198,7 +200,6 @@ class SystemConfigResponse(BaseModel):
             has_komga_api_key=bool(cfg.komga_api_key),
             has_anilist_token=bool(cfg.anilist_token),
             has_comicvine_api_key=bool(cfg.comicvine_api_key),
-            has_goodreads_rss_key=bool(cfg.goodreads_rss_key),
             has_telegram_bot_token=bool(cfg.telegram_bot_token),
         )
 
@@ -241,10 +242,11 @@ class SystemConfigUpdate(BaseModel):
     komga_api_key: str | None = None
     anilist_token: str | None = None
     comicvine_api_key: str | None = None
-    goodreads_user_id: str | None = None
-    goodreads_rss_key: str | None = None
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
+    telegram_enabled: bool | None = None
+    telegram_notify_on_grab: bool | None = None
+    telegram_notify_on_import: bool | None = None
     comics_root: str | None = None
     manga_root: str | None = None
     sabnzbd_download_dir: str | None = None
@@ -255,16 +257,6 @@ class SystemConfigUpdate(BaseModel):
     rename_volume_format: str | None = Field(default=None, max_length=MAX_TEMPLATE_LENGTH)
     rename_single_format: str | None = Field(default=None, max_length=MAX_TEMPLATE_LENGTH)
     rename_colon_replacement: ColonReplacement | None = None
-
-    @field_validator("goodreads_user_id")
-    @classmethod
-    def _validate_goodreads_user_id(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        if not cleaned:
-            return None
-        return validate_goodreads_user_id(cleaned)
 
     @field_validator("rename_volume_format", "rename_single_format")
     @classmethod
@@ -414,21 +406,9 @@ class AniListExportRequest(BaseModel):
 
 
 class GoodreadsExportRequest(BaseModel):
-    user_id: str | None = Field(default=None, max_length=80)
-    rss_key: str | None = Field(default=None, max_length=256)
     existing_csv: str | None = Field(default=None, max_length=5_000_000)
     media_types: list[MediaType] = Field(default_factory=lambda: [MediaType.COMICS])
     status_filter: SeriesStatus | None = None
-
-    @field_validator("user_id")
-    @classmethod
-    def _validate_user_id(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        if not cleaned:
-            return None
-        return validate_goodreads_user_id(cleaned)
 
 
 class ScanResponse(BaseModel):
@@ -899,65 +879,32 @@ async def export_anilist(request: Request, payload: AniListExportRequest) -> Ani
 async def export_goodreads(
     request: Request, payload: GoodreadsExportRequest
 ) -> GoodreadsExportResult:
-    cfg = AppContext.settings(request)
-    raw_user_id = (payload.user_id or cfg.goodreads_user_id or "").strip() or None
-    user_id = None
-    if raw_user_id:
-        try:
-            user_id = validate_goodreads_user_id(raw_user_id)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=str(exc),
-            ) from None
-    rss_key = (
-        payload.rss_key.strip()
-        if payload.rss_key and payload.rss_key.strip()
-        else (cfg.goodreads_rss_key.get_secret_value() if cfg.goodreads_rss_key else None)
-    )
     existing_csv = (
         payload.existing_csv
-        if payload.existing_csv and payload.existing_csv.strip()
+        if payload.existing_csv and payload.existing_csv.lstrip("\ufeff").strip()
         else None
     )
-    if not user_id and not existing_csv:
+    if not existing_csv:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Provide a Goodreads User ID or upload a Goodreads export CSV to deduplicate.",
+            detail="Upload a Goodreads library export CSV to deduplicate.",
         )
     if not payload.media_types:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Select at least one media type to export.",
         )
-    service = GoodreadsExportService(AppContext.repo(request), GoodreadsClient())
+    service = GoodreadsExportService(AppContext.repo(request))
     try:
         return await service.export_tbr_csv(
-            user_id=user_id,
-            rss_key=rss_key,
             existing_csv=existing_csv,
             media_types=payload.media_types,
             status_filter=payload.status_filter,
         )
-    except httpx.TimeoutException:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="Goodreads RSS fetch timed out.",
-        ) from None
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
-        ) from None
-    except RuntimeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
-        ) from None
-    except httpx.HTTPError:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Failed to reach Goodreads RSS feed.",
         ) from None
 
 
@@ -1023,8 +970,9 @@ def system_status(
             "komga": bool(cfg.komga_url and cfg.komga_api_key),
             "anilist": bool(cfg.anilist_token),
             "comicvine": bool(cfg.comicvine_api_key),
-            "goodreads": bool(cfg.goodreads_user_id),
-            "telegram": bool(cfg.telegram_bot_token and cfg.telegram_chat_id),
+            "telegram": bool(
+                cfg.telegram_enabled and cfg.telegram_bot_token and cfg.telegram_chat_id
+            ),
         },
         paths=path_cache.get(cfg, refresh=refresh_paths),
         scheduler=AppContext.scheduler(request).status(),
@@ -1239,6 +1187,7 @@ async def list_downloads(
                             status=q.status,
                             progress_pct=float(q.percentage),
                             size=q.size,
+                            rate_bps=q.rate_bps,
                             category_or_labels=q.category or "",
                         )
                     )

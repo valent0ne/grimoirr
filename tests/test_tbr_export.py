@@ -234,7 +234,7 @@ def test_anilist_export_skips_all_statuses_and_related_editions(tmp_path: Path) 
     asyncio.run(_run())
 
 
-def test_goodreads_export_rss_and_csv_dedupe(tmp_path: Path) -> None:
+def test_goodreads_export_csv_dedupe(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path)
     repo.create_series(
         SeriesCreate(
@@ -266,46 +266,27 @@ def test_goodreads_export_rss_and_csv_dedupe(tmp_path: Path) -> None:
         )
     )
 
-    rss_xml = """<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0"><channel>
-  <item>
-    <book_id>101</book_id>
-    <title>Tokyo Ghost, Vol. 1: Atomic Garden (Tokyo Ghost, #1)</title>
-    <author_name>Rick Remender</author_name>
-    <user_shelves>read</user_shelves>
-  </item>
-  <item>
-    <book_id>102</book_id>
-    <title>Low</title>
-    <author_name>Different Author</author_name>
-    <user_shelves>dropped</user_shelves>
-  </item>
-</channel></rss>"""
+    existing_csv = (
+        "Book Id,Title,Author,Exclusive Shelf,Bookshelves\n"
+        '101,"Tokyo Ghost, Vol. 1: Atomic Garden (Tokyo Ghost, #1)",Rick Remender,read,read\n'
+        '102,"Low",Different Author,dropped,dropped\n'
+    )
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/review/list_rss/999"
-        return httpx.Response(200, text=rss_xml)
+    svc = GoodreadsExportService(repo)
+    res = asyncio.run(svc.export_tbr_csv(existing_csv=existing_csv))
+    # Tokyo Ghost skipped (matched via Goodreads series tag).
+    # Low NOT skipped because short title "low" has different author.
+    exported_titles = sorted(it.title for it in res.exported)
+    assert exported_titles == ["Low", "The Wake"]
+    assert [s.title for s in res.skipped_existing] == ["Tokyo Ghost"]
+    assert res.goodreads_library_count == 2
 
-    async def _run() -> None:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as hc:
-            client = GoodreadsClient(client=hc)
-            svc = GoodreadsExportService(repo, client)
-            res = await svc.export_tbr_csv(user_id="999")
-            # Tokyo Ghost skipped (matched via Goodreads series tag).
-            # Low NOT skipped because short title "low" has different author.
-            exported_titles = sorted(it.title for it in res.exported)
-            assert exported_titles == ["Low", "The Wake"]
-            assert [s.title for s in res.skipped_existing] == ["Tokyo Ghost"]
-            assert res.goodreads_library_count == 2
-
-            rows = list(csv.DictReader(io.StringIO(res.csv_content)))
-            assert len(rows) == 2
-            wake_row = next(r for r in rows if r["Title"] == "The Wake")
-            assert wake_row["Exclusive Shelf"] == "to-read"
-            assert wake_row["Author"] == "Scott Snyder"
-            assert wake_row["Year Published"] == "2013"
-
-    asyncio.run(_run())
+    rows = list(csv.DictReader(io.StringIO(res.csv_content)))
+    assert len(rows) == 2
+    wake_row = next(r for r in rows if r["Title"] == "The Wake")
+    assert wake_row["Exclusive Shelf"] == "to-read"
+    assert wake_row["Author"] == "Scott Snyder"
+    assert wake_row["Year Published"] == "2013"
 
 
 def test_goodreads_parse_export_csv() -> None:
@@ -323,65 +304,6 @@ def test_goodreads_parse_export_csv() -> None:
     bom_books = GoodreadsClient.parse_export_csv(bom_csv)
     assert len(bom_books) == 1
     assert bom_books[0].title == "Punk Rock Jesus Deluxe Edition"
-
-
-def test_goodreads_security_and_pagination_guards() -> None:
-    import pytest
-
-    from grimoirr.adapters.goodreads import validate_goodreads_user_id
-
-    # Invalid user IDs blocked
-    for bad_id in ("../admin", "123?foo=bar", "123#frag", "not-a-valid-id"):
-        with pytest.raises(ValueError):
-            validate_goodreads_user_id(bad_id)
-
-    # Unsafe XML / malformed XML raises ValueError (not ParseError / 500)
-    with pytest.raises(ValueError):
-        GoodreadsClient.parse_rss_xml("<!DOCTYPE foo><rss/>")
-    with pytest.raises(ValueError):
-        GoodreadsClient.parse_rss_xml("<html><body>Login required</body></html>")
-
-    # Secret rss_key must never appear in exception message on HTTP 404
-    def err_handler(_req: httpx.Request) -> httpx.Response:
-        return httpx.Response(404, text="Not Found")
-
-    async def _run_err() -> None:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as hc:
-            client = GoodreadsClient(client=hc)
-            with pytest.raises(RuntimeError) as exc_info:
-                await client.fetch_rss_library("12345", rss_key="super-secret-rss-key")
-            assert "super-secret-rss-key" not in str(exc_info.value)
-            assert "404" in str(exc_info.value)
-
-    asyncio.run(_run_err())
-
-    # Pagination continues past a <200-item page (Goodreads caps at 100)
-    pages_seen: list[str] = []
-
-    def page_handler(req: httpx.Request) -> httpx.Response:
-        page = req.url.params.get("page", "1")
-        pages_seen.append(page)
-        if page == "1":
-            items = "".join(
-                f"<item><book_id>{i}</book_id><title>Book {i}</title></item>" for i in range(1, 51)
-            )
-            return httpx.Response(200, text=f"<rss><channel>{items}</channel></rss>")
-        if page == "2":
-            xml_p2 = (
-                "<rss><channel><item><book_id>51</book_id>"
-                "<title>Book 51</title></item></channel></rss>"
-            )
-            return httpx.Response(200, text=xml_p2)
-        return httpx.Response(200, text="<rss><channel></channel></rss>")
-
-    async def _run_pages() -> None:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(page_handler)) as hc:
-            client = GoodreadsClient(client=hc)
-            books = await client.fetch_rss_library("12345")
-            assert len(books) == 51
-            assert pages_seen == ["1", "2", "3"]
-
-    asyncio.run(_run_pages())
 
 
 def test_anilist_export_no_fuzzy_match_and_viewer_mismatch(tmp_path: Path) -> None:
@@ -471,9 +393,32 @@ def test_export_api_routes_and_modal_html(tmp_path: Path) -> None:
     )
     app = create_app(cfg)
     with TestClient(app) as client:
-        # Goodreads export without user_id or existing_csv -> 422
-        r = client.post("/api/v1/export/goodreads", json={})
-        assert r.status_code == 422
+        # Goodreads export without CSV, blank/BOM, missing Title, or no media_types -> 422
+        assert client.post("/api/v1/export/goodreads", json={}).status_code == 422
+        assert (
+            client.post("/api/v1/export/goodreads", json={"existing_csv": "\ufeff   "}).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/export/goodreads",
+                json={"existing_csv": "WrongCol,Other\n1,2\n"},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/export/goodreads",
+                json={"existing_csv": "Title,Author\n", "media_types": []},
+            ).status_code
+            == 422
+        )
+
+        # Removed Goodreads RSS settings stay absent from config & status
+        sys_cfg = client.get("/api/v1/system/config").json()
+        assert "goodreads_user_id" not in sys_cfg
+        assert "has_goodreads_rss_key" not in sys_cfg
+        assert "goodreads" not in client.get("/api/v1/system/status").json()["integrations"]
 
         # Goodreads export with existing_csv works offline
         repo: GrimoirrRepository = app.state.repo
@@ -509,16 +454,6 @@ def test_export_api_routes_and_modal_html(tmp_path: Path) -> None:
         # AniList export without token -> 503
         r = client.post("/api/v1/export/anilist", json={})
         assert r.status_code == 503
-
-        # Settings accept goodreads_user_id and goodreads_rss_key (never leaked)
-        r = client.patch(
-            "/api/v1/system/config",
-            json={"goodreads_user_id": "12345", "goodreads_rss_key": "secret-rss"},
-        )
-        assert r.status_code == 200
-        assert r.json()["goodreads_user_id"] == "12345"
-        assert r.json()["has_goodreads_rss_key"] is True
-        assert "secret-rss" not in r.text
 
         # UI uses <dialog id="tracker-sync-modal"> instead of inline #anilist-form
         html = client.get("/").text
