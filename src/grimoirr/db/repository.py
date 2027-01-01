@@ -451,7 +451,7 @@ class GrimoirrRepository:
         protocol: ReleaseProtocol,
         reason: str,
         series_id: int | None = None,
-    ) -> None:
+    ) -> BlocklistEntry:
         norm = normalize_release_title(release_title)
         with self._session_factory() as session:
             dup_stmt = select(BlocklistTable).where(
@@ -463,18 +463,20 @@ class GrimoirrRepository:
                 dup_stmt = dup_stmt.where(BlocklistTable.series_id == series_id)
             else:
                 dup_stmt = dup_stmt.where(BlocklistTable.series_id.is_(None))
-            if session.scalars(dup_stmt).first() is not None:
-                return
-            session.add(
-                BlocklistTable(
-                    series_id=series_id,
-                    release_title=release_title,
-                    normalized_title=norm,
-                    protocol=protocol.value,
-                    reason=reason,
-                )
+            existing = session.scalars(dup_stmt).first()
+            if existing is not None:
+                return BlocklistEntry.model_validate(existing)
+            row = BlocklistTable(
+                series_id=series_id,
+                release_title=release_title,
+                normalized_title=norm,
+                protocol=protocol.value,
+                reason=reason,
             )
+            session.add(row)
             session.commit()
+            session.refresh(row)
+            return BlocklistEntry.model_validate(row)
 
     def find_series_by_external_id(self, provider: str, external_id: str) -> SeriesResponse | None:
         with self._session_factory() as session:

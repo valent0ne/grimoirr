@@ -1915,6 +1915,37 @@ def list_blocklist(
     return repo.list_blocklist(limit=limit, offset=offset)
 
 
+class BlocklistCreate(BaseModel):
+    release_title: str = Field(min_length=1, max_length=500)
+    protocol: ReleaseProtocol = ReleaseProtocol.USENET
+    reason: str = Field(default="Manually blocklisted", min_length=1, max_length=300)
+    series_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("release_title", "reason")
+    @classmethod
+    def _strip_non_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field must not be blank.")
+        return cleaned
+
+
+@router.post("/blocklist", response_model=BlocklistEntry, status_code=status.HTTP_201_CREATED)
+def create_blocklist_entry(request: Request, payload: BlocklistCreate) -> BlocklistEntry:
+    repo = AppContext.repo(request)
+    if payload.series_id is not None and repo.get_series(payload.series_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {payload.series_id}",
+        )
+    return repo.add_blocklist_entry(
+        release_title=payload.release_title,
+        protocol=payload.protocol,
+        reason=payload.reason,
+        series_id=payload.series_id,
+    )
+
+
 @router.delete("/blocklist/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_blocklist_entry(request: Request, entry_id: int) -> None:
     deleted = AppContext.repo(request).delete_blocklist_entry(entry_id)

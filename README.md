@@ -147,6 +147,7 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-st
 - `POST /api/v1/scheduler/run/{job}` — trigger `import`, `watchdog`, or `search` sweep on demand
 - `GET /api/v1/history` — list recent imports (supports `?limit=&offset=` and returns `X-Total-Count` header)
 - `GET /api/v1/blocklist` — list blocklisted releases (supports `?limit=&offset=` and returns `X-Total-Count` header)
+- `POST /api/v1/blocklist` — add a release to the blocklist (idempotent via normalized title)
 - `DELETE /api/v1/blocklist/{entry_id}` — remove an entry from the blocklist
 - `POST /api/v1/scoring/preview` — parse, reject/accept, and score candidate release titles against a profile
 

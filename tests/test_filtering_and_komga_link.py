@@ -337,3 +337,66 @@ def test_publisher_prefix_and_by_boundary_match() -> None:
     assert marvel.accepted is True
 
 
+def test_post_blocklist_endpoint(tmp_path: Path) -> None:
+    cfg = GrimoirrSettings(
+        db_path=tmp_path / "blocklist.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        scheduler_enabled=False,
+    )
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        repo: GrimoirrRepository = app.state.repo
+        series = repo.create_series(
+            SeriesCreate(
+                title="Low",
+                media_type=MediaType.COMICS,
+                profile_id="comics-collected-default",
+                status=SeriesStatus.WANTED,
+            )
+        )
+
+        # Create entry
+        r1 = client.post(
+            "/api/v1/blocklist",
+            json={
+                "series_id": series.id,
+                "release_title": "Low-code adoption 2024",
+                "protocol": "torrent",
+                "reason": "Wrong media",
+            },
+        )
+        assert r1.status_code == 201
+        created = r1.json()
+        assert created["series_id"] == series.id
+        assert created["release_title"] == "Low-code adoption 2024"
+        assert created["protocol"] == "torrent"
+        assert created["reason"] == "Wrong media"
+
+        # Idempotent on normalized duplicate
+        r2 = client.post(
+            "/api/v1/blocklist",
+            json={
+                "series_id": series.id,
+                "release_title": "LOW_CODE.ADOPTION.2024",
+                "protocol": "torrent",
+                "reason": "Duplicate",
+            },
+        )
+        assert r2.status_code == 201
+        assert r2.json()["id"] == created["id"]
+        assert len(client.get("/api/v1/blocklist").json()) == 1
+
+        # Missing series_id -> 404
+        r3 = client.post(
+            "/api/v1/blocklist",
+            json={"series_id": 9999, "release_title": "Missing Series Release"},
+        )
+        assert r3.status_code == 404
+
+        # Blank title -> 422
+        r4 = client.post("/api/v1/blocklist", json={"release_title": "   "})
+        assert r4.status_code == 422
+
+
+
