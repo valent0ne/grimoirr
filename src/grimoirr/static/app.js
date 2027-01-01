@@ -89,6 +89,26 @@ function labelMediaType(v) {
 function labelProvider(v) {
   return PROVIDER_LABELS[v] || String(v || "");
 }
+function getExternalProviderUrl(provider, externalId) {
+  const id = String(externalId ?? "").trim();
+  if (!/^\d+$/.test(id)) return null;
+  if (provider === "anilist") {
+    return `https://anilist.co/manga/${id}`;
+  }
+  if (provider === "comicvine") {
+    return `https://comicvine.gamespot.com/volume/4050-${id}/`;
+  }
+  return null;
+}
+function renderProviderBadge(provider, externalId) {
+  if (!provider) return "";
+  const label = labelProvider(provider);
+  const url = getExternalProviderUrl(provider, externalId);
+  if (!url) {
+    return `<span class="badge">${escapeHtml(label)}</span>`;
+  }
+  return `<a class="badge badge-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="Open on ${escapeHtml(label)}" aria-label="Open on ${escapeHtml(label)}"><span>${escapeHtml(label)}</span>${ICONS.external}</a>`;
+}
 function labelTier(v) {
   return TIER_LABELS[v] || String(v || "");
 }
@@ -954,7 +974,7 @@ function renderSeriesDetail(detail) {
             <span class="badge">${escapeHtml(s.media_type === "comics" ? "Comics" : "Manga")}</span>
             <span class="badge">${escapeHtml(detail.profile_name || s.profile_id)}</span>
             <span class="badge">${escapeHtml(volText)}</span>
-            ${s.external_provider ? `<span class="badge">${escapeHtml(labelProvider(s.external_provider))}</span>` : ""}
+            ${renderProviderBadge(s.external_provider, s.external_id)}
           </div>
         </div>
         <div class="detail-extra">
@@ -1212,6 +1232,7 @@ function renderAddSearchResults() {
             <div class="add-result-head">
               <h3>${escapeHtml(m.title)}</h3>
               <div class="add-result-actions">
+                ${renderProviderBadge(m.provider, m.external_id)}
                 ${
                   existing
                     ? `<span class="badge vol-status-owned">${ICONS.check} In Library</span><button type="button" class="btn small" data-add-action="open-existing" data-series-id="${existing.id}">${ICONS.external}<span>Open Series</span></button>`
