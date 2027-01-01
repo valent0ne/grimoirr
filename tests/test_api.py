@@ -2321,3 +2321,138 @@ def test_search_missing_series_endpoint(tmp_path: Path, monkeypatch: object) -> 
         ).json()
         assert client.post(f"/api/v1/series/{created['id']}/search-missing").status_code == 503
 
+
+def test_unmonitor_complete_series(tmp_path: Path) -> None:
+    from grimoirr.models import ArchiveFormat, EditionTier, OwnedVolume
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "unmon.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        scheduler_enabled=False,
+    )
+    app = create_app(settings)
+    with TestClient(app) as client:
+        repo = app.state.repo
+
+        # 1. Finished series with multi-volume file covering 1..3 -> unmonitored
+        fin = client.post(
+            "/api/v1/series",
+            json={
+                "title": "DoneManga",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "total_volumes": 3,
+                "publication_status": "FINISHED",
+                "status": "wanted",
+            },
+        ).json()
+        repo.add_owned_volume(
+            OwnedVolume(
+                series_id=fin["id"],
+                volume_label="v01-v03",
+                filename="DoneManga v01-v03 (2024).cbz",
+                archive_format=ArchiveFormat.CBZ,
+                edition_tier=EditionTier.OMNIBUS,
+                score=1000,
+                size_bytes=50_000_000,
+            )
+        )
+
+        # 2. RELEASING series with 1..2 owned -> stays wanted
+        rel = client.post(
+            "/api/v1/series",
+            json={
+                "title": "OngoingManga",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "total_volumes": 2,
+                "publication_status": "RELEASING",
+                "status": "wanted",
+            },
+        ).json()
+        for v in (1, 2):
+            repo.add_owned_volume(
+                OwnedVolume(
+                    series_id=rel["id"],
+                    volume_label=f"v{v:02d}",
+                    filename=f"OngoingManga v{v:02d} (2024).cbz",
+                    archive_format=ArchiveFormat.CBZ,
+                    edition_tier=EditionTier.VOLUME,
+                    score=800,
+                    size_bytes=10_000_000,
+                )
+            )
+
+        # 3. Finished series missing v02 -> stays wanted
+        inc = client.post(
+            "/api/v1/series",
+            json={
+                "title": "MissingVol",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "total_volumes": 2,
+                "publication_status": "FINISHED",
+                "status": "wanted",
+            },
+        ).json()
+        repo.add_owned_volume(
+            OwnedVolume(
+                series_id=inc["id"],
+                volume_label="v01",
+                filename="MissingVol v01 (2024).cbz",
+                archive_format=ArchiveFormat.CBZ,
+                edition_tier=EditionTier.VOLUME,
+                score=800,
+                size_bytes=10_000_000,
+            )
+        )
+
+        # 4. Unknown total_volumes -> stays wanted
+        unk = client.post(
+            "/api/v1/series",
+            json={
+                "title": "UnknownTotal",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "publication_status": "FINISHED",
+                "status": "wanted",
+            },
+        ).json()
+
+        # 5. DOWNLOADING series -> stays downloading
+        dl = client.post(
+            "/api/v1/series",
+            json={
+                "title": "ActiveDL",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+                "total_volumes": 1,
+                "publication_status": "FINISHED",
+                "status": "downloading",
+            },
+        ).json()
+        repo.add_owned_volume(
+            OwnedVolume(
+                series_id=dl["id"],
+                volume_label="v01",
+                filename="ActiveDL v01 (2024).cbz",
+                archive_format=ArchiveFormat.CBZ,
+                edition_tier=EditionTier.VOLUME,
+                score=800,
+                size_bytes=10_000_000,
+            )
+        )
+
+        resp = client.post("/api/v1/series/unmonitor-complete")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["unmonitored_count"] == 1
+        assert body["titles"] == ["DoneManga"]
+
+        assert client.get(f"/api/v1/series/{fin['id']}").json()["series"]["status"] == "complete"
+        assert client.get(f"/api/v1/series/{rel['id']}").json()["series"]["status"] == "wanted"
+        assert client.get(f"/api/v1/series/{inc['id']}").json()["series"]["status"] == "wanted"
+        assert client.get(f"/api/v1/series/{unk['id']}").json()["series"]["status"] == "wanted"
+        assert client.get(f"/api/v1/series/{dl['id']}").json()["series"]["status"] == "downloading"
+

@@ -2568,6 +2568,23 @@ document.getElementById("scan-all-btn").addEventListener("click", async (e) => {
   });
 });
 
+// Mass Unmonitor Complete Series
+document.getElementById("unmonitor-complete-btn")?.addEventListener("click", async (e) => {
+  await withButtonSpinner(e.currentTarget, async () => {
+    try {
+      const res = await api("/api/v1/series/unmonitor-complete", { method: "POST" });
+      if (res.unmonitored_count > 0) {
+        showToast(`Unmonitored ${res.unmonitored_count} complete series.`, "success");
+        await loadSeries();
+      } else {
+        showToast("No complete monitored series to unmonitor.", "info");
+      }
+    } catch (err) {
+      showToast(`Unmonitor complete failed: ${err.message}`, "error");
+    }
+  });
+});
+
 // Tracker Sync & Export Modal (AniList import/export + Goodreads deduped CSV export)
 const toggleAniBtn = document.getElementById("toggle-anilist-btn");
 const trackerModal = document.getElementById("tracker-sync-modal");

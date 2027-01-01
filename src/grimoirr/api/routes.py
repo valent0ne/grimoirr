@@ -591,6 +591,33 @@ async def create_series(request: Request, payload: SeriesCreate) -> SeriesRespon
     return created
 
 
+class UnmonitorCompleteResponse(BaseModel):
+    unmonitored_count: int
+    titles: list[str] = Field(default_factory=list)
+
+
+@router.post("/series/unmonitor-complete", response_model=UnmonitorCompleteResponse)
+def unmonitor_complete_series(request: Request) -> UnmonitorCompleteResponse:
+    repo = AppContext.repo(request)
+    titles: list[str] = []
+    for s in repo.list_series():
+        if s.status != SeriesStatus.WANTED:
+            continue
+        if not s.total_volumes or s.total_volumes < 1:
+            continue
+        if s.publication_status and s.publication_status.strip().upper() != "FINISHED":
+            continue
+        owned_nums: set[int] = set()
+        for vol in repo.list_owned_volumes(s.id):
+            parsed = _scorer._parser.parse(vol.filename, expected_title=s.title)
+            if not parsed.is_single_issue:
+                owned_nums.update(parsed.volumes)
+        if all(v in owned_nums for v in range(1, s.total_volumes + 1)):
+            repo.update_series_status(s.id, SeriesStatus.COMPLETE)
+            titles.append(s.title)
+    return UnmonitorCompleteResponse(unmonitored_count=len(titles), titles=titles)
+
+
 @router.patch("/series/{series_id}", response_model=SeriesResponse)
 def update_series(request: Request, series_id: int, payload: SeriesUpdate) -> SeriesResponse:
     repo = AppContext.repo(request)
