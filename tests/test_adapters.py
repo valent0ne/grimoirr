@@ -353,3 +353,112 @@ def test_anilist_skips_novels_and_comicvine_404_not_confused_with_id() -> None:
                 await ComicVineClient("cv", client=http).get_volume_by_id("40412")
 
     asyncio.run(run())
+
+
+def test_sabnzbd_queue_populates_rate_bps_on_active_download_only() -> None:
+    async def run() -> None:
+        responses = [
+            {
+                "queue": {
+                    "status": "Downloading",
+                    "kbpersec": "1024.5",
+                    "slots": [
+                        {
+                            "nzo_id": "n1",
+                            "filename": "First.cbz",
+                            "status": "Downloading",
+                            "size": "100 MB",
+                            "percentage": "40",
+                            "cat": "comics",
+                        },
+                        {
+                            "nzo_id": "n2",
+                            "filename": "Second.cbz",
+                            "status": "Downloading",
+                            "size": "100 MB",
+                            "percentage": "0",
+                            "cat": "comics",
+                        },
+                        {
+                            "nzo_id": "n3",
+                            "filename": "Third.cbz",
+                            "status": "Queued",
+                            "size": "100 MB",
+                            "percentage": "0",
+                            "cat": "comics",
+                        },
+                    ],
+                }
+            },
+            {
+                "queue": {
+                    "status": "Paused",
+                    "kbpersec": "1024.5",
+                    "slots": [
+                        {
+                            "nzo_id": "n1",
+                            "filename": "First.cbz",
+                            "status": "Downloading",
+                            "size": "100 MB",
+                            "percentage": "40",
+                            "cat": "comics",
+                        }
+                    ],
+                }
+            },
+            {
+                "queue": {
+                    "status": "Downloading",
+                    "kbpersec": "N/A",
+                    "slots": [
+                        {
+                            "nzo_id": "n1",
+                            "filename": "First.cbz",
+                            "status": "Downloading",
+                            "size": "100 MB",
+                            "percentage": "40",
+                            "cat": "comics",
+                        }
+                    ],
+                }
+            },
+            {
+                "queue": {
+                    "status": "Downloading",
+                    "kbpersec": "inf",
+                    "slots": [
+                        {
+                            "nzo_id": "n1",
+                            "filename": "First.cbz",
+                            "status": "Downloading",
+                            "size": "100 MB",
+                            "percentage": "40",
+                            "cat": "comics",
+                        }
+                    ],
+                }
+            },
+        ]
+        idx = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal idx
+            body = responses[idx]
+            idx += 1
+            return httpx.Response(200, json=body, request=request)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            sab = SabnzbdClient("http://sab.local", "key", client=http)
+            active = await sab.get_queue()
+            assert [it.rate_bps for it in active] == [int(1024.5 * 1024), 0, 0]
+
+            paused = await sab.get_queue()
+            assert [it.rate_bps for it in paused] == [0]
+
+            invalid_rate = await sab.get_queue()
+            assert [it.rate_bps for it in invalid_rate] == [0]
+
+            inf_rate = await sab.get_queue()
+            assert [it.rate_bps for it in inf_rate] == [0]
+
+    asyncio.run(run())

@@ -1825,7 +1825,12 @@ def test_list_downloads_filters_to_grimoirr_items_by_default(
 
     async def _fake_queue(self: SabnzbdClient) -> list[SabnzbdItem]:
         return [
-            SabnzbdItem(nzo_id="1", name="TrackedManga v01 (2024).cbz", status="Downloading"),
+            SabnzbdItem(
+                nzo_id="1",
+                name="TrackedManga v01 (2024).cbz",
+                status="Downloading",
+                rate_bps=5242880,
+            ),
             SabnzbdItem(nzo_id="2", name="Some.Movie.2024.1080p", status="Downloading"),
         ]
 
@@ -1862,6 +1867,8 @@ def test_list_downloads_filters_to_grimoirr_items_by_default(
             "TrackedManga v01 (2024).cbz",
             "TrackedManga v02 (2024).cbz",
         ]
+        sab_item = next(i for i in filtered if i["client"] == "sabnzbd")
+        assert sab_item["rate_bps"] == 5242880
         all_items = client.get("/api/v1/downloads?show_all=true").json()["items"]
         assert len(all_items) == 5
 
@@ -2209,4 +2216,56 @@ def test_csrf_cookie_with_dummy_basic_header_and_ip_normalization(tmp_path: Path
         "client": ("::ffff:192.0.2.1", 12345),
     }
     assert TrustedProxyMatcher.client_ip(Request(scope)) == "192.0.2.1"
+
+
+def test_telegram_notification_toggles_persist_and_gate_status(tmp_path: Path) -> None:
+    db_file = tmp_path / "tg.db"
+    comics = tmp_path / "comics"
+    manga = tmp_path / "manga"
+
+    settings = GrimoirrSettings(
+        db_path=db_file,
+        comics_root=comics,
+        manga_root=manga,
+        telegram_bot_token="FAKE-TOKEN",
+        telegram_chat_id="123456",
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        cfg = client.get("/api/v1/system/config").json()
+        assert cfg["telegram_enabled"] is True
+        assert cfg["telegram_notify_on_grab"] is True
+        assert cfg["telegram_notify_on_import"] is True
+        assert client.get("/api/v1/system/status").json()["integrations"]["telegram"] is True
+
+        upd = client.patch(
+            "/api/v1/system/config",
+            json={
+                "telegram_notify_on_grab": False,
+                "telegram_notify_on_import": True,
+            },
+        )
+        assert upd.status_code == 200
+        ub = upd.json()
+        assert ub["telegram_enabled"] is True
+        assert ub["telegram_notify_on_grab"] is False
+        assert ub["telegram_notify_on_import"] is True
+
+        dis = client.patch("/api/v1/system/config", json={"telegram_enabled": False})
+        assert dis.status_code == 200
+        assert dis.json()["telegram_enabled"] is False
+        assert client.get("/api/v1/system/status").json()["integrations"]["telegram"] is False
+
+    fresh = GrimoirrSettings(
+        db_path=db_file,
+        comics_root=comics,
+        manga_root=manga,
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(fresh)) as client:
+        reloaded = client.get("/api/v1/system/config").json()
+        assert reloaded["telegram_enabled"] is False
+        assert reloaded["telegram_notify_on_grab"] is False
+        assert reloaded["telegram_notify_on_import"] is True
+        assert client.get("/api/v1/system/status").json()["integrations"]["telegram"] is False
 

@@ -41,15 +41,42 @@ const ICONS = {
   external: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
 };
 
-const INTEGRATION_LABELS = {
-  prowlarr: "Prowlarr",
-  sabnzbd: "SABnzbd",
-  transmission: "Transmission",
-  komga: "Komga",
-  anilist: "AniList",
-  comicvine: "ComicVine",
-  goodreads: "Goodreads",
-  telegram: "Telegram",
+const INTEGRATION_META = {
+  prowlarr: {
+    label: "Prowlarr",
+    desc: "Indexer proxy",
+    icon: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+  },
+  sabnzbd: {
+    label: "SABnzbd",
+    desc: "Usenet client",
+    icon: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
+  },
+  transmission: {
+    label: "Transmission",
+    desc: "Torrent client",
+    icon: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
+  },
+  komga: {
+    label: "Komga",
+    desc: "Comics & manga reader",
+    icon: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
+  },
+  anilist: {
+    label: "AniList",
+    desc: "Manga metadata & TBR",
+    icon: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
+  },
+  comicvine: {
+    label: "ComicVine",
+    desc: "Comics metadata",
+    icon: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>`,
+  },
+  telegram: {
+    label: "Telegram",
+    desc: "Alert notifications",
+    icon: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`,
+  },
 };
 const PATH_LABELS = {
   db_path: "Database",
@@ -493,12 +520,30 @@ async function loadSystemStatusSections({ refreshPaths = false } = {}) {
       })
       .join("")}</tbody></table>`;
 
-    // Integrations (clickable per-item modal buttons)
+    // Integrations (clickable per-item modal cards)
     intEl.innerHTML = Object.entries(statusData.integrations)
-      .map(
-        ([name, ok]) =>
-          `<button type="button" class="status-pill status-pill-btn ${ok ? "health-online" : "health-offline"}" data-edit-setting="${escapeHtml(name)}" aria-label="Edit ${escapeHtml(INTEGRATION_LABELS[name] || name)} settings"><span>${escapeHtml(INTEGRATION_LABELS[name] || name)}</span><span class="status-pill-right"><strong>${ok ? "Configured" : "Not configured"}</strong>${ICONS.edit}</span></button>`
-      )
+      .map(([name, ok]) => {
+        const meta = Object.hasOwn(INTEGRATION_META, name)
+          ? INTEGRATION_META[name]
+          : {
+              label: name,
+              desc: "Integration",
+              icon: ICONS.edit,
+            };
+        const stateClass = ok ? "is-active" : "is-inactive";
+        const stateLabel = ok ? "Active" : "Not configured";
+        return `<button type="button" class="integration-card ${stateClass}" data-edit-setting="${escapeHtml(name)}" aria-label="Edit ${escapeHtml(meta.label)} settings (${stateLabel})">
+          <span class="integration-icon" aria-hidden="true">${meta.icon}</span>
+          <span class="integration-info">
+            <span class="integration-name">${escapeHtml(meta.label)}</span>
+            <span class="integration-desc">${escapeHtml(meta.desc)}</span>
+          </span>
+          <span class="integration-meta">
+            <span class="integration-status"><span class="integration-dot" aria-hidden="true"></span>${stateLabel}</span>
+            <span class="integration-edit" aria-hidden="true">${ICONS.edit}</span>
+          </span>
+        </button>`;
+      })
       .join("");
 
     // Paths
@@ -1417,7 +1462,8 @@ function syncRouteFromHash() {
         const isLib = b.dataset.tab === "library";
         b.classList.remove("parent-active");
         b.classList.toggle("active", isLib);
-        b.setAttribute("aria-selected", String(isLib));
+        if (isLib) b.setAttribute("aria-current", "page");
+        else b.removeAttribute("aria-current");
       });
       document.querySelectorAll(".panel").forEach((p) => {
         p.classList.toggle("active", p.id === "tab-library");
@@ -1734,28 +1780,45 @@ if (brandHomeLink) {
   });
 }
 
-document.querySelectorAll(".nav-item").forEach((btn) => {
+const historyNavGroup = document.getElementById("nav-group-history");
+const historyNavToggle = document.getElementById("tab-btn-history");
+function setHistoryNavOpen(open, { persist = true } = {}) {
+  if (!historyNavGroup || !historyNavToggle) return;
+  historyNavGroup.classList.toggle("is-open", open);
+  historyNavToggle.setAttribute("aria-expanded", String(open));
+  if (persist) storageSet("grimoirr_history_nav_open", open ? "true" : "false");
+}
+if (storageGet("grimoirr_history_nav_open") === "true") {
+  setHistoryNavOpen(true, { persist: false });
+}
+historyNavToggle?.addEventListener("click", () => {
+  const nextOpen = !historyNavGroup?.classList.contains("is-open");
+  setHistoryNavOpen(nextOpen);
+});
+
+document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const targetTab = btn.dataset.tab;
     document.querySelectorAll(".nav-item").forEach((b) => {
       b.classList.remove("active", "parent-active");
-      b.setAttribute("aria-selected", "false");
+      b.removeAttribute("aria-current");
     });
     document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
     activeTab = targetTab;
     const activePanel = document.getElementById(`tab-${activeTab}`);
     if (activePanel) activePanel.classList.add("active");
     if (activeTab === "history-imports" || activeTab === "history-blocklist") {
+      setHistoryNavOpen(true, { persist: false });
       document.getElementById("tab-btn-history")?.classList.add("parent-active");
       const subId = activeTab === "history-imports" ? "tab-btn-history-imports" : "tab-btn-history-blocklist";
       const subBtn = document.getElementById(subId);
       if (subBtn) {
         subBtn.classList.add("active");
-        subBtn.setAttribute("aria-selected", "true");
+        subBtn.setAttribute("aria-current", "page");
       }
     } else {
       btn.classList.add("active");
-      btn.setAttribute("aria-selected", "true");
+      btn.setAttribute("aria-current", "page");
     }
     if (activeTab === "history-imports") loadImportHistory();
     if (activeTab === "history-blocklist") loadBlocklist();
@@ -1779,9 +1842,37 @@ document.querySelectorAll("#library-list-view .chip[data-filter]").forEach((chip
     loadSeries();
   });
 });
-document.getElementById("series-search-input").addEventListener("input", (e) => {
-  currentSearchText = e.target.value;
+const seriesSearchInput = document.getElementById("series-search-input");
+const seriesSearchClear = document.getElementById("series-search-clear");
+function syncSeriesSearchClear() {
+  if (seriesSearchClear) {
+    seriesSearchClear.classList.toggle("hidden", !seriesSearchInput.value.length);
+  }
+}
+function clearSeriesSearch() {
+  seriesSearchInput.value = "";
+  currentSearchText = "";
+  syncSeriesSearchClear();
   renderSeriesList();
+  seriesSearchInput.focus();
+}
+seriesSearchInput.addEventListener("input", (e) => {
+  currentSearchText = e.target.value;
+  syncSeriesSearchClear();
+  renderSeriesList();
+});
+seriesSearchInput.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && seriesSearchInput.value) {
+    e.preventDefault();
+    clearSeriesSearch();
+  }
+});
+seriesSearchClear?.addEventListener("click", clearSeriesSearch);
+currentSearchText = seriesSearchInput.value;
+syncSeriesSearchClear();
+window.addEventListener("pageshow", () => {
+  currentSearchText = seriesSearchInput.value;
+  syncSeriesSearchClear();
 });
 document.getElementById("series-status-filter").addEventListener("change", (e) => {
   currentStatusFilter = e.target.value;
@@ -1854,16 +1945,12 @@ const SETTINGS_SECTIONS = {
       { name: "comicvine_api_key", label: "ComicVine API Key", type: "password", secret: true },
     ],
   },
-  goodreads: {
-    title: "Goodreads Settings",
-    fields: [
-      { name: "goodreads_user_id", label: "Goodreads User ID", placeholder: "12345678" },
-      { name: "goodreads_rss_key", label: "Goodreads RSS Key (optional)", type: "password", secret: true },
-    ],
-  },
   telegram: {
     title: "Telegram Settings",
     fields: [
+      { name: "telegram_enabled", label: "Enable Telegram notifications", type: "checkbox" },
+      { name: "telegram_notify_on_grab", label: "Notify on release grab", type: "checkbox", subOption: true },
+      { name: "telegram_notify_on_import", label: "Notify on volume import", type: "checkbox", subOption: true },
       { name: "telegram_bot_token", label: "Telegram Bot Token", type: "password", secret: true },
       { name: "telegram_chat_id", label: "Telegram Chat ID", placeholder: "123456789" },
     ],
@@ -1918,7 +2005,8 @@ async function openSettingsModal(sectionKey, triggerBtn = null) {
     fieldsEl.innerHTML = section.fields
       .map((f) => {
         if (f.type === "checkbox") {
-          return `<label class="checkbox-row"><input name="${escapeHtml(f.name)}" type="checkbox"${cfg[f.name] ? " checked" : ""} /> ${escapeHtml(f.label)}</label>`;
+          const subCls = f.subOption ? " is-sub-option" : "";
+          return `<label class="checkbox-row${subCls}"><input name="${escapeHtml(f.name)}" type="checkbox"${cfg[f.name] ? " checked" : ""} /> ${escapeHtml(f.label)}</label>`;
         }
         if (f.secret) {
           const ph = cfg[`has_${f.name}`]
@@ -1929,6 +2017,21 @@ async function openSettingsModal(sectionKey, triggerBtn = null) {
         return `<label>${escapeHtml(f.label)} <input name="${escapeHtml(f.name)}" value="${escapeHtml(cfg[f.name] ?? "")}" placeholder="${escapeHtml(f.placeholder || "")}"${f.required ? " required" : ""} /></label>`;
       })
       .join("");
+    if (sectionKey === "telegram") {
+      const masterCb = fieldsEl.querySelector('input[name="telegram_enabled"]');
+      const syncTelegramDeps = () => {
+        const disabled = !masterCb?.checked;
+        for (const name of ["telegram_notify_on_grab", "telegram_notify_on_import"]) {
+          const subCb = fieldsEl.querySelector(`input[name="${name}"]`);
+          if (subCb) {
+            subCb.disabled = disabled;
+            subCb.closest(".checkbox-row")?.classList.toggle("is-disabled", disabled);
+          }
+        }
+      };
+      syncTelegramDeps();
+      masterCb?.addEventListener("change", syncTelegramDeps);
+    }
     if (saveBtn) saveBtn.disabled = false;
   } catch (err) {
     if (requestId !== settingsModalRequestId) return;
@@ -2465,6 +2568,7 @@ function showTrackerError(msg) {
   }
   trackerErrorEl.textContent = msg;
   trackerErrorEl.classList.remove("hidden");
+  trackerErrorEl.scrollIntoView({ block: "nearest" });
 }
 
 function syncAniListIdInputs(val) {
@@ -2476,10 +2580,6 @@ function syncAniListIdInputs(val) {
 
 const savedAniId = storageGet("grimoirr_anilist_user_id");
 if (savedAniId) syncAniListIdInputs(savedAniId);
-const savedGrId = storageGet("grimoirr_goodreads_user_id");
-if (savedGrId) {
-  document.getElementById("goodreads-export-user-id").value = savedGrId;
-}
 
 function setTrackerMode(mode) {
   showTrackerError("");
@@ -2495,8 +2595,6 @@ function setTrackerMode(mode) {
 
 function closeTrackerModal() {
   showTrackerError("");
-  const rssKeyInput = document.getElementById("goodreads-export-rss-key");
-  if (rssKeyInput) rssKeyInput.value = "";
   if (trackerModal && trackerModal.open) trackerModal.close();
   if (trackerPrevFocus && typeof trackerPrevFocus.focus === "function" && trackerPrevFocus.isConnected) {
     trackerPrevFocus.focus();
@@ -2504,7 +2602,7 @@ function closeTrackerModal() {
   trackerPrevFocus = null;
 }
 
-async function openTrackerModal(mode = "import-anilist") {
+function openTrackerModal(mode = "import-anilist") {
   if (!trackerModal) return;
   trackerPrevFocus = document.activeElement;
   setTrackerMode(mode);
@@ -2513,15 +2611,6 @@ async function openTrackerModal(mode = "import-anilist") {
   }
   const activeTab = trackerModal.querySelector(`[data-tracker-mode="${mode}"]`);
   if (activeTab && typeof activeTab.focus === "function") activeTab.focus();
-  try {
-    const cfg = await api("/api/v1/system/config");
-    const grInput = document.getElementById("goodreads-export-user-id");
-    if (grInput && !grInput.value && cfg.goodreads_user_id) {
-      grInput.value = cfg.goodreads_user_id;
-    }
-  } catch (_) {
-    // Non-fatal prefill failure
-  }
 }
 
 function renderTrackerResultHtml({ heading, added = [], skipped = [], extra = [] }) {
@@ -2669,8 +2758,6 @@ goodreadsDownloadBtn?.addEventListener("click", () => {
 goodreadsExportForm?.addEventListener("submit", async (e) => {
   e.preventDefault();
   showTrackerError("");
-  const userId = document.getElementById("goodreads-export-user-id").value.trim();
-  const rssKey = document.getElementById("goodreads-export-rss-key").value.trim();
   const statusVal = document.getElementById("goodreads-export-status").value;
   const csvFileInput = document.getElementById("goodreads-export-csv-file");
   const mediaTypes = [];
@@ -2681,14 +2768,15 @@ goodreadsExportForm?.addEventListener("submit", async (e) => {
     return;
   }
   const file = csvFileInput?.files?.[0];
-  if (file && file.size > GOODREADS_CSV_MAX_BYTES) {
+  if (!file) {
+    showTrackerError("Select your Goodreads library export CSV first.");
+    return;
+  }
+  if (file.size > GOODREADS_CSV_MAX_BYTES) {
     showTrackerError("Goodreads CSV file exceeds 5 MB limit.");
     return;
   }
-  if (userId) storageSet("grimoirr_goodreads_user_id", userId);
   const body = { media_types: mediaTypes };
-  if (userId) body.user_id = userId;
-  if (rssKey) body.rss_key = rssKey;
   if (statusVal) body.status_filter = statusVal;
 
   const btn = document.getElementById("goodreads-export-submit-btn");

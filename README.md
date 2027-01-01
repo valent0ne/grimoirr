@@ -111,10 +111,9 @@ All settings use the `GRIMOIRR_` environment prefix (`pydantic-settings`). Secre
 | `GRIMOIRR_KOMGA_URL` / `GRIMOIRR_KOMGA_API_KEY` | Komga API connection |
 | `GRIMOIRR_KOMGA_EXTERNAL_URL` | Optional public Komga URL used for "Open in Komga" browser links |
 | `GRIMOIRR_ANILIST_TOKEN` | AniList OAuth bearer token |
-| `GRIMOIRR_GOODREADS_USER_ID` | Optional Goodreads user ID for RSS deduplication during TBR CSV export |
-| `GRIMOIRR_GOODREADS_RSS_KEY` | Optional Goodreads RSS key for private shelves |
 | `GRIMOIRR_COMICVINE_API_KEY` | ComicVine API key |
 | `GRIMOIRR_TELEGRAM_BOT_TOKEN` / `GRIMOIRR_TELEGRAM_CHAT_ID` | Optional Telegram notifications |
+| `GRIMOIRR_TELEGRAM_ENABLED` / `GRIMOIRR_TELEGRAM_NOTIFY_ON_GRAB` / `GRIMOIRR_TELEGRAM_NOTIFY_ON_IMPORT` | Telegram master switch and per-event alert toggles (defaults `true`) |
 | `GRIMOIRR_AUTH_USERNAME` / `GRIMOIRR_AUTH_PASSWORD` | Optional built-in Form Login (signed cookie + Basic Auth fallback) |
 | `GRIMOIRR_TRUSTED_PROXIES` | Comma-separated proxy IPs/CIDRs trusted for forwarding headers |
 | `GRIMOIRR_SCHEDULER_ENABLED` | Enable background automation loops (default `true`) |
