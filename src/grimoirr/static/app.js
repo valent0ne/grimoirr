@@ -27,6 +27,7 @@ const ICONS = {
   scan: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
   search: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
   edit: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`,
+  rename: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h1a3 3 0 0 1 3 3 3 3 0 0 1 3-3h1"/><path d="M13 20h-1a3 3 0 0 1-3-3 3 3 0 0 1-3 3H5"/><path d="M5 16H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h1"/><path d="M13 8h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-7"/><path d="M9 7v10"/></svg>`,
   remove: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`,
   bookmarkOn: `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
   bookmarkOff: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
@@ -261,6 +262,15 @@ function formatBytes(bytes) {
   if (value >= 1e6) return `${(value / 1e6).toFixed(1)} MB`;
   if (value >= 1e3) return `${(value / 1e3).toFixed(1)} KB`;
   return `${value} B`;
+}
+
+function formatRate(bps) {
+  const value = Number(bps);
+  if (!Number.isFinite(value) || value <= 0) return "—";
+  if (value >= 1e9) return `${(value / 1e9).toFixed(2)} GB/s`;
+  if (value >= 1e6) return `${(value / 1e6).toFixed(1)} MB/s`;
+  if (value >= 1e3) return `${(value / 1e3).toFixed(0)} KB/s`;
+  return `${Math.round(value)} B/s`;
 }
 
 async function apiWithHeaders(path, opts = {}) {
@@ -559,7 +569,7 @@ async function loadDownloadsSection() {
         ? `<table class="downloads-table"><thead><tr><th>Name</th><th>Client</th><th>Status</th><th>Progress</th><th>Size</th><th>Speed / Peers</th><th>Action</th></tr></thead><tbody>${dlRows
             .map((d) => {
               const pct = Math.min(100, Math.max(0, Number(d.progress_pct) || 0));
-              const rateStr = d.rate_bps ? `${(d.rate_bps / 1024).toFixed(0)} KB/s` : "—";
+              const rateStr = formatRate(d.rate_bps);
               const peerStr = d.peers != null ? `${d.peers}p` : "";
               const bad = ["failed", "aborted"].includes(d.status.toLowerCase());
               const clientLabel = d.client === "sabnzbd" ? "SABnzbd" : d.client === "transmission" ? "Transmission" : d.client;
@@ -592,9 +602,9 @@ function renderProfiles() {
       return `
       <div class="card" data-profile-id="${escapeHtml(p.id)}">
         <h3>${escapeHtml(p.name)}</h3>
-        <p class="muted">${escapeHtml(p.id)} · ${escapeHtml(labelMediaType(p.media_type))} · lang: ${escapeHtml(p.preferred_language)} · min: ${minMb} MB</p>
-        <p>Singles: <strong>${escapeHtml(labelSinglesPolicy(singlesPolicy))}</strong> · Upgrades: <strong>${escapeHtml(labelUpgrade(p.upgrade_mode))}</strong></p>
-        <p>Seeders: <strong>${p.min_seeders}</strong> · Usenet: <strong>+${p.usenet_bonus}</strong> · Digital: <strong>+${p.digital_bonus}</strong> · Custom rules: <strong>${cfCount}</strong></p>
+        <p class="muted">${escapeHtml(p.id)} · <span class="nowrap">${escapeHtml(labelMediaType(p.media_type))}</span> · lang: ${escapeHtml(p.preferred_language)} · <span class="nowrap">min: ${minMb} MB</span></p>
+        <p><span class="nowrap">Singles: <strong>${escapeHtml(labelSinglesPolicy(singlesPolicy))}</strong></span> · <span class="nowrap">Upgrades: <strong>${escapeHtml(labelUpgrade(p.upgrade_mode))}</strong></span></p>
+        <p><span class="nowrap">Seeders: <strong>${Number(p.min_seeders) || 0}</strong></span> · <span class="nowrap">Usenet: <strong>+${Number(p.usenet_bonus) || 0}</strong></span> · <span class="nowrap">Digital: <strong>+${Number(p.digital_bonus) || 0}</strong></span> · <span class="nowrap">Custom rules: <strong>${cfCount}</strong></span></p>
         <div class="card-actions">
           <button type="button" class="btn small" data-profile-action="edit" data-id="${escapeHtml(p.id)}">${ICONS.edit}<span>Edit</span></button>
           ${isDefault ? "" : `<button type="button" class="btn small danger" data-profile-action="delete" data-id="${escapeHtml(p.id)}">${ICONS.remove}<span>Delete</span></button>`}
@@ -998,13 +1008,13 @@ function renderSeriesDetail(detail) {
         </div>
         <div class="detail-info">
           <h2>${escapeHtml(s.title)}</h2>
-          <div class="detail-meta-row">
-            <span class="badge">${escapeHtml(s.media_type === "comics" ? "Comics" : "Manga")}</span>
-            <span class="badge">${escapeHtml(detail.profile_name || s.profile_id)}</span>
-            <span class="badge">${escapeHtml(volText)}</span>
-            ${renderProviderBadge(s.external_provider, s.external_id)}
-            <span id="detail-komga-link-slot"></span>
-          </div>
+        </div>
+        <div class="detail-meta-row">
+          <span class="badge">${escapeHtml(s.media_type === "comics" ? "Comics" : "Manga")}</span>
+          <span class="badge">${escapeHtml(detail.profile_name || s.profile_id)}</span>
+          <span class="badge">${escapeHtml(volText)}</span>
+          ${renderProviderBadge(s.external_provider, s.external_id)}
+          <span id="detail-komga-link-slot"></span>
         </div>
         <div class="detail-extra">
           <div class="detail-status-row">
@@ -1038,7 +1048,7 @@ function renderSeriesDetail(detail) {
         <button type="button" class="btn small" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search</span></button>
         <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Metadata</span></button>
         <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan</span></button>
-        ${(s.owned_volumes > 0 || singles.length > 0 || unnumbered.length > 0) ? `<button type="button" class="btn small" data-detail-action="rename-files" title="Preview & rename files" aria-label="Rename files">${ICONS.edit}<span class="btn-label">Rename</span></button>` : ""}
+        ${(s.owned_volumes > 0 || singles.length > 0 || unnumbered.length > 0) ? `<button type="button" class="btn small" data-detail-action="rename-files" title="Preview & rename files" aria-label="Rename files">${ICONS.rename}<span class="btn-label">Rename</span></button>` : ""}
         <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit</span></button>
         <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove</span></button>
       </div>
