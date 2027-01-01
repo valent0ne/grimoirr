@@ -293,3 +293,47 @@ def test_modal_close_buttons_are_icon_only(tmp_path: Path) -> None:
             assert f'id="{btn_id}"' in html
         assert ">Close<" not in html
 
+
+def test_publisher_prefix_and_by_boundary_match() -> None:
+    scorer = QualityScorer()
+    profile = QualityProfile(
+        id="comics-en",
+        name="Comics EN",
+        media_type=MediaType.COMICS,
+        preferred_language="en",
+    )
+    um = scorer.score(
+        ReleaseCandidate(
+            title="Image.Comics-Ultramega.By.James.Harren.Vol.01.2021.Retail.Comic.eBook-BitBook",
+            protocol=ReleaseProtocol.USENET,
+            size_bytes=200_000_000,
+        ),
+        profile,
+        expected_title="Ultramega",
+    )
+    assert um.accepted is True
+    assert um.parsed.volumes == [1]
+
+    wake = scorer.score(
+        ReleaseCandidate(
+            title="DC.Comics.-.The.Wake.Deluxe.Edition.2014.Digital",
+            protocol=ReleaseProtocol.USENET,
+            size_bytes=250_000_000,
+        ),
+        profile,
+        expected_title="The Wake",
+    )
+    assert wake.accepted is True
+
+    marvel = scorer.score(
+        ReleaseCandidate(
+            title="Marvel.Comics.Deluxe.2019.Digital.cbz",
+            protocol=ReleaseProtocol.USENET,
+            size_bytes=120_000_000,
+        ),
+        profile,
+        expected_title="Marvel Comics",
+    )
+    assert marvel.accepted is True
+
+
