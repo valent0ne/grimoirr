@@ -582,6 +582,10 @@ async function loadNamingSummary() {
   try {
     const cfg = await api("/api/v1/system/config");
     const enabled = cfg.rename_enabled !== false;
+    const convertPdfToggle = document.getElementById("convert-pdf-toggle");
+    if (convertPdfToggle) {
+      convertPdfToggle.checked = Boolean(cfg.convert_pdf_to_cbz);
+    }
     summaryEl.innerHTML = `<table><tbody>
       <tr><td><strong>Status</strong></td><td><span class="badge ${enabled ? "health-online" : "health-offline"}">${enabled ? "Enabled" : "Disabled"}</span></td></tr>
       <tr><td><strong>Volume Format</strong></td><td><code>${escapeHtml(cfg.rename_volume_format || DEFAULT_VOLUME_FORMAT)}</code></td></tr>
@@ -1096,6 +1100,15 @@ function renderSeriesDetail(detail) {
         <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Metadata</span></button>
         <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan</span></button>
         ${(s.owned_volumes > 0 || singles.length > 0 || unnumbered.length > 0) ? `<button type="button" class="btn small" data-detail-action="rename-files" title="Preview & rename files" aria-label="Rename files">${ICONS.rename}<span class="btn-label">Rename</span></button>` : ""}
+        ${(() => {
+          const allFiles = [
+            ...vols.flatMap((v) => v.files || []),
+            ...singles,
+            ...unnumbered,
+          ];
+          const hasPdf = allFiles.some((f) => f.archive_format === "pdf" || /\.pdf$/i.test(f.filename || ""));
+          return hasPdf ? `<button type="button" class="btn small" data-detail-action="convert-pdfs" title="Convert PDF files to CBZ" aria-label="Convert PDFs to CBZ">${ICONS.scan}<span class="btn-label">Convert PDFs</span></button>` : "";
+        })()}
         <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit</span></button>
         <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove</span></button>
       </div>
@@ -2377,6 +2390,28 @@ document.getElementById("settings-modal-form")?.addEventListener("submit", async
     }
   });
 });
+document.getElementById("convert-pdf-toggle")?.addEventListener("change", async (e) => {
+  const cb = e.currentTarget;
+  const enabled = cb.checked;
+  cb.disabled = true;
+  try {
+    await api("/api/v1/system/config", {
+      method: "PATCH",
+      body: JSON.stringify({ convert_pdf_to_cbz: enabled }),
+    });
+    showToast(
+      enabled
+        ? "PDF-to-CBZ conversion on import enabled."
+        : "PDF-to-CBZ conversion on import disabled.",
+      "success"
+    );
+  } catch (err) {
+    cb.checked = !enabled;
+    showToast(`Failed to update setting: ${err.message}`, "error");
+  } finally {
+    cb.disabled = false;
+  }
+});
 document.getElementById("auto-remove-torrents-toggle").addEventListener("change", async (e) => {
   const cb = e.currentTarget;
   const enabled = cb.checked;
@@ -3020,6 +3055,31 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   }
   if (action === "edit" && currentDetailData?.series) {
     openSeriesEditModal(currentDetailData.series, btn);
+    return;
+  }
+  if (action === "convert-pdfs") {
+    await withButtonSpinner(btn, async () => {
+      try {
+        const res = await api(`/api/v1/series/${id}/convert-pdfs`, { method: "POST" });
+        const failed = res.failed || [];
+        if (res.converted > 0) {
+          showToast(
+            `Converted ${res.converted} PDF(s) to CBZ${failed.length ? ` (${failed.length} failed)` : ""}.`,
+            failed.length ? "warning" : "success"
+          );
+        } else if (failed.length) {
+          showToast(`PDF conversion failed: ${failed.join(" | ")}`, "error");
+        } else {
+          showToast("No PDF files found to convert.", "info");
+        }
+        await Promise.all([
+          loadSeries(),
+          openSeriesDetail(id, { updateHash: false, preserveScroll: true }),
+        ]);
+      } catch (err) {
+        showToast(`Convert PDFs failed: ${err.message}`, "error");
+      }
+    });
     return;
   }
   if (action === "rename-files") {
