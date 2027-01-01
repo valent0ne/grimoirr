@@ -1887,6 +1887,7 @@ td.vol-files-cell { min-width: 240px; }
   }
   .library-search-group .search-input-wrap,
   .library-search-group select {
+    flex: none;
     width: 100%;
     min-height: 40px;
   }
