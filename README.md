@@ -110,6 +110,7 @@ All settings use the `GRIMOIRR_` environment prefix (`pydantic-settings`). Secre
 | `GRIMOIRR_TRANSMISSION_URL` / `GRIMOIRR_TRANSMISSION_USERNAME` / `GRIMOIRR_TRANSMISSION_PASSWORD` | Transmission RPC connection |
 | `GRIMOIRR_KOMGA_URL` / `GRIMOIRR_KOMGA_API_KEY` | Komga API connection |
 | `GRIMOIRR_KOMGA_EXTERNAL_URL` | Optional public Komga URL used for "Open in Komga" browser links |
+| `GRIMOIRR_EXTERNAL_URL` | Optional public Grimoirr URL used for "View Media in Grimoirr" links in Telegram alerts |
 | `GRIMOIRR_ANILIST_TOKEN` | AniList OAuth bearer token |
 | `GRIMOIRR_COMICVINE_API_KEY` | ComicVine API key |
 | `GRIMOIRR_TELEGRAM_BOT_TOKEN` / `GRIMOIRR_TELEGRAM_CHAT_ID` | Optional Telegram notifications |

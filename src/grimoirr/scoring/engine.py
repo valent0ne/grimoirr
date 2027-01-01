@@ -52,10 +52,10 @@ _LEADING_PUBLISHER_RE = re.compile(
 _TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 _STOP_WORDS = frozenset({"the", "of", "and", "a", "an"})
 _BOUNDARY_TOKEN_RE = re.compile(
-    r"^(?:v\d+|vol|volume|tpb|hc|hardcover|omnibus|compendium|deluxe|absolute|book|tome|"
-    r"complete|digital|issue|ch|chapter|cbz|cbr|pdf|retail|hybrid|scan|comic|ebook|c2c|"
-    r"perfect|library|edition|collection|limited|series|one|shot|special|annual|"
-    r"by|(?:19|20)\d{2}|\d{1,3})$",
+    r"^(?:v\d+|vol\d*|volume|t0?\d+|ch\d*|bk\d*|hs\d*|tpb|hc|hardcover|omnibus|compendium|"
+    r"deluxe|absolute|book|tome|int[eé]grale|complete|digital|issue|chapter|cbz|cbr|pdf|"
+    r"retail|hybrid|scan|comic|ebook|c2c|perfect|library|edition|collection|limited|series|"
+    r"one|shot|special|annual|by|(?:19|20)\d{2}|\d{1,4})$",
     re.IGNORECASE,
 )
 

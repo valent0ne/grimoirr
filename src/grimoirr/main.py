@@ -56,8 +56,12 @@ def create_app(settings: GrimoirrSettings | None = None) -> FastAPI:
         repo = GrimoirrRepository(create_session_factory(engine))
         repo.seed_default_profiles()
         apply_persisted_settings(cfg, repo)
-        cleanup_stale_pdf_temps(cfg.comics_root, max_age_seconds=0, recursive=True)
-        cleanup_stale_pdf_temps(cfg.manga_root, max_age_seconds=0, recursive=True)
+        await asyncio.to_thread(
+            cleanup_stale_pdf_temps, cfg.comics_root, max_age_seconds=0, recursive=True
+        )
+        await asyncio.to_thread(
+            cleanup_stale_pdf_temps, cfg.manga_root, max_age_seconds=0, recursive=True
+        )
         application.state.settings = cfg
         application.state.engine = engine
         application.state.repo = repo

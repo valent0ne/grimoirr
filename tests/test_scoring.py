@@ -509,6 +509,14 @@ def test_parser_and_scorer_swarm_review_regressions() -> None:
         ).detected_language
         == "fr"
     )
+    # English subtitles containing words like It / Pt. / De must NOT be flagged non-English
+    assert parser.parse("Batman - It Came from Beneath (2020).cbz").detected_language is None
+    assert parser.parse("Watchmen - Pt. 1 (1987).cbz").detected_language is None
+    assert parser.parse("Batman - De Profundis (2015).cbz").detected_language is None
+    # Volume/issue format edge cases after universal TitleMatcher boundary check
+    assert title_matches_expected("Berserk Vol01 (2019).cbz", "Berserk") is True
+    assert title_matches_expected("Action Comics 1000 (2018).cbz", "Action Comics") is True
+    assert title_matches_expected("Naruto T01 (2010).cbz", "Naruto") is True
 
     # Scoring with expected_title still rejects numeric title as non-single
     res = scorer.score(

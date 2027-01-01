@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-from pydantic import SecretStr
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from grimoirr.importer.renamer import (
@@ -97,7 +97,10 @@ class GrimoirrSettings(BaseSettings):
     comicvine_api_key: SecretStr | None = None
 
     # Notifications
-    grimoirr_external_url: str | None = None
+    grimoirr_external_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GRIMOIRR_EXTERNAL_URL", "GRIMOIRR_GRIMOIRR_EXTERNAL_URL"),
+    )
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
     telegram_enabled: bool = True
