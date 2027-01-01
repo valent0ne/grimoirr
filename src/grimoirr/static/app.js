@@ -1048,6 +1048,17 @@ function closeDetailMoreMenu({ restoreFocus = false } = {}) {
   }
 }
 
+function closeLibraryMoreMenu({ restoreFocus = false } = {}) {
+  const popover = document.getElementById("library-more-popover");
+  const trigger = document.getElementById("library-more-trigger");
+  if (!popover || popover.classList.contains("hidden")) return;
+  popover.classList.add("hidden");
+  if (trigger) {
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus && typeof trigger.focus === "function") trigger.focus();
+  }
+}
+
 function renderDetailBulkBar(detail) {
   const bar = document.getElementById("detail-bulk-bar");
   if (!bar || !detail) return;
@@ -1932,6 +1943,7 @@ sidebarBackdrop.addEventListener("click", () => closeSidebar());
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     closeDetailMoreMenu({ restoreFocus: true });
+    closeLibraryMoreMenu({ restoreFocus: true });
     if (sidebar.classList.contains("open")) {
       closeSidebar({ restoreFocus: true });
     }
@@ -2046,11 +2058,31 @@ document.getElementById("series-status-filter").addEventListener("change", (e) =
   renderSeriesList();
 });
 
+// Library Actions overflow menu
+const libraryMoreTrigger = document.getElementById("library-more-trigger");
+const libraryMorePopover = document.getElementById("library-more-popover");
+libraryMoreTrigger?.addEventListener("click", () => {
+  if (!libraryMorePopover) return;
+  const nextOpen = libraryMorePopover.classList.toggle("hidden") === false;
+  libraryMoreTrigger.setAttribute("aria-expanded", String(nextOpen));
+});
+libraryMorePopover?.addEventListener("click", (e) => {
+  if (e.target.closest(".action-menu-item")) closeLibraryMoreMenu();
+});
+
 // Global delegated scheduler run buttons (library toolbar + system tab)
 document.addEventListener("click", (e) => {
-  if (!e.target.closest(".action-menu")) closeDetailMoreMenu();
+  if (!e.target.closest(".action-menu")) {
+    closeDetailMoreMenu();
+    closeLibraryMoreMenu();
+  }
   const jobBtn = e.target.closest("button[data-run-job]");
-  if (jobBtn) runSchedulerJob(jobBtn.dataset.runJob, jobBtn);
+  if (jobBtn) {
+    const inLibMenu = Boolean(jobBtn.closest("#library-more-popover"));
+    const spinnerBtn = inLibMenu ? libraryMoreTrigger || jobBtn : jobBtn;
+    if (inLibMenu) closeLibraryMoreMenu();
+    runSchedulerJob(jobBtn.dataset.runJob, spinnerBtn);
+  }
 });
 
 // Section refresh buttons
@@ -2720,7 +2752,10 @@ document.getElementById("discover-import-btn").addEventListener("click", async (
 
 // Scan All
 document.getElementById("scan-all-btn").addEventListener("click", async (e) => {
-  await withButtonSpinner(e.currentTarget, async () => {
+  const spinnerBtn = e.currentTarget.closest("#library-more-popover")
+    ? document.getElementById("library-more-trigger") || e.currentTarget
+    : e.currentTarget;
+  await withButtonSpinner(spinnerBtn, async () => {
     try {
       const res = await api("/api/v1/library/scan-all", { method: "POST" });
       showToast(
@@ -2736,7 +2771,10 @@ document.getElementById("scan-all-btn").addEventListener("click", async (e) => {
 
 // Mass Unmonitor Complete Series
 document.getElementById("unmonitor-complete-btn")?.addEventListener("click", async (e) => {
-  await withButtonSpinner(e.currentTarget, async () => {
+  const spinnerBtn = e.currentTarget.closest("#library-more-popover")
+    ? document.getElementById("library-more-trigger") || e.currentTarget
+    : e.currentTarget;
+  await withButtonSpinner(spinnerBtn, async () => {
     try {
       const res = await api("/api/v1/series/unmonitor-complete", { method: "POST" });
       if (res.unmonitored_count > 0) {
