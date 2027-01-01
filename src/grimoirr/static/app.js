@@ -1008,12 +1008,12 @@ function renderSeriesDetail(detail) {
         return `<p class="detail-synopsis" data-full="${escapeHtml(full)}" data-short="${escapeHtml(short)}" data-expanded="false"><span class="synopsis-text">${escapeHtml(short)}</span><button type="button" class="synopsis-toggle" data-detail-action="toggle-synopsis" aria-expanded="false">Show more</button></p>`;
       })()}
       <div class="detail-actions">
-        <button type="button" class="btn small" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search Releases</span></button>
-        <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Refresh Metadata</span></button>
-        <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan Folder</span></button>
-        ${(s.owned_volumes > 0 || singles.length > 0 || unnumbered.length > 0) ? `<button type="button" class="btn small" data-detail-action="rename-files" title="Preview & rename files" aria-label="Rename files">${ICONS.edit}<span class="btn-label">Rename Files</span></button>` : ""}
-        <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit Series</span></button>
-        <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove Series</span></button>
+        <button type="button" class="btn small" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search</span></button>
+        <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Metadata</span></button>
+        <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan</span></button>
+        ${(s.owned_volumes > 0 || singles.length > 0 || unnumbered.length > 0) ? `<button type="button" class="btn small" data-detail-action="rename-files" title="Preview & rename files" aria-label="Rename files">${ICONS.edit}<span class="btn-label">Rename</span></button>` : ""}
+        <button type="button" class="btn small" data-detail-action="edit" title="Edit series" aria-label="Edit series">${ICONS.edit}<span class="btn-label">Edit</span></button>
+        <button type="button" class="btn small danger" data-detail-action="remove" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}" title="Remove series" aria-label="Remove series">${ICONS.remove}<span class="btn-label">Remove</span></button>
       </div>
     </div>
 
@@ -2487,6 +2487,11 @@ function triggerCsvDownload(csvText, filename) {
 
 toggleAniBtn.addEventListener("click", () => openTrackerModal("import-anilist"));
 document.getElementById("tracker-sync-modal-close")?.addEventListener("click", closeTrackerModal);
+document.getElementById("settings-modal-close")?.addEventListener("click", closeSettingsModal);
+document.getElementById("profile-modal-close")?.addEventListener("click", closeProfileModal);
+document.getElementById("series-edit-modal-close")?.addEventListener("click", closeSeriesEditModal);
+document.getElementById("naming-modal-close")?.addEventListener("click", closeNamingModal);
+document.getElementById("rename-preview-close")?.addEventListener("click", closeRenamePreviewModal);
 trackerModal?.addEventListener("click", (ev) => {
   if (ev.target === trackerModal) closeTrackerModal();
 });

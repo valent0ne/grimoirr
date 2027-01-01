@@ -61,8 +61,8 @@ _LANGUAGE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 _NON_COMIC_MEDIA_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:"
-    r"1080p|2160p|720p|480p|uhd|ntsc|pal|dvd5|dvd9|dvdr|dvdrip|bluray|bdrip"
-    r"|web-dl|webrip|hdtv|remux|x264|x265|hevc|ddp?\.?[25]\.[01]|atmos|truehd"
+    r"1080p|2160p|720p|480p|uhd|ntsc|pal|dvd5|dvd9|dvdr|dvdrip|bluray|bdrip|brrip"
+    r"|web-dl|webrip|hdtv|remux|x264|x265|h\.?264|h\.?265|xvid|divx|hevc|ac3|ddp?\.?[25]\.[01]|atmos|truehd"
     r"|flac|mp3|aac|dts-hd|alac|wav|ape|lossless|image\.cue|s\d{2}e\d{2}"
     r"|rune|codex|skidrow|fitgirl|dodi|elamigos|tenoke|plaza|repack|update\.v\d+\.\d+"
     r")(?![A-Za-z0-9])",

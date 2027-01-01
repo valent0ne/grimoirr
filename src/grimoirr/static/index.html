@@ -115,7 +115,7 @@
         <div id="discover-panel" class="card hidden">
           <div class="drawer-head">
             <h3>Import Existing Library Folders</h3>
-            <button type="button" id="close-discover-btn" class="btn small">Close</button>
+            <button type="button" id="close-discover-btn" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
           </div>
           <div class="form-grid">
             <label>Default Monitoring
@@ -295,7 +295,7 @@
         <h3 id="search-modal-title">Search Results</h3>
         <div class="toolbar-actions">
           <button type="button" id="search-modal-show-all" class="btn small hidden">Show All</button>
-          <button type="button" id="search-modal-close" class="btn small">Close</button>
+          <button type="button" id="search-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
       </div>
       <div id="search-modal-content" class="search-modal-content"></div>
@@ -305,6 +305,7 @@
       <form id="settings-modal-form" class="settings-modal-form">
         <div class="search-modal-head">
           <h3 id="settings-modal-title">Edit Settings</h3>
+          <button type="button" id="settings-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
           <div id="settings-modal-fields" class="form-grid"></div>
@@ -321,6 +322,7 @@
       <form id="profile-modal-form" class="settings-modal-form">
         <div class="search-modal-head">
           <h3 id="profile-modal-title">Create Quality Profile</h3>
+          <button type="button" id="profile-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
           <div class="form-grid modal-two-col">
@@ -393,6 +395,7 @@
       <form id="series-edit-modal-form" class="settings-modal-form">
         <div class="search-modal-head">
           <h3 id="series-edit-modal-title">Edit Series</h3>
+          <button type="button" id="series-edit-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
           <div class="form-grid modal-one-col">
@@ -415,6 +418,7 @@
       <form id="naming-modal-form" class="settings-modal-form">
         <div class="search-modal-head">
           <h3 id="naming-modal-title">File Naming Settings</h3>
+          <button type="button" id="naming-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
           <label class="checkbox-inline" style="margin-bottom: var(--space-3);">
@@ -459,6 +463,7 @@
       <div class="settings-modal-form">
         <div class="search-modal-head">
           <h3 id="rename-preview-title">Rename Files</h3>
+          <button type="button" id="rename-preview-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
           <p id="rename-preview-summary" class="muted"></p>
@@ -475,7 +480,7 @@
       <div class="settings-modal-form">
         <div class="search-modal-head">
           <h3 id="tracker-sync-modal-title">Sync &amp; Export Trackers</h3>
-          <button type="button" id="tracker-sync-modal-close" class="btn small" aria-label="Close">Close</button>
+          <button type="button" id="tracker-sync-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
           <div class="filters tracker-mode-tabs" role="group" aria-label="Tracker action">

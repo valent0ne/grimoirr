@@ -570,13 +570,13 @@ async def create_series(request: Request, payload: SeriesCreate) -> SeriesRespon
             detail="A series with that folder already exists for this media type.",
         ) from None
     cfg = AppContext.settings(request)
-    if (
-        cfg.auto_refresh_metadata
-        and not created.external_id
-        and not created.synopsis
-        and not created.authors
-        and not created.publisher
-    ):
+    needs_enrichment = (
+        not created.external_provider
+        or not created.synopsis
+        or not created.authors
+        or not created.genres
+    )
+    if cfg.auto_refresh_metadata and needs_enrichment:
         updated, rate_limited = await metadata_service.refresh_once(
             repo, cfg, created, retry_on_rate_limit=False
         )
