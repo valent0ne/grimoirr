@@ -143,7 +143,7 @@ def test_telegram_links_and_padded_cover() -> None:
     assert 'href="https://grimoirr.example.com"' in sent[2]["text"]
     assert "Open Grimoirr" in sent[2]["text"]
 
-    # Wide 400x200 image should normalize to uniform 600x900 dark-padded JPEG
+    # Wide 400x200 image center-crops full-bleed to 600x900 (no dark letterbox bars)
     pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 400, 200), False)
     pix.clear_with(128)
     raw = pix.tobytes("jpeg", jpg_quality=85)
@@ -152,3 +152,5 @@ def test_telegram_links_and_padded_cover() -> None:
     out = pymupdf.Pixmap(padded)
     assert out.width == 600
     assert out.height == 900
+    r, g, b = out.pixel(0, 0)[:3]
+    assert min(r, g, b) > 100

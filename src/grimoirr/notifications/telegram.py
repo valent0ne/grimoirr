@@ -8,8 +8,6 @@ import httpx
 
 _COVER_CANVAS_W = 600
 _COVER_CANVAS_H = 900
-_COVER_PAD = 24
-_COVER_BG = (17 / 255.0, 24 / 255.0, 39 / 255.0)
 _MAX_COVER_BYTES = 10 * 1024 * 1024
 
 
@@ -21,24 +19,27 @@ def _is_valid_photo_url(url: str | None) -> bool:
 
 
 def _render_padded_cover(image_bytes: bytes) -> bytes | None:
-    """Normalize a cover image onto a uniform 600x900 dark-padded JPEG canvas."""
+    """Center-crop a cover image to a full-bleed 600x900 (2:3) JPEG matching Seerr posters."""
     import pymupdf
 
     if not image_bytes:
         return None
     doc = pymupdf.open()
     try:
+        src_pix = pymupdf.Pixmap(image_bytes)
+        src_w, src_h = src_pix.width, src_pix.height
+        if src_w <= 0 or src_h <= 0:
+            return None
+        scale = max(_COVER_CANVAS_W / src_w, _COVER_CANVAS_H / src_h)
+        draw_w = src_w * scale
+        draw_h = src_h * scale
+        x0 = (_COVER_CANVAS_W - draw_w) / 2.0
+        y0 = (_COVER_CANVAS_H - draw_h) / 2.0
         page = doc.new_page(width=_COVER_CANVAS_W, height=_COVER_CANVAS_H)
-        page.draw_rect(page.rect, color=None, fill=_COVER_BG)
-        target = pymupdf.Rect(
-            _COVER_PAD,
-            _COVER_PAD,
-            _COVER_CANVAS_W - _COVER_PAD,
-            _COVER_CANVAS_H - _COVER_PAD,
-        )
-        page.insert_image(target, stream=image_bytes, keep_proportion=True)
+        target = pymupdf.Rect(x0, y0, x0 + draw_w, y0 + draw_h)
+        page.insert_image(target, stream=image_bytes, keep_proportion=False)
         pix = page.get_pixmap(alpha=False)
-        return pix.tobytes("jpeg", jpg_quality=88)
+        return pix.tobytes("jpeg", jpg_quality=90)
     except Exception:
         return None
     finally:

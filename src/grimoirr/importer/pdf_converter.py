@@ -55,7 +55,7 @@ class PdfConversionResult(BaseModel):
 class PdfToCbzConverter:
     """Streams PDF pages into a CBZ archive, preferring lossless embedded image extraction."""
 
-    def __init__(self, *, dpi: int = 200, jpeg_quality: int = 90) -> None:
+    def __init__(self, *, dpi: int = 300, jpeg_quality: int = 92) -> None:
         self._dpi = dpi
         self._jpeg_quality = jpeg_quality
 
