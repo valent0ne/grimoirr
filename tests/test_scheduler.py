@@ -92,7 +92,7 @@ def test_scheduler_wanted_search_grabs_best_and_marks_downloading(tmp_path: Path
     grabbed: list[ReleaseCandidate] = []
 
     class FakeProwlarr:
-        async def search(self, query: str):
+        async def search(self, query: str, **_kwargs):
             return [
                 ReleaseCandidate(
                     title='botscrape scrape [Homunculus] junk.cbz.vol07+08.par2',
@@ -187,7 +187,7 @@ def test_match_series_strict_and_watchdog_resets_downloading(tmp_path: Path) -> 
     grabbed: list[ReleaseCandidate] = []
 
     class FakeProwlarr:
-        async def search(self, query: str):
+        async def search(self, query: str, **_kwargs):
             return [
                 ReleaseCandidate(
                     title="Homunculus v02 (2023) (Digital).cbz",
@@ -240,7 +240,7 @@ def test_wanted_search_respects_per_volume_monitoring(tmp_path: Path) -> None:
     grabbed: list[ReleaseCandidate] = []
 
     class FakeProwlarr:
-        async def search(self, query: str):
+        async def search(self, query: str, **_kwargs):
             return [
                 ReleaseCandidate(
                     title="MonTest v02 (2024) (Digital).cbz",
@@ -405,7 +405,7 @@ def test_scheduler_skips_processed_download_and_prefilters_complete_wanted(
     search_calls: list[str] = []
 
     class FakeProwlarr:
-        async def search(self, query: str):
+        async def search(self, query: str, **_kwargs):
             search_calls.append(query)
             return []
 
@@ -453,7 +453,7 @@ def test_corrupt_download_blocklists_and_stops_regrab_loop(tmp_path: Path) -> No
     grabbed: list[ReleaseCandidate] = []
 
     class FakeProwlarr:
-        async def search(self, query: str):
+        async def search(self, query: str, **_kwargs):
             return [
                 ReleaseCandidate(
                     title="Gantz v15 (2011) (null-DCP)",

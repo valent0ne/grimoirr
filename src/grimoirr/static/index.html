@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Grimoirr — Volume-First Comics &amp; Manga</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔮</text></svg>" />
-    <link rel="stylesheet" href="/static/styles.css?v=0.29.0" />
+    <link rel="stylesheet" href="/static/styles.css?v=0.30.0" />
   </head>
   <body>
     <header class="topbar">
@@ -96,7 +96,7 @@
           <div class="toolbar-actions library-toolbar-actions">
             <button type="button" id="discover-btn" class="btn" aria-expanded="false" aria-controls="discover-panel" title="Import library folders" aria-label="Import library folders"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg><span class="btn-label">Import Library</span></button>
             <button type="button" id="scan-all-btn" class="btn" title="Scan all folders" aria-label="Scan all folders"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span class="btn-label">Scan All</span></button>
-            <button type="button" id="toggle-anilist-btn" class="btn" aria-expanded="false" aria-controls="anilist-form" title="Sync AniList" aria-label="Sync AniList"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/></svg><span class="btn-label">Sync AniList</span></button>
+            <button type="button" id="toggle-anilist-btn" class="btn" title="Sync or export trackers" aria-label="Sync or export trackers"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/></svg><span class="btn-label">Sync / Export</span></button>
             <button type="button" id="toggle-add-btn" class="btn primary" title="Add series" aria-label="Add series"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span class="btn-label">Add Series</span></button>
           </div>
         </div>
@@ -112,24 +112,10 @@
           </select>
         </div>
 
-        <form id="anilist-form" class="card hidden">
-          <h3>Sync Wanted Manga from AniList</h3>
-          <div class="form-grid">
-            <label>Numeric AniList User ID
-              <input id="anilist-user-id" type="number" min="1" required placeholder="e.g. 123456" />
-            </label>
-          </div>
-          <p class="muted">Imports PLANNING and CURRENT manga idempotently without duplicating existing folders.</p>
-          <div class="form-actions">
-            <button type="button" id="cancel-anilist-btn" class="btn">Cancel</button>
-            <button type="submit" id="anilist-submit-btn" class="btn primary"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/></svg><span>Sync Now</span></button>
-          </div>
-        </form>
-
         <div id="discover-panel" class="card hidden">
           <div class="drawer-head">
             <h3>Import Existing Library Folders</h3>
-            <button type="button" id="close-discover-btn" class="btn small">Close</button>
+            <button type="button" id="close-discover-btn" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
           </div>
           <div class="form-grid">
             <label>Default Monitoring
@@ -309,7 +295,7 @@
         <h3 id="search-modal-title">Search Results</h3>
         <div class="toolbar-actions">
           <button type="button" id="search-modal-show-all" class="btn small hidden">Show All</button>
-          <button type="button" id="search-modal-close" class="btn small">Close</button>
+          <button type="button" id="search-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
       </div>
       <div id="search-modal-content" class="search-modal-content"></div>
@@ -319,6 +305,7 @@
       <form id="settings-modal-form" class="settings-modal-form">
         <div class="search-modal-head">
           <h3 id="settings-modal-title">Edit Settings</h3>
+          <button type="button" id="settings-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
           <div id="settings-modal-fields" class="form-grid"></div>
@@ -335,6 +322,7 @@
       <form id="profile-modal-form" class="settings-modal-form">
         <div class="search-modal-head">
           <h3 id="profile-modal-title">Create Quality Profile</h3>
+          <button type="button" id="profile-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
           <div class="form-grid modal-two-col">
@@ -407,6 +395,7 @@
       <form id="series-edit-modal-form" class="settings-modal-form">
         <div class="search-modal-head">
           <h3 id="series-edit-modal-title">Edit Series</h3>
+          <button type="button" id="series-edit-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
           <div class="form-grid modal-one-col">
@@ -429,6 +418,7 @@
       <form id="naming-modal-form" class="settings-modal-form">
         <div class="search-modal-head">
           <h3 id="naming-modal-title">File Naming Settings</h3>
+          <button type="button" id="naming-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
           <label class="checkbox-inline" style="margin-bottom: var(--space-3);">
@@ -473,6 +463,7 @@
       <div class="settings-modal-form">
         <div class="search-modal-head">
           <h3 id="rename-preview-title">Rename Files</h3>
+          <button type="button" id="rename-preview-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="settings-modal-body">
           <p id="rename-preview-summary" class="muted"></p>
@@ -485,6 +476,85 @@
       </div>
     </dialog>
 
-    <script src="/static/app.js?v=0.29.0"></script>
+    <dialog id="tracker-sync-modal" class="settings-modal tracker-sync-modal" aria-labelledby="tracker-sync-modal-title">
+      <div class="settings-modal-form">
+        <div class="search-modal-head">
+          <h3 id="tracker-sync-modal-title">Sync &amp; Export Trackers</h3>
+          <button type="button" id="tracker-sync-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+        </div>
+        <div class="settings-modal-body">
+          <div id="tracker-modal-error" class="status-bad settings-hint hidden" role="alert"></div>
+          <div class="filters tracker-mode-tabs" role="group" aria-label="Tracker action">
+            <button type="button" class="chip active" aria-pressed="true" data-tracker-mode="import-anilist">Import AniList</button>
+            <button type="button" class="chip" aria-pressed="false" data-tracker-mode="export-anilist">Export &rarr; AniList</button>
+            <button type="button" class="chip" aria-pressed="false" data-tracker-mode="export-goodreads">Export &rarr; Goodreads</button>
+          </div>
+
+          <form id="anilist-import-form" class="tracker-pane" data-tracker-pane="import-anilist">
+            <div class="form-grid modal-one-col">
+              <label>Numeric AniList User ID (optional if token set)
+                <input id="anilist-user-id" type="number" min="1" placeholder="Auto-detect from AniList token" />
+              </label>
+            </div>
+            <p class="muted settings-hint">Imports PLANNING and CURRENT manga idempotently without duplicating existing series.</p>
+            <div class="tracker-pane-actions">
+              <button type="submit" id="anilist-submit-btn" class="btn primary"><span>Sync Now</span></button>
+            </div>
+          </form>
+
+          <form id="anilist-export-form" class="tracker-pane hidden" data-tracker-pane="export-anilist">
+            <div class="form-grid modal-one-col">
+              <label>Numeric AniList User ID (optional if token set)
+                <input id="anilist-export-user-id" type="number" min="1" placeholder="Auto-detect from AniList token" />
+              </label>
+              <label>Series Status Scope
+                <select id="anilist-export-status">
+                  <option value="">All Manga</option>
+                  <option value="wanted">Monitored (Wanted) Only</option>
+                </select>
+              </label>
+            </div>
+            <p class="muted settings-hint">Adds missing manga to your AniList <strong>PLANNING</strong> (TBR) list. Skips anything already in Current, Planning, Completed, Paused, Dropped, or tracked as a related/alternate edition.</p>
+            <div class="tracker-pane-actions">
+              <button type="button" id="anilist-export-preview-btn" class="btn"><span>Preview</span></button>
+              <button type="submit" id="anilist-export-submit-btn" class="btn primary"><span>Export to AniList</span></button>
+            </div>
+            <div id="anilist-export-results" class="tracker-results hidden" aria-live="polite"></div>
+          </form>
+
+          <form id="goodreads-export-form" class="tracker-pane hidden" data-tracker-pane="export-goodreads">
+            <div class="form-grid modal-one-col">
+              <label>Goodreads User ID
+                <input id="goodreads-export-user-id" type="text" placeholder="e.g. 12345678" />
+              </label>
+              <label>Goodreads RSS Key (optional, for private shelves)
+                <input id="goodreads-export-rss-key" type="password" autocomplete="off" placeholder="Leave blank if saved in Settings or public" />
+              </label>
+              <label>Or upload Goodreads Export CSV (optional, merged with RSS)
+                <input id="goodreads-export-csv-file" type="file" accept=".csv,text/csv" />
+              </label>
+              <label>Series Status Scope
+                <select id="goodreads-export-status">
+                  <option value="">All Series</option>
+                  <option value="wanted">Monitored (Wanted) Only</option>
+                </select>
+              </label>
+            </div>
+            <div class="tracker-checkbox-row">
+              <label class="checkbox-inline"><input type="checkbox" id="gr-type-comics" checked /><span>Comics</span></label>
+              <label class="checkbox-inline"><input type="checkbox" id="gr-type-manga" /><span>Manga</span></label>
+            </div>
+            <p class="muted settings-hint">Checks all Goodreads shelves (read, currently-reading, to-read, dropped, custom) plus alternate editions (Vol. 1, Deluxe, Omnibus, <code>(Series, #1)</code>) and generates a deduplicated <code>to-read</code> CSV.</p>
+            <div class="tracker-pane-actions">
+              <button type="submit" id="goodreads-export-submit-btn" class="btn primary"><span>Generate TBR CSV</span></button>
+              <button type="button" id="goodreads-download-csv-btn" class="btn secondary hidden"><span>Download CSV</span></button>
+            </div>
+            <div id="goodreads-export-results" class="tracker-results hidden" aria-live="polite"></div>
+          </form>
+        </div>
+      </div>
+    </dialog>
+
+    <script src="/static/app.js?v=0.30.0"></script>
   </body>
 </html>

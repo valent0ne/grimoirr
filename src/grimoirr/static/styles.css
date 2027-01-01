@@ -534,6 +534,7 @@ input[type="checkbox"]:indeterminate {
 .muted { color: var(--muted); font-size: var(--text-sm); }
 
 .status-ok { color: var(--ok); font-weight: 600; }
+.status-warn { color: var(--warn); font-weight: 600; }
 .status-bad { color: var(--bad); font-weight: 600; }
 
 /* Tables */
@@ -647,6 +648,8 @@ dialog.search-modal[open] {
   margin: 0;
   font-size: var(--text-md);
   font-weight: 600;
+  flex: 1 1 0;
+  min-width: 0;
   letter-spacing: -0.01em;
   color: var(--text-strong);
   overflow-wrap: anywhere;
@@ -686,6 +689,17 @@ dialog.profile-modal { max-width: 680px; width: min(680px, calc(100vw - 2rem)); 
   border-top: 1px solid var(--border);
 }
 .settings-hint { margin: 0 0 var(--space-3); font-size: var(--text-sm); }
+dialog.tracker-sync-modal { max-width: 640px; width: min(640px, calc(100vw - 2rem)); }
+.tracker-mode-tabs { margin-bottom: var(--space-4); }
+.tracker-pane-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-3); }
+.tracker-checkbox-row { display: flex; gap: var(--space-4); margin: var(--space-3) 0; }
+.tracker-results { margin-top: var(--space-4); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2, var(--surface)); max-height: 260px; overflow-y: auto; font-size: var(--text-sm); }
+.tracker-result-head { margin-bottom: var(--space-2); }
+.tracker-result-group { margin-top: var(--space-2); }
+.tracker-result-group ul { margin: var(--space-1) 0 0 1.2rem; padding: 0; }
+.tracker-result-group li { margin-bottom: 0.2rem; }
+#detail-komga-link-slot:empty { display: none; }
+input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
 
 /* Add Series Search */
 .add-result-card.is-existing {
@@ -947,6 +961,20 @@ dialog.profile-modal { max-width: 680px; width: min(680px, calc(100vw - 2rem)); 
   justify-content: center;
   padding: var(--space-2) 0;
   min-height: 36px;
+}
+.btn.icon-btn.modal-close-btn {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .btn.icon-btn.modal-close-btn {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
 }
 
 /* Interactive Status & Monitoring Toggles */

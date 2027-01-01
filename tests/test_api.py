@@ -237,7 +237,7 @@ def test_api_configured_integrations_error_mapping_and_validation(
         anilist_token=SecretStr("at"),
     )
 
-    async def fake_search(self, query: str):
+    async def fake_search(self, query: str, **_kwargs):
         return [
             ReleaseCandidate(
                 title=f"{query} Omnibus (2024) (Digital).cbz",
@@ -323,7 +323,7 @@ def test_api_configured_integrations_error_mapping_and_validation(
         assert AniListSyncResult.model_validate(sync.json()).added == ["Synced Manga"]
 
         # Upstream timeout maps to 504
-        async def timeout_search(self, query: str):
+        async def timeout_search(self, query: str, **_kwargs):
             raise httpx.TimeoutException("timed out")
 
         monkeypatch.setattr(ProwlarrClient, "search", timeout_search)
@@ -1029,7 +1029,7 @@ def test_api_search_series_by_volume(tmp_path: Path, monkeypatch) -> None:
 
     queries: list[str] = []
 
-    async def fake_search(self, query: str):
+    async def fake_search(self, query: str, **_kwargs):
         queries.append(query)
         return [
             ReleaseCandidate(
@@ -1230,7 +1230,7 @@ def test_contextual_and_bulk_metadata_refresh_and_brand_link(
         assert data["cover_url"] == "https://cdn.example.com/cover.jpg"
         assert calls == ["anilist:Auto Meta Manga"]
 
-        # Adding with existing external_id skips provider lookup
+        # Adding with complete metadata skips provider lookup
         calls.clear()
         linked = client.post(
             "/api/v1/series",
@@ -1240,6 +1240,9 @@ def test_contextual_and_bulk_metadata_refresh_and_brand_link(
                 "profile_id": DEFAULT_MANGA_PROFILE_ID,
                 "external_provider": "anilist",
                 "external_id": "101",
+                "synopsis": "Existing synopsis",
+                "authors": "Existing Author",
+                "genres": "Action",
             },
         )
         assert linked.status_code == 201
@@ -1521,7 +1524,7 @@ def test_singles_policy_scheduler_and_profile_update(tmp_path: Path) -> None:
             self._items = items
             self.grabbed: list[str] = []
 
-        async def search(self, query: str) -> list[ReleaseCandidate]:
+        async def search(self, query: str, **_kwargs) -> list[ReleaseCandidate]:
             return list(self._items)
 
         async def grab(self, candidate: ReleaseCandidate) -> None:

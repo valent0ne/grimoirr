@@ -36,12 +36,24 @@ LANGUAGE_PRIORITY_STEP = 150
 
 _BRACKET_TAG_RE = re.compile(r"\[[^\]]*\]")
 _LEADING_BRACKET_RE = re.compile(r"^(?:\s*\[[^\]]*\])+\s*")
+_LEADING_PUBLISHER_RE = re.compile(
+    r"^(?:"
+    r"(?:image[\s._-]+comics|dc[\s._-]+comics|dark[\s._-]+horse(?:[\s._-]+comics)?"
+    r"|marvel[\s._-]+comics|idw[\s._-]+publishing|boom!?[\s._-]+studios"
+    r"|dynamite[\s._-]+entertainment|valiant[\s._-]+comics|oni[\s._-]+press"
+    r"|aftershock[\s._-]+comics|vault[\s._-]+comics|titan[\s._-]+comics"
+    r"|magnetic[\s._-]+press|kodansha[\s._-]+comics|viz[\s._-]+media"
+    r"|seven[\s._-]+seas|yen[\s._-]+press)[\s._:–-]+"
+    r"|(?:marvel|vertigo|valiant|dynamite|skybound|aftershock|humanoids|idw|kodansha)[\s._]*[-–:]\s*"
+    r")",
+    re.IGNORECASE,
+)
 _TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 _STOP_WORDS = frozenset({"the", "of", "and", "a", "an"})
 _BOUNDARY_TOKEN_RE = re.compile(
     r"^(?:v\d+|vol|volume|tpb|hc|hardcover|omnibus|compendium|deluxe|absolute|book|tome|"
     r"complete|digital|issue|ch|chapter|cbz|cbr|pdf|retail|perfect|library|edition|collection|"
-    r"(?:19|20)\d{2}|\d{1,3})$",
+    r"by|(?:19|20)\d{2}|\d{1,3})$",
     re.IGNORECASE,
 )
 
@@ -68,7 +80,9 @@ class TitleMatcher:
     @classmethod
     def matches(cls, candidate_title: str, expected_title: str) -> bool:
         """Verify expected_title matches as a contiguous prefix outside leading bracket tags."""
-        stripped = _LEADING_BRACKET_RE.sub("", candidate_title)
+        stripped = _LEADING_BRACKET_RE.sub("", candidate_title.lstrip())
+        if _LEADING_PUBLISHER_RE.match(expected_title.strip() + " ") is None:
+            stripped = _LEADING_PUBLISHER_RE.sub("", stripped)
         unbracketed = _BRACKET_TAG_RE.sub(" ", stripped).casefold()
         cand_raw = _TOKEN_RE.findall(unbracketed)
         exp_raw = _TOKEN_RE.findall(expected_title.casefold())

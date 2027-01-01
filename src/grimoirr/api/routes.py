@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from grimoirr import __version__
 from grimoirr.adapters.anilist import AniListClient
 from grimoirr.adapters.comicvine import ComicVineClient
+from grimoirr.adapters.goodreads import GoodreadsClient, validate_goodreads_user_id
 from grimoirr.adapters.komga import KomgaClient
 from grimoirr.adapters.prowlarr import ProwlarrClient
 from grimoirr.adapters.sabnzbd import SabnzbdClient
@@ -87,7 +88,9 @@ from grimoirr.services import (
     VolumeFileManager,
     series_locks,
 )
+from grimoirr.sync.anilist_export import AniListExportResult, AniListExportService
 from grimoirr.sync.anilist_sync import AniListSyncResult, AniListSyncService
+from grimoirr.sync.goodreads_export import GoodreadsExportResult, GoodreadsExportService
 from grimoirr.sync.komga_sync import KomgaSyncService
 
 router = APIRouter(prefix="/api/v1")
@@ -145,7 +148,9 @@ class SystemConfigResponse(BaseModel):
     transmission_url: str | None = None
     transmission_username: str | None = None
     komga_url: str | None = None
+    komga_external_url: str | None = None
     telegram_chat_id: str | None = None
+    goodreads_user_id: str | None = None
     comics_root: str
     manga_root: str
     sabnzbd_download_dir: str
@@ -162,6 +167,7 @@ class SystemConfigResponse(BaseModel):
     has_komga_api_key: bool = False
     has_anilist_token: bool = False
     has_comicvine_api_key: bool = False
+    has_goodreads_rss_key: bool = False
     has_telegram_bot_token: bool = False
 
     @classmethod
@@ -173,7 +179,9 @@ class SystemConfigResponse(BaseModel):
             transmission_url=cfg.transmission_url,
             transmission_username=cfg.transmission_username,
             komga_url=cfg.komga_url,
+            komga_external_url=cfg.komga_external_url,
             telegram_chat_id=cfg.telegram_chat_id,
+            goodreads_user_id=cfg.goodreads_user_id,
             comics_root=str(cfg.comics_root),
             manga_root=str(cfg.manga_root),
             sabnzbd_download_dir=str(cfg.sabnzbd_download_dir),
@@ -190,6 +198,7 @@ class SystemConfigResponse(BaseModel):
             has_komga_api_key=bool(cfg.komga_api_key),
             has_anilist_token=bool(cfg.anilist_token),
             has_comicvine_api_key=bool(cfg.comicvine_api_key),
+            has_goodreads_rss_key=bool(cfg.goodreads_rss_key),
             has_telegram_bot_token=bool(cfg.telegram_bot_token),
         )
 
@@ -228,9 +237,12 @@ class SystemConfigUpdate(BaseModel):
     transmission_username: str | None = None
     transmission_password: str | None = None
     komga_url: str | None = None
+    komga_external_url: str | None = None
     komga_api_key: str | None = None
     anilist_token: str | None = None
     comicvine_api_key: str | None = None
+    goodreads_user_id: str | None = None
+    goodreads_rss_key: str | None = None
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
     comics_root: str | None = None
@@ -244,6 +256,16 @@ class SystemConfigUpdate(BaseModel):
     rename_single_format: str | None = Field(default=None, max_length=MAX_TEMPLATE_LENGTH)
     rename_colon_replacement: ColonReplacement | None = None
 
+    @field_validator("goodreads_user_id")
+    @classmethod
+    def _validate_goodreads_user_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        return validate_goodreads_user_id(cleaned)
+
     @field_validator("rename_volume_format", "rename_single_format")
     @classmethod
     def _validate_rename_format(cls, value: str | None) -> str | None:
@@ -251,7 +273,9 @@ class SystemConfigUpdate(BaseModel):
             return None
         return validate_template(value)
 
-    @field_validator("prowlarr_url", "sabnzbd_url", "transmission_url", "komga_url")
+    @field_validator(
+        "prowlarr_url", "sabnzbd_url", "transmission_url", "komga_url", "komga_external_url"
+    )
     @classmethod
     def _validate_url(cls, value: str | None) -> str | None:
         if value is None:
@@ -380,7 +404,31 @@ class GrabRequest(BaseModel):
 
 
 class AniListSyncRequest(BaseModel):
-    user_id: int = Field(gt=0)
+    user_id: int | None = Field(default=None, gt=0)
+
+
+class AniListExportRequest(BaseModel):
+    user_id: int | None = Field(default=None, gt=0)
+    status_filter: SeriesStatus | None = None
+    dry_run: bool = False
+
+
+class GoodreadsExportRequest(BaseModel):
+    user_id: str | None = Field(default=None, max_length=80)
+    rss_key: str | None = Field(default=None, max_length=256)
+    existing_csv: str | None = Field(default=None, max_length=5_000_000)
+    media_types: list[MediaType] = Field(default_factory=lambda: [MediaType.COMICS])
+    status_filter: SeriesStatus | None = None
+
+    @field_validator("user_id")
+    @classmethod
+    def _validate_user_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        return validate_goodreads_user_id(cleaned)
 
 
 class ScanResponse(BaseModel):
@@ -541,13 +589,18 @@ async def create_series(request: Request, payload: SeriesCreate) -> SeriesRespon
             detail="A series with that folder already exists for this media type.",
         ) from None
     cfg = AppContext.settings(request)
-    if (
-        cfg.auto_refresh_metadata
-        and not created.external_id
-        and not created.synopsis
-        and not created.authors
-        and not created.publisher
-    ):
+    if created.media_type == MediaType.COMICS:
+        needs_enrichment = (
+            not created.external_provider or not created.synopsis or not created.publisher
+        )
+    else:
+        needs_enrichment = (
+            not created.external_provider
+            or not created.synopsis
+            or not created.authors
+            or not created.genres
+        )
+    if cfg.auto_refresh_metadata and needs_enrichment:
         updated, rate_limited = await metadata_service.refresh_once(
             repo, cfg, created, retry_on_rate_limit=False
         )
@@ -699,14 +752,17 @@ async def search_series(
             detail="Prowlarr is not configured.",
         )
     client = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key.get_secret_value())
+    categories = ProwlarrClient.categories_for_media_type(series.media_type)
     try:
         if volume is not None:
-            candidates = await client.search(f"{series.title} v{volume:02d}")
+            candidates = await client.search(
+                f"{series.title} v{volume:02d}", categories=categories
+            )
             ranked = _scorer.rank(candidates, profile, expected_title=series.title)
             matched = [r for r in ranked if r.accepted and volume in r.parsed.volumes]
             if matched:
                 return matched
-            broad_candidates = await client.search(series.title)
+            broad_candidates = await client.search(series.title, categories=categories)
             if broad_candidates:
                 seen_keys = {
                     (c.guid, c.indexer_id, c.title) for c in candidates
@@ -717,7 +773,7 @@ async def search_series(
                         candidates.append(bc)
                         seen_keys.add(key)
         else:
-            candidates = await client.search(series.title)
+            candidates = await client.search(series.title, categories=categories)
     except httpx.TimeoutException:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
@@ -775,33 +831,133 @@ async def grab_release(request: Request, series_id: int, payload: GrabRequest) -
     return {"status": "grabbed"}
 
 
-@router.post("/sync/anilist", response_model=AniListSyncResult)
-async def sync_anilist(request: Request, payload: AniListSyncRequest) -> AniListSyncResult:
-    cfg = AppContext.settings(request)
+def _require_anilist_client(cfg: GrimoirrSettings) -> AniListClient:
     if not cfg.anilist_token:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AniList token is not configured.",
         )
-    client = AniListClient(access_token=cfg.anilist_token.get_secret_value())
-    service = AniListSyncService(AppContext.repo(request), client)
-    try:
-        return await service.sync_user(user_id=payload.user_id)
-    except MetadataRateLimitError as exc:
+    return AniListClient(access_token=cfg.anilist_token.get_secret_value())
+
+
+def _raise_anilist_http_error(exc: Exception, action: str) -> None:
+    if isinstance(exc, MetadataRateLimitError):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=str(exc),
-            headers={"Retry-After": str(int(exc.retry_after))},
+            headers={"Retry-After": str(max(1, int(exc.retry_after)))},
         ) from None
+    if isinstance(exc, httpx.TimeoutException):
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=f"AniList {action} timed out.",
+        ) from None
+    if isinstance(exc, httpx.HTTPStatusError):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"AniList {action} failed (HTTP {exc.response.status_code}).",
+        ) from None
+    if isinstance(exc, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail=f"AniList {action} failed.",
+    ) from None
+
+
+@router.post("/sync/anilist", response_model=AniListSyncResult)
+async def sync_anilist(request: Request, payload: AniListSyncRequest) -> AniListSyncResult:
+    client = _require_anilist_client(AppContext.settings(request))
+    service = AniListSyncService(AppContext.repo(request), client)
+    try:
+        user_id = (
+            payload.user_id if payload.user_id is not None else await client.get_viewer_id()
+        )
+        return await service.sync_user(user_id=user_id)
+    except (MetadataRateLimitError, httpx.HTTPError, RuntimeError, ValueError) as exc:
+        _raise_anilist_http_error(exc, "sync")
+
+
+@router.post("/export/anilist", response_model=AniListExportResult)
+async def export_anilist(request: Request, payload: AniListExportRequest) -> AniListExportResult:
+    client = _require_anilist_client(AppContext.settings(request))
+    service = AniListExportService(AppContext.repo(request), client)
+    try:
+        return await service.export_tbr(
+            user_id=payload.user_id,
+            status_filter=payload.status_filter,
+            dry_run=payload.dry_run,
+        )
+    except (MetadataRateLimitError, httpx.HTTPError, RuntimeError, ValueError) as exc:
+        _raise_anilist_http_error(exc, "export")
+
+
+@router.post("/export/goodreads", response_model=GoodreadsExportResult)
+async def export_goodreads(
+    request: Request, payload: GoodreadsExportRequest
+) -> GoodreadsExportResult:
+    cfg = AppContext.settings(request)
+    raw_user_id = (payload.user_id or cfg.goodreads_user_id or "").strip() or None
+    user_id = None
+    if raw_user_id:
+        try:
+            user_id = validate_goodreads_user_id(raw_user_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from None
+    rss_key = (
+        payload.rss_key.strip()
+        if payload.rss_key and payload.rss_key.strip()
+        else (cfg.goodreads_rss_key.get_secret_value() if cfg.goodreads_rss_key else None)
+    )
+    existing_csv = (
+        payload.existing_csv
+        if payload.existing_csv and payload.existing_csv.strip()
+        else None
+    )
+    if not user_id and not existing_csv:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Provide a Goodreads User ID or upload a Goodreads export CSV to deduplicate.",
+        )
+    if not payload.media_types:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Select at least one media type to export.",
+        )
+    service = GoodreadsExportService(AppContext.repo(request), GoodreadsClient())
+    try:
+        return await service.export_tbr_csv(
+            user_id=user_id,
+            rss_key=rss_key,
+            existing_csv=existing_csv,
+            media_types=payload.media_types,
+            status_filter=payload.status_filter,
+        )
     except httpx.TimeoutException:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="AniList sync timed out.",
+            detail="Goodreads RSS fetch timed out.",
         ) from None
-    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
+    except RuntimeError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"AniList sync failed: {exc}",
+            detail=str(exc),
+        ) from None
+    except httpx.HTTPError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to reach Goodreads RSS feed.",
         ) from None
 
 
@@ -867,6 +1023,7 @@ def system_status(
             "komga": bool(cfg.komga_url and cfg.komga_api_key),
             "anilist": bool(cfg.anilist_token),
             "comicvine": bool(cfg.comicvine_api_key),
+            "goodreads": bool(cfg.goodreads_user_id),
             "telegram": bool(cfg.telegram_bot_token and cfg.telegram_chat_id),
         },
         paths=path_cache.get(cfg, refresh=refresh_paths),
@@ -1342,6 +1499,46 @@ def scan_all_series(request: Request) -> ScanAllResponse:
     )
 
 
+class KomgaLinkResponse(BaseModel):
+    url: str | None = None
+    komga_series_id: str | None = None
+    komga_series_name: str | None = None
+
+
+@router.get("/series/{series_id}/komga-link", response_model=KomgaLinkResponse)
+async def get_series_komga_link(request: Request, series_id: int) -> KomgaLinkResponse:
+    repo = AppContext.repo(request)
+    series = repo.get_series(series_id)
+    if series is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    cfg = AppContext.settings(request)
+    if not cfg.komga_url or not cfg.komga_api_key:
+        return KomgaLinkResponse()
+    media_root = cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
+    client = KomgaClient(cfg.komga_url, cfg.komga_api_key.get_secret_value())
+    try:
+        resolved = await client.resolve_series_link(
+            title=series.title,
+            folder_name=series.folder_name,
+            media_type=series.media_type,
+            media_root=media_root,
+            public_base_url=cfg.komga_external_url,
+        )
+    except (httpx.HTTPError, RuntimeError, ValueError):
+        return KomgaLinkResponse()
+    if resolved is None:
+        return KomgaLinkResponse()
+    url, komga_id, komga_name = resolved
+    return KomgaLinkResponse(
+        url=url,
+        komga_series_id=komga_id,
+        komga_series_name=komga_name,
+    )
+
+
 @router.post("/komga/scan")
 async def trigger_komga_scan(
     request: Request,
@@ -1741,6 +1938,37 @@ def list_blocklist(
     repo = AppContext.repo(request)
     response.headers["X-Total-Count"] = str(repo.count_blocklist())
     return repo.list_blocklist(limit=limit, offset=offset)
+
+
+class BlocklistCreate(BaseModel):
+    release_title: str = Field(min_length=1, max_length=500)
+    protocol: ReleaseProtocol = ReleaseProtocol.USENET
+    reason: str = Field(default="Manually blocklisted", min_length=1, max_length=300)
+    series_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("release_title", "reason")
+    @classmethod
+    def _strip_non_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field must not be blank.")
+        return cleaned
+
+
+@router.post("/blocklist", response_model=BlocklistEntry, status_code=status.HTTP_201_CREATED)
+def create_blocklist_entry(request: Request, payload: BlocklistCreate) -> BlocklistEntry:
+    repo = AppContext.repo(request)
+    if payload.series_id is not None and repo.get_series(payload.series_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {payload.series_id}",
+        )
+    return repo.add_blocklist_entry(
+        release_title=payload.release_title,
+        protocol=payload.protocol,
+        reason=payload.reason,
+        series_id=payload.series_id,
+    )
 
 
 @router.delete("/blocklist/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
