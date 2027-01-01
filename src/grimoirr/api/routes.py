@@ -842,6 +842,10 @@ async def grab_release(request: Request, series_id: int, payload: GrabRequest) -
     return {"status": "grabbed"}
 
 
+class ConvertPdfsRequest(BaseModel):
+    volume_ids: list[int] | None = Field(default=None, max_length=500)
+
+
 class ConvertPdfsResponse(BaseModel):
     converted: int = 0
     files: list[str] = Field(default_factory=list)
@@ -849,7 +853,11 @@ class ConvertPdfsResponse(BaseModel):
 
 
 @router.post("/series/{series_id}/convert-pdfs", response_model=ConvertPdfsResponse)
-async def convert_series_pdfs(request: Request, series_id: int) -> ConvertPdfsResponse:
+async def convert_series_pdfs(
+    request: Request,
+    series_id: int,
+    body: ConvertPdfsRequest | None = None,
+) -> ConvertPdfsResponse:
     import asyncio
     import os
 
@@ -865,6 +873,9 @@ async def convert_series_pdfs(request: Request, series_id: int) -> ConvertPdfsRe
     cfg = AppContext.settings(request)
     root = cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
     series_dir = (root / series.folder_name).resolve()
+    selected_ids = (
+        set(body.volume_ids) if body is not None and body.volume_ids is not None else None
+    )
 
     def _run() -> ConvertPdfsResponse:
         converter = PdfToCbzConverter()
@@ -875,7 +886,8 @@ async def convert_series_pdfs(request: Request, series_id: int) -> ConvertPdfsRe
             pdfs = [
                 v
                 for v in volumes
-                if v.archive_format == ArchiveFormat.PDF or v.filename.lower().endswith(".pdf")
+                if (v.archive_format == ArchiveFormat.PDF or v.filename.lower().endswith(".pdf"))
+                and (selected_ids is None or v.id in selected_ids)
             ]
             for vol in pdfs:
                 src_pdf = (series_dir / vol.filename).resolve()

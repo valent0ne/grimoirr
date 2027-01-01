@@ -65,6 +65,7 @@ class PdfToCbzConverter:
                         img_bytes = pix.tobytes("jpeg", jpg_quality=self._jpeg_quality)
                         zf.writestr(f"{page_num:04d}.jpg", img_bytes)
                         rendered_pages += 1
+                    pymupdf.TOOLS.store_shrink(100)
 
             os.replace(tmp_path, dst_cbz)
             tmp_path = None
