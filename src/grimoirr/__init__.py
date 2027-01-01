@@ -1,3 +1,3 @@
 """Grimoirr: volume-first *arr automation service for comics and manga."""
 
-__version__ = "0.36.2"
+__version__ = "0.37.0"

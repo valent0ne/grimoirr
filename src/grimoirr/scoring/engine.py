@@ -1,5 +1,6 @@
 """Volume-first quality scorer and upgrade policy evaluator."""
 
+import html
 import re
 
 from grimoirr.models import (
@@ -52,7 +53,8 @@ _TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 _STOP_WORDS = frozenset({"the", "of", "and", "a", "an"})
 _BOUNDARY_TOKEN_RE = re.compile(
     r"^(?:v\d+|vol|volume|tpb|hc|hardcover|omnibus|compendium|deluxe|absolute|book|tome|"
-    r"complete|digital|issue|ch|chapter|cbz|cbr|pdf|retail|perfect|library|edition|collection|"
+    r"complete|digital|issue|ch|chapter|cbz|cbr|pdf|retail|hybrid|scan|comic|ebook|c2c|"
+    r"perfect|library|edition|collection|limited|series|one|shot|special|annual|"
     r"by|(?:19|20)\d{2}|\d{1,3})$",
     re.IGNORECASE,
 )
@@ -80,7 +82,7 @@ class TitleMatcher:
     @classmethod
     def matches(cls, candidate_title: str, expected_title: str) -> bool:
         """Verify expected_title matches as a contiguous prefix outside leading bracket tags."""
-        stripped = _LEADING_BRACKET_RE.sub("", candidate_title.lstrip())
+        stripped = _LEADING_BRACKET_RE.sub("", html.unescape(candidate_title).lstrip())
         if _LEADING_PUBLISHER_RE.match(expected_title.strip() + " ") is None:
             stripped = _LEADING_PUBLISHER_RE.sub("", stripped)
         unbracketed = _BRACKET_TAG_RE.sub(" ", stripped).casefold()
@@ -93,10 +95,9 @@ class TitleMatcher:
         n = len(expected_tokens)
         if len(cand_tokens) < n or cand_tokens[:n] != expected_tokens:
             return False
-        # For short / single-word titles (e.g. DIE, ORIGIN, Saga), require next token to be a
-        # boundary or an explicit subtitle/edition delimiter immediately after the title prefix.
-        is_short = n == 1 or len("".join(expected_tokens)) <= 6
-        if is_short and len(cand_tokens) > n:
+        # Require the token following the matched title prefix to be a volume/edition/format
+        # boundary or an explicit subtitle/edition delimiter (prevents prefix false positives).
+        if len(cand_tokens) > n:
             if not _BOUNDARY_TOKEN_RE.match(cand_tokens[n]):
                 if not cls.has_subtitle_delimiter_after_prefix(stripped, expected_tokens):
                     return False

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Grimoirr — Volume-First Comics &amp; Manga</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔮</text></svg>" />
-    <link rel="stylesheet" href="/static/styles.css?v=0.36.2" />
+    <link rel="stylesheet" href="/static/styles.css?v=0.37.0" />
   </head>
   <body>
     <header class="topbar">
@@ -298,14 +298,19 @@
     </div>
 
     <dialog id="confirm-modal" class="confirm-modal" aria-labelledby="confirm-modal-title" aria-describedby="confirm-modal-message">
-      <form method="dialog" class="confirm-modal-body">
-        <h3 id="confirm-modal-title">Confirm action</h3>
-        <p id="confirm-modal-message" class="muted"></p>
-        <label id="confirm-modal-check-wrap" class="checkbox-inline confirm-modal-check hidden">
-          <input type="checkbox" id="confirm-modal-check" />
-          <span id="confirm-modal-check-label"></span>
-        </label>
-        <div class="confirm-modal-actions">
+      <form method="dialog" class="settings-modal-form">
+        <div class="search-modal-head">
+          <h3 id="confirm-modal-title">Confirm action</h3>
+          <button type="button" id="confirm-modal-close" class="btn icon-btn modal-close-btn" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+        </div>
+        <div class="settings-modal-body">
+          <p id="confirm-modal-message" class="muted"></p>
+          <label id="confirm-modal-check-wrap" class="checkbox-inline confirm-modal-check hidden">
+            <input type="checkbox" id="confirm-modal-check" />
+            <span id="confirm-modal-check-label"></span>
+          </label>
+        </div>
+        <div class="settings-modal-actions">
           <button type="button" id="confirm-modal-cancel" class="btn">Cancel</button>
           <button type="button" id="confirm-modal-ok" class="btn primary">Confirm</button>
         </div>
@@ -571,6 +576,6 @@
       </div>
     </dialog>
 
-    <script src="/static/app.js?v=0.36.2"></script>
+    <script src="/static/app.js?v=0.37.0"></script>
   </body>
 </html>

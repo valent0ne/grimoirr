@@ -1,9 +1,16 @@
 """Async Telegram Bot notification client with Seerr-style HTML formatting and cover photos."""
 
+import asyncio
 import html
 from urllib.parse import quote, quote_plus, urlparse
 
 import httpx
+
+_COVER_CANVAS_W = 600
+_COVER_CANVAS_H = 900
+_COVER_PAD = 24
+_COVER_BG = (17 / 255.0, 24 / 255.0, 39 / 255.0)
+_MAX_COVER_BYTES = 10 * 1024 * 1024
 
 
 def _is_valid_photo_url(url: str | None) -> bool:
@@ -11,6 +18,31 @@ def _is_valid_photo_url(url: str | None) -> bool:
         return False
     parsed = urlparse(url.strip())
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def _render_padded_cover(image_bytes: bytes) -> bytes | None:
+    """Normalize a cover image onto a uniform 600x900 dark-padded JPEG canvas."""
+    import pymupdf
+
+    if not image_bytes:
+        return None
+    doc = pymupdf.open()
+    try:
+        page = doc.new_page(width=_COVER_CANVAS_W, height=_COVER_CANVAS_H)
+        page.draw_rect(page.rect, color=None, fill=_COVER_BG)
+        target = pymupdf.Rect(
+            _COVER_PAD,
+            _COVER_PAD,
+            _COVER_CANVAS_W - _COVER_PAD,
+            _COVER_CANVAS_H - _COVER_PAD,
+        )
+        page.insert_image(target, stream=image_bytes, keep_proportion=True)
+        pix = page.get_pixmap(alpha=False)
+        return pix.tobytes("jpeg", jpg_quality=88)
+    except Exception:
+        return None
+    finally:
+        doc.close()
 
 
 class TelegramNotifier:
@@ -21,17 +53,33 @@ class TelegramNotifier:
         bot_token: str,
         chat_id: str,
         *,
+        base_url: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._bot_token = bot_token
         self._chat_id = chat_id
+        self._base_url = base_url.strip().rstrip("/") if base_url else None
         self._client = client
+
+    def _format_link(
+        self,
+        *,
+        series_id: int | None = None,
+        label: str = "View Media in Grimoirr",
+    ) -> str:
+        if not _is_valid_photo_url(self._base_url):
+            return ""
+        href = f"{self._base_url}/#series/{series_id}" if series_id is not None else self._base_url
+        safe_href = html.escape(str(href), quote=True)
+        safe_label = html.escape(label)
+        return f'\n\n<a href="{safe_href}">{safe_label}</a>'
 
     async def notify_test(self) -> None:
         await self.send(
             "<b>Grimoirr</b>\n"
             "<i>Test Notification</i>\n\n"
             "Telegram notifications are connected and ready."
+            f"{self._format_link(label='Open Grimoirr')}"
         )
 
     async def notify_grabbed(
@@ -41,6 +89,7 @@ class TelegramNotifier:
         score: int,
         *,
         cover_url: str | None = None,
+        series_id: int | None = None,
     ) -> None:
         safe_series = html.escape(series_title[:300])
         safe_release = html.escape(release_title[:400])
@@ -48,7 +97,8 @@ class TelegramNotifier:
             f"<b>{safe_series}</b>\n"
             "<i>Release Grabbed</i>\n\n"
             f"<b>Release:</b> <code>{safe_release}</code>\n"
-            f"<b>Score:</b> {score}",
+            f"<b>Score:</b> {score}"
+            f"{self._format_link(series_id=series_id)}",
             photo_url=cover_url,
         )
 
@@ -58,6 +108,7 @@ class TelegramNotifier:
         count: int,
         *,
         cover_url: str | None = None,
+        series_id: int | None = None,
     ) -> None:
         safe_series = html.escape(series_title[:300])
         unit = "volume" if count == 1 else "volumes"
@@ -65,7 +116,8 @@ class TelegramNotifier:
             f"<b>{safe_series}</b>\n"
             "<i>Now Available</i>\n\n"
             f"<b>Imported:</b> {count} {unit}\n"
-            "<b>Library:</b> Komga",
+            "<b>Library:</b> Komga"
+            f"{self._format_link(series_id=series_id)}",
             photo_url=cover_url,
         )
 
@@ -76,12 +128,14 @@ class TelegramNotifier:
         new_score: int,
         *,
         cover_url: str | None = None,
+        series_id: int | None = None,
     ) -> None:
         safe_series = html.escape(series_title[:300])
         await self.send(
             f"<b>{safe_series}</b>\n"
             "<i>Upgrade Available</i>\n\n"
-            f"<b>Score:</b> {old_score} → {new_score}",
+            f"<b>Score:</b> {old_score} → {new_score}"
+            f"{self._format_link(series_id=series_id)}",
             photo_url=cover_url,
         )
 
@@ -91,13 +145,15 @@ class TelegramNotifier:
         reason: str,
         *,
         cover_url: str | None = None,
+        series_id: int | None = None,
     ) -> None:
         safe_series = html.escape(series_title[:300])
         safe_reason = html.escape(reason[:800])
         await self.send(
             f"<b>{safe_series}</b>\n"
             "<i>Manual Action Required</i>\n\n"
-            f"<b>Reason:</b> {safe_reason}",
+            f"<b>Reason:</b> {safe_reason}"
+            f"{self._format_link(series_id=series_id)}",
             photo_url=cover_url,
         )
 
@@ -123,6 +179,34 @@ class TelegramNotifier:
             resp = await client.post(url, json=payload)
             resp.raise_for_status()
 
+    async def _post_photo_bytes(
+        self,
+        photo_bytes: bytes,
+        caption: str,
+        *,
+        parse_mode: str | None = "HTML",
+    ) -> None:
+        url = f"https://api.telegram.org/bot{self._bot_token}/sendPhoto"
+        data: dict[str, str] = {"chat_id": self._chat_id, "caption": caption}
+        if parse_mode:
+            data["parse_mode"] = parse_mode
+        files = {"photo": ("cover.jpg", photo_bytes, "image/jpeg")}
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(url, data=data, files=files)
+            resp.raise_for_status()
+
+    @staticmethod
+    async def _fetch_padded_cover(photo_url: str) -> bytes | None:
+        try:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                resp = await client.get(photo_url.strip())
+                resp.raise_for_status()
+                if len(resp.content) > _MAX_COVER_BYTES:
+                    return None
+                return await asyncio.to_thread(_render_padded_cover, resp.content)
+        except Exception:
+            return None
+
     async def send(
         self,
         text: str,
@@ -131,6 +215,19 @@ class TelegramNotifier:
         photo_url: str | None = None,
     ) -> None:
         if _is_valid_photo_url(photo_url) and len(text) <= 1024:
+            if self._client is None:
+                padded = await self._fetch_padded_cover(photo_url.strip())
+                if padded:
+                    try:
+                        await self._post_photo_bytes(padded, text, parse_mode=parse_mode)
+                        return
+                    except httpx.HTTPStatusError:
+                        pass
+                    except httpx.HTTPError as exc:
+                        raise RuntimeError(
+                            f"Telegram notification failed: {self._sanitize_error(exc)}"
+                        ) from None
+
             photo_payload: dict[str, object] = {
                 "chat_id": self._chat_id,
                 "photo": photo_url.strip(),

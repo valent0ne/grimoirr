@@ -19,6 +19,7 @@ EDITABLE_URL_FIELDS: tuple[str, ...] = (
     "transmission_url",
     "komga_url",
     "komga_external_url",
+    "grimoirr_external_url",
 )
 EDITABLE_STR_FIELDS: tuple[str, ...] = (
     "transmission_username",
@@ -96,6 +97,7 @@ class GrimoirrSettings(BaseSettings):
     comicvine_api_key: SecretStr | None = None
 
     # Notifications
+    grimoirr_external_url: str | None = None
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
     telegram_enabled: bool = True

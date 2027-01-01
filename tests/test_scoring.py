@@ -488,6 +488,28 @@ def test_parser_and_scorer_swarm_review_regressions() -> None:
     assert title_matches_expected("Vagabond (VIZBIG Edition) v01.cbz", "Vagabond") is True
     assert title_matches_expected("Die Hard Year One (2010).cbz", "DIE") is False
 
+    # HTML entities unescaped, multi-word prefix false positives rejected, dash-delimited FR caught
+    assert (
+        title_matches_expected(
+            "Star Wars - Darth Vader - Black, White &amp; Red 004 (2023).cbz",
+            "Star Wars: Darth Vader - Black, White & Red",
+        )
+        is True
+    )
+    assert (
+        title_matches_expected(
+            "Yen.Press-Hard.Boiled.Stories.From.The.Cat.Bar.2022.Hybrid.Comic.eBook-BitBook",
+            "Hard Boiled",
+        )
+        is False
+    )
+    assert (
+        parser.parse(
+            "Warhammer 40,000 - Marneus Calgar - One Shot - Marvel-Panini - FR [CBZ PDF]"
+        ).detected_language
+        == "fr"
+    )
+
     # Scoring with expected_title still rejects numeric title as non-single
     res = scorer.score(
         ReleaseCandidate(

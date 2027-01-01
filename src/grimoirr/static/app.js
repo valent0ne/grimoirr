@@ -376,6 +376,7 @@ function showConfirmModal({ title = "Confirm action", message = "", confirmText 
   const checkLabelEl = document.getElementById("confirm-modal-check-label");
   const okBtn = document.getElementById("confirm-modal-ok");
   const cancelBtn = document.getElementById("confirm-modal-cancel");
+  const closeBtn = document.getElementById("confirm-modal-close");
 
   titleEl.textContent = title;
   msgEl.textContent = message;
@@ -402,6 +403,7 @@ function showConfirmModal({ title = "Confirm action", message = "", confirmText 
       const checked = Boolean(checkEl && checkEl.checked);
       okBtn.removeEventListener("click", onOk);
       cancelBtn.removeEventListener("click", onCancel);
+      closeBtn?.removeEventListener("click", onCancel);
       dialog.removeEventListener("cancel", onDialogCancel);
       dialog.removeEventListener("click", onBackdropClick);
       if (dialog.open) dialog.close();
@@ -421,6 +423,7 @@ function showConfirmModal({ title = "Confirm action", message = "", confirmText 
     };
     okBtn.addEventListener("click", onOk);
     cancelBtn.addEventListener("click", onCancel);
+    closeBtn?.addEventListener("click", onCancel);
     dialog.addEventListener("cancel", onDialogCancel);
     dialog.addEventListener("click", onBackdropClick);
     dialog.showModal();
@@ -2153,6 +2156,7 @@ const SETTINGS_SECTIONS = {
       { name: "telegram_notify_on_import", label: "Notify on volume import", type: "checkbox", subOption: true },
       { name: "telegram_bot_token", label: "Telegram Bot Token", type: "password", secret: true },
       { name: "telegram_chat_id", label: "Telegram Chat ID", placeholder: "123456789" },
+      { name: "grimoirr_external_url", label: "Grimoirr Public URL (for Telegram links)", placeholder: "https://grimoirr.example.com" },
     ],
   },
   paths: {
