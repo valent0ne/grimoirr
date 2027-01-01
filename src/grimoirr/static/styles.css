@@ -697,6 +697,16 @@ th {
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: rgba(255, 255, 255, 0.025); }
 
+.downloads-table { width: 100%; }
+.downloads-table .dl-name-cell { max-width: 340px; }
+.downloads-table .dl-name-cell strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.downloads-table .dl-action-cell { width: 1%; white-space: nowrap; text-align: right; }
+
 .dl-size-cell,
 .dl-speed-cell,
 .vol-label-cell,
@@ -2018,7 +2028,8 @@ td.vol-files-cell { min-width: 240px; }
     background: var(--bg);
   }
   .downloads-table tbody td { border: 0; padding: 0; min-width: 0; }
-  .downloads-table .dl-name-cell { grid-area: name; overflow-wrap: anywhere; font-size: var(--text-base); line-height: 1.3; }
+  .downloads-table .dl-name-cell { grid-area: name; max-width: none; overflow-wrap: anywhere; font-size: var(--text-base); line-height: 1.3; }
+  .downloads-table .dl-name-cell strong { white-space: normal; overflow: visible; text-overflow: clip; }
   .downloads-table .dl-action-cell { grid-area: action; align-self: start; justify-self: end; }
   .downloads-table .dl-action-cell .btn { padding: var(--space-1) var(--space-2); min-height: 32px; }
   .downloads-table .dl-action-cell .btn span { display: none; }
