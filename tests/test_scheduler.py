@@ -604,6 +604,7 @@ def test_scheduler_respects_telegram_notification_toggles(tmp_path: Path) -> Non
             score: int,
             *,
             cover_url: str | None = None,
+            series_id: int | None = None,
         ) -> None:
             events.append(("grab", series_title))
 
@@ -613,6 +614,7 @@ def test_scheduler_respects_telegram_notification_toggles(tmp_path: Path) -> Non
             count: int,
             *,
             cover_url: str | None = None,
+            series_id: int | None = None,
         ) -> None:
             events.append(("import", series_title))
 

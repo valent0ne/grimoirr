@@ -111,3 +111,44 @@ def test_telegram_truncates_and_redacts_token_on_error() -> None:
             assert "SECRET-TOK" not in str(exc_info.value)
 
     asyncio.run(run())
+
+
+def test_telegram_links_and_padded_cover() -> None:
+    import pymupdf
+
+    from grimoirr.notifications.telegram import _render_padded_cover
+
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True})
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            notifier = TelegramNotifier(
+                "tok",
+                "99",
+                base_url="https://grimoirr.example.com/",
+                client=http,
+            )
+            await notifier.notify_grabbed("Akira", "Akira v01.cbz", 900, series_id=120)
+            await notifier.notify_imported("Akira", 1, series_id=120)
+            await notifier.notify_test()
+
+    asyncio.run(run())
+    assert 'href="https://grimoirr.example.com/#series/120"' in sent[0]["text"]
+    assert "View Media in Grimoirr" in sent[0]["text"]
+    assert 'href="https://grimoirr.example.com/#series/120"' in sent[1]["text"]
+    assert 'href="https://grimoirr.example.com"' in sent[2]["text"]
+    assert "Open Grimoirr" in sent[2]["text"]
+
+    # Wide 400x200 image should normalize to uniform 600x900 dark-padded JPEG
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 400, 200), False)
+    pix.clear_with(128)
+    raw = pix.tobytes("jpeg", jpg_quality=85)
+    padded = _render_padded_cover(raw)
+    assert padded is not None
+    out = pymupdf.Pixmap(padded)
+    assert out.width == 600
+    assert out.height == 900

@@ -426,6 +426,7 @@ class AutomationScheduler:
         touched_types: set[MediaType] = set()
         touched_titles: dict[str, int] = {}
         touched_covers: dict[str, str | None] = {}
+        touched_series_ids: dict[str, int] = {}
 
         if not series_list:
             return {"imported": 0, "skipped": 0, "scanned_libraries": 0, "errors": []}
@@ -492,6 +493,7 @@ class AutomationScheduler:
                             touched_titles.get(series.title, 0) + len(report.imported_files)
                         )
                         touched_covers.setdefault(series.title, series.cover_url)
+                        touched_series_ids.setdefault(series.title, series.id)
                         if self._on_series_imported is not None:
                             with suppress(Exception):
                                 self._on_series_imported(series.id)
@@ -558,6 +560,7 @@ class AutomationScheduler:
                             touched_titles.get(series.title, 0) + len(report.imported_files)
                         )
                         touched_covers.setdefault(series.title, series.cover_url)
+                        touched_series_ids.setdefault(series.title, series.id)
                         if self._on_series_imported is not None:
                             with suppress(Exception):
                                 self._on_series_imported(series.id)
@@ -621,7 +624,12 @@ class AutomationScheduler:
         ):
             for title, count in touched_titles.items():
                 try:
-                    await tg.notify_imported(title, count, cover_url=touched_covers.get(title))
+                    await tg.notify_imported(
+                        title,
+                        count,
+                        cover_url=touched_covers.get(title),
+                        series_id=touched_series_ids.get(title),
+                    )
                 except Exception as exc:
                     logger.exception("Telegram notification failed")
                     errors.append(f"telegram: {exc}")
@@ -871,6 +879,7 @@ class AutomationScheduler:
                                 pick.candidate.title,
                                 pick.score,
                                 cover_url=series.cover_url,
+                                series_id=series.id,
                             )
                 except Exception as exc:
                     logger.exception("Wanted search failed for '%s'", series.title)
@@ -952,4 +961,8 @@ class AutomationScheduler:
         cfg = self._settings
         if not cfg.telegram_enabled or not cfg.telegram_bot_token or not cfg.telegram_chat_id:
             return None
-        return TelegramNotifier(cfg.telegram_bot_token.get_secret_value(), cfg.telegram_chat_id)
+        return TelegramNotifier(
+            cfg.telegram_bot_token.get_secret_value(),
+            cfg.telegram_chat_id,
+            base_url=cfg.grimoirr_external_url,
+        )

@@ -809,9 +809,10 @@ dialog.confirm-modal {
   color: var(--text);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  max-width: 420px;
+  max-width: 460px;
   width: calc(100% - 2rem);
-  padding: var(--space-5);
+  padding: 0;
+  overflow: hidden;
   box-shadow: var(--shadow-lg);
 }
 dialog.confirm-modal::backdrop,
@@ -998,17 +999,13 @@ input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
 .add-result-config .form-actions { justify-content: flex-end; }
 .discover-row strong { overflow-wrap: anywhere; min-width: 0; }
 
-.confirm-modal-body h3 {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-md);
-  color: var(--text-strong);
-}
-.confirm-modal-body p {
-  margin: 0 0 var(--space-4);
+#confirm-modal-message {
+  margin: 0;
   font-size: var(--text-base);
   line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
-.confirm-modal-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .confirm-modal .btn.danger {
   border-color: var(--bad-border);
   background: var(--bad-soft);
