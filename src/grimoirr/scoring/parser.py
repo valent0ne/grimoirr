@@ -41,6 +41,15 @@ _FORMAT_PDF_RE = re.compile(r"(?:\.pdf\b|\bpdf\b)", re.IGNORECASE)
 _DIGITAL_RE = re.compile(r"\b(digital|digital-hd|retail|official)\b", re.IGNORECASE)
 _PAREN_YEAR_RE = re.compile(r"\(((?:19|20)\d{2})\)")
 _YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
+def _lang_pattern(words: str, codes: str) -> re.Pattern[str]:
+    """Build a language detector matching full words, bracketed tags, or uppercase dash codes."""
+    return re.compile(
+        rf"\b(?:{words})\b|(?<=[\[\(])(?:{codes})(?=[\]\)])"
+        rf"|(?<=\s[-–]\s)(?-i:(?:{codes.upper()}))(?=\s*$|[\s\[\(\.])",
+        re.IGNORECASE,
+    )
+
+
 _LANGUAGE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "fr",
@@ -48,60 +57,18 @@ _LANGUAGE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\b(?:french|int[eé]grale|vff|vostfr|tome\s*\d+)\b"
             r"|(?<![A-Za-z0-9])t0\d{1,2}(?![A-Za-z0-9])"
             r"|(?<=[\[\(])fr(?=[\]\)])"
-            r"|(?<=\s[-–]\s)(?:fr|vf)(?=\s|[\[\(\.\-]|$)"
+            r"|(?<=\s[-–]\s)(?-i:FR|VF)(?=\s*$|[\s\[\(\.])"
             r"|paprika\+",
             re.IGNORECASE,
         ),
     ),
-    (
-        "es",
-        re.compile(
-            r"\b(?:spanish|esp|espa[ñn]ol)\b|(?<=[\[\(])es(?=[\]\)])|(?<=\s[-–]\s)es(?=\s|[\[\(\.\-]|$)",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "de",
-        re.compile(
-            r"\b(?:german|deu|deutsch)\b|(?<=[\[\(])de(?=[\]\)])|(?<=\s[-–]\s)de(?=\s|[\[\(\.\-]|$)",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "it",
-        re.compile(
-            r"\b(?:italian|ita|italiano)\b|(?<=[\[\(])it(?=[\]\)])|(?<=\s[-–]\s)it(?=\s|[\[\(\.\-]|$)",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "pt",
-        re.compile(
-            r"\b(?:portuguese|por)\b|(?<=[\[\(])pt(?=[\]\)])|(?<=\s[-–]\s)pt(?=\s|[\[\(\.\-]|$)",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "ru",
-        re.compile(
-            r"\b(?:russian|rus)\b|(?<=[\[\(])ru(?=[\]\)])|(?<=\s[-–]\s)ru(?=\s|[\[\(\.\-]|$)",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "pl",
-        re.compile(
-            r"\b(?:polish|pol)\b|(?<=[\[\(])pl(?=[\]\)])|(?<=\s[-–]\s)pl(?=\s|[\[\(\.\-]|$)",
-            re.IGNORECASE,
-        ),
-    ),
-    (
-        "ja",
-        re.compile(
-            r"\b(?:raw|jpn|japanese)\b|(?<=[\[\(])(?:jp|ja)(?=[\]\)])|(?<=\s[-–]\s)(?:jp|ja)(?=\s|[\[\(\.\-]|$)",
-            re.IGNORECASE,
-        ),
-    ),
+    ("es", _lang_pattern(r"spanish|esp|espa[ñn]ol", r"es")),
+    ("de", _lang_pattern(r"german|deu|deutsch", r"de")),
+    ("it", _lang_pattern(r"italian|ita|italiano", r"it")),
+    ("pt", _lang_pattern(r"portuguese|por", r"pt")),
+    ("ru", _lang_pattern(r"russian|rus", r"ru")),
+    ("pl", _lang_pattern(r"polish|pol", r"pl")),
+    ("ja", _lang_pattern(r"raw|jpn|japanese", r"jp|ja")),
 )
 _NON_COMIC_MEDIA_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:"

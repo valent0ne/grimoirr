@@ -154,3 +154,71 @@ def test_telegram_links_and_padded_cover() -> None:
     assert out.height == 900
     r, g, b = out.pixel(0, 0)[:3]
     assert min(r, g, b) > 100
+
+
+def test_telegram_ssrf_guard_and_no_retry_on_auth_error(monkeypatch) -> None:
+    import pytest
+
+    from grimoirr.notifications import telegram as tg_mod
+
+    assert tg_mod._validate_public_http_url("http://127.0.0.1:8790/cover.jpg") is False
+    assert tg_mod._validate_public_http_url("http://192.168.1.10/cover.jpg") is False
+    assert tg_mod._validate_public_http_url("http://169.254.169.254/latest/meta-data/") is False
+    assert tg_mod._validate_public_http_url("https://user:pass@example.com/a.jpg") is False
+
+    # HTTP 401 from sendPhoto must NOT fall back to sendMessage (avoid 3x auth retry)
+    called_paths: list[str] = []
+
+    def auth_err_handler(request: httpx.Request) -> httpx.Response:
+        called_paths.append(request.url.path)
+        return httpx.Response(401, json={"ok": False, "description": "Unauthorized"})
+
+    monkeypatch.setattr(tg_mod, "_is_public_host", lambda _host: False)
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(auth_err_handler)) as http:
+            notifier = TelegramNotifier("SECRET-TOK", "99", client=http)
+            with pytest.raises(RuntimeError, match="Telegram notification failed"):
+                await notifier.send("hi", photo_url="https://cdn.example.com/a.jpg")
+
+    asyncio.run(run())
+    assert len(called_paths) == 1
+    assert called_paths[0].endswith("/sendPhoto")
+
+
+def test_telegram_multipart_cover_upload(monkeypatch) -> None:
+    import pymupdf
+
+    from grimoirr.notifications import telegram as tg_mod
+
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 300), False)
+    pix.clear_with(150)
+    jpeg_bytes = pix.tobytes("jpeg", jpg_quality=85)
+    monkeypatch.setattr(tg_mod, "_is_public_host", lambda _host: True)
+
+    seen: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, str(request.url)))
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                headers={"content-type": "image/jpeg", "content-length": str(len(jpeg_bytes))},
+                content=jpeg_bytes,
+            )
+        assert b"cover.jpg" in request.content
+        return httpx.Response(200, json={"ok": True})
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            notifier = TelegramNotifier(
+                "tok", "99", base_url="https://grimoirr.example.com", client=http
+            )
+            await notifier.notify_imported(
+                "Akira", 1, cover_url="https://cdn.example.com/akira.jpg", series_id=120
+            )
+
+    asyncio.run(run())
+    assert seen[0][0] == "GET"
+    assert seen[1][0] == "POST"
+    assert seen[1][1].endswith("/sendPhoto")

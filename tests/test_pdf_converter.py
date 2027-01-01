@@ -295,3 +295,22 @@ def test_cleanup_stale_pdf_temps(tmp_path: Path) -> None:
     assert cleanup_stale_pdf_temps(tmp_path, max_age_seconds=0, recursive=True) == 1
     assert not fresh_file.exists()
     assert keep_file.exists()
+
+
+def test_cleanup_stale_pdf_temps_skips_symlinks(tmp_path: Path) -> None:
+    target = tmp_path / "real-target.cbz"
+    target.write_bytes(b"precious")
+    link = tmp_path / ".grimoirr-pdf-evil.cbz.tmp"
+    if os.name == "posix":
+        link.symlink_to(target)
+        assert cleanup_stale_pdf_temps(tmp_path, max_age_seconds=0, recursive=True) == 0
+        assert target.exists()
+        assert link.is_symlink()
+
+
+def test_pdf_converter_output_mode_0644(tmp_path: Path) -> None:
+    src_pdf = _make_sample_pdf(tmp_path / "perm.pdf")
+    dst_cbz = tmp_path / "perm.cbz"
+    PdfToCbzConverter(dpi=100, jpeg_quality=85).convert(src_pdf, dst_cbz)
+    if os.name == "posix":
+        assert stat.S_IMODE(dst_cbz.stat().st_mode) == 0o644

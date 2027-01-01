@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 import socket
+from contextlib import suppress
 from pathlib import Path as StdPath
 from urllib.parse import urlparse
 
@@ -50,6 +51,7 @@ from grimoirr.importer.renamer import (
 )
 from grimoirr.models import (
     ARCHIVE_SUFFIXES,
+    ArchiveFormat,
     BlocklistEntry,
     ImportHistoryEntry,
     MediaType,
@@ -272,14 +274,7 @@ class SystemConfigUpdate(BaseModel):
             return None
         return validate_template(value)
 
-    @field_validator(
-        "prowlarr_url",
-        "sabnzbd_url",
-        "transmission_url",
-        "komga_url",
-        "komga_external_url",
-        "grimoirr_external_url",
-    )
+    @field_validator(*EDITABLE_URL_FIELDS)
     @classmethod
     def _validate_url(cls, value: str | None) -> str | None:
         if value is None:
@@ -603,6 +598,9 @@ async def create_series(request: Request, payload: SeriesCreate) -> SeriesRespon
     return created
 
 
+_FINISHED_PUB_STATUS = "FINISHED"
+
+
 class UnmonitorCompleteResponse(BaseModel):
     unmonitored_count: int
     titles: list[str] = Field(default_factory=list)
@@ -617,11 +615,11 @@ def unmonitor_complete_series(request: Request) -> UnmonitorCompleteResponse:
             continue
         if not s.total_volumes or s.total_volumes < 1:
             continue
-        if s.publication_status and s.publication_status.strip().upper() != "FINISHED":
+        if s.publication_status and s.publication_status.strip().upper() != _FINISHED_PUB_STATUS:
             continue
         owned_nums: set[int] = set()
         for vol in repo.list_owned_volumes(s.id):
-            parsed = _scorer._parser.parse(vol.filename, expected_title=s.title)
+            parsed = _scorer.parser.parse(vol.filename, expected_title=s.title)
             if not parsed.is_single_issue:
                 owned_nums.update(parsed.volumes)
         if all(v in owned_nums for v in range(1, s.total_volumes + 1)):
@@ -866,11 +864,6 @@ async def convert_series_pdfs(
     series_id: int,
     body: ConvertPdfsRequest | None = None,
 ) -> ConvertPdfsResponse:
-    import asyncio
-    import os
-
-    from grimoirr.models import ArchiveFormat
-
     repo = AppContext.repo(request)
     series = repo.get_series(series_id)
     if series is None:
@@ -879,8 +872,7 @@ async def convert_series_pdfs(
             detail=f"Series not found: {series_id}",
         )
     cfg = AppContext.settings(request)
-    root = cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
-    series_dir = (root / series.folder_name).resolve()
+    profile = repo.get_profile(series.profile_id)
     selected_ids = (
         set(body.volume_ids) if body is not None and body.volume_ids is not None else None
     )
@@ -890,6 +882,9 @@ async def convert_series_pdfs(
         converted_files: list[str] = []
         failed: list[str] = []
         with series_locks.for_series(series_id):
+            series_dir = VolumeFileManager.resolve_series_dir(
+                cfg.comics_root, cfg.manga_root, series, must_exist=True
+            )
             volumes = repo.list_owned_volumes(series_id)
             pdfs = [
                 v
@@ -898,7 +893,16 @@ async def convert_series_pdfs(
                 and (selected_ids is None or v.id in selected_ids)
             ]
             for vol in pdfs:
-                src_pdf = (series_dir / vol.filename).resolve()
+                try:
+                    VolumeFileManager.validate_filename(vol.filename)
+                except ValueError as exc:
+                    failed.append(f"{vol.filename}: {exc}")
+                    continue
+                raw_src = series_dir / vol.filename
+                if raw_src.is_symlink():
+                    failed.append(f"{vol.filename}: symlinks are not allowed")
+                    continue
+                src_pdf = raw_src.resolve()
                 try:
                     src_pdf.relative_to(series_dir)
                 except ValueError:
@@ -913,27 +917,41 @@ async def convert_series_pdfs(
                     while (series_dir / f"{src_pdf.stem} ({idx}).cbz").exists():
                         idx += 1
                     dst_cbz = series_dir / f"{src_pdf.stem} ({idx}).cbz"
+                created_cbz = False
                 try:
                     conv = converter.convert(src_pdf, dst_cbz)
+                    created_cbz = True
                     if os.name == "posix" and cfg.puid is not None and cfg.pgid is not None:
-                        try:
+                        with suppress(PermissionError):
                             os.chown(dst_cbz, cfg.puid, cfg.pgid)
-                        except PermissionError:
-                            pass
+                    new_score = vol.score
+                    if profile is not None:
+                        scored = _scorer.score(
+                            ReleaseCandidate(
+                                title=dst_cbz.name,
+                                protocol=ReleaseProtocol.DDL,
+                                size_bytes=conv.size_bytes,
+                            ),
+                            profile,
+                        )
+                        new_score = scored.score
                     new_vol = OwnedVolume(
                         series_id=series_id,
                         volume_label=vol.volume_label,
                         filename=dst_cbz.name,
                         archive_format=ArchiveFormat.CBZ,
                         edition_tier=vol.edition_tier,
-                        score=vol.score,
+                        score=new_score,
                         size_bytes=conv.size_bytes,
                     )
                     repo.add_owned_volume(new_vol)
                     repo.delete_owned_volume(series_id, vol.id)
-                    src_pdf.unlink(missing_ok=True)
+                    VolumeFileManager.unlink_volume(cfg, series, vol)
                     converted_files.append(dst_cbz.name)
                 except Exception as exc:
+                    if created_cbz:
+                        with suppress(OSError):
+                            dst_cbz.unlink(missing_ok=True)
                     failed.append(f"{vol.filename}: {exc}")
             if converted_files:
                 cover_cache.invalidate(cfg, series_id)

@@ -180,12 +180,29 @@ class ArchiveImporter:
                     cbz_planned = f"{Path(cbz_planned).stem}.cbz"
                 cbz_name = self._sanitizer.disambiguate(cbz_planned, parent_hint, seen_dst_names)
                 cbz_file = dest_dir / cbz_name
+                if cbz_file.exists():
+                    idx = 1
+                    stem = Path(cbz_name).stem
+                    while (dest_dir / f"{stem} ({idx}).cbz").exists():
+                        idx += 1
+                    cbz_name = f"{stem} ({idx}).cbz"
+                    cbz_file = dest_dir / cbz_name
+                    seen_dst_names.add(cbz_name.casefold())
+                conv = None
                 try:
                     conv = PdfToCbzConverter().convert(src_file, cbz_file)
-                    if mode == ImportMode.MOVE:
-                        src_file.unlink(missing_ok=True)
+                except Exception:
+                    logger.warning(
+                        "PDF-to-CBZ conversion failed for '%s'; falling back to PDF import.",
+                        src_file.name,
+                        exc_info=True,
+                    )
+                if conv is not None:
                     self._apply_ownership(cbz_file)
-                    effective_score = self._resolve_score(raw_name, conv.size_bytes, score, profile)
+                    cbz_score_name = f"{Path(raw_name).stem}.cbz"
+                    effective_score = self._resolve_score(
+                        cbz_score_name, conv.size_bytes, score, profile
+                    )
                     self._record_import(
                         series_id,
                         cbz_file.name,
@@ -195,14 +212,10 @@ class ArchiveImporter:
                         source_filename=raw_name,
                         expected_title=series.title,
                     )
+                    if mode == ImportMode.MOVE:
+                        src_file.unlink(missing_ok=True)
                     report.imported_files.append(cbz_file.name)
                     continue
-                except Exception:
-                    logger.warning(
-                        "PDF-to-CBZ conversion failed for '%s'; falling back to PDF import.",
-                        src_file.name,
-                        exc_info=True,
-                    )
 
             if src_file.suffix.lower() == ".zip":
                 mapped_suffix = FORMAT_TO_SUFFIX.get(result.archive_format, ".cbz")

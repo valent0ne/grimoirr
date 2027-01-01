@@ -215,6 +215,19 @@ function wireCoverImages(root) {
       }
     }
   });
+  root.querySelectorAll("img.detail-backdrop-img").forEach((img) => {
+    const handleError = () => {
+      const fb = img.dataset.fallbackCover;
+      if (fb && img.src !== fb) {
+        img.dataset.fallbackCover = "";
+        img.src = fb;
+        return;
+      }
+      img.remove();
+    };
+    img.addEventListener("error", handleError);
+    if (img.complete && img.naturalWidth === 0) handleError();
+  });
 }
 
 function getInitials(title) {
@@ -362,7 +375,7 @@ function summarizeJobResult(job, res) {
   return "Done";
 }
 
-function showConfirmModal({ title = "Confirm action", message = "", confirmText = "Confirm", danger = false, checkboxLabel = "" } = {}) {
+function showConfirmModal({ title = "Confirm action", message = "", confirmText = "Confirm", danger = false, checkboxLabel = "", returnFocusEl = null } = {}) {
   const dialog = document.getElementById("confirm-modal");
   if (!dialog || typeof dialog.showModal !== "function") {
     const confirmed = window.confirm(message || title);
@@ -395,7 +408,7 @@ function showConfirmModal({ title = "Confirm action", message = "", confirmText 
   }
 
   return new Promise((resolve) => {
-    const prevFocus = document.activeElement;
+    const prevFocus = returnFocusEl || document.activeElement;
     let settled = false;
     const finish = (value) => {
       if (settled) return;
@@ -444,8 +457,12 @@ function showToast(message, type = "info") {
   const safeType = Object.hasOwn(TOAST_ICONS, type) ? type : "info";
   const duration = safeType === "error" ? 6500 : 4500;
 
-  while (container.children.length >= 4) {
-    container.firstElementChild?.remove();
+  const activeToasts = () =>
+    Array.from(container.children).filter((n) => !n.classList.contains("toast-leaving"));
+  while (activeToasts().length >= 4) {
+    const oldest = activeToasts()[0];
+    if (oldest && typeof oldest._toastCancel === "function") oldest._toastCancel();
+    oldest?.remove();
   }
 
   const el = document.createElement("div");
@@ -479,32 +496,58 @@ function showToast(message, type = "info") {
   let remaining = duration;
   let startedAt = Date.now();
   let timer = null;
+  let hovered = false;
+  let focused = false;
 
   const dismiss = () => {
     if (dismissed) return;
     dismissed = true;
     clearTimeout(timer);
+    timer = null;
     el.classList.add("toast-leaving");
     setTimeout(() => el.remove(), 180);
   };
+  el._toastCancel = () => {
+    dismissed = true;
+    clearTimeout(timer);
+    timer = null;
+  };
+
+  const pauseTimer = () => {
+    if (dismissed) return;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+      remaining = Math.max(0, remaining - (Date.now() - startedAt));
+    }
+    el.classList.add("toast-paused");
+  };
 
   const startTimer = () => {
-    if (dismissed) return;
+    if (dismissed || hovered || focused) return;
+    clearTimeout(timer);
     startedAt = Date.now();
     timer = setTimeout(dismiss, Math.max(0, remaining));
+    el.classList.remove("toast-paused");
   };
 
   el.addEventListener("mouseenter", () => {
-    if (dismissed) return;
-    clearTimeout(timer);
-    remaining -= Date.now() - startedAt;
-    el.classList.add("toast-paused");
+    hovered = true;
+    pauseTimer();
   });
-
   el.addEventListener("mouseleave", () => {
-    if (dismissed) return;
-    el.classList.remove("toast-paused");
+    hovered = false;
     startTimer();
+  });
+  el.addEventListener("focusin", () => {
+    focused = true;
+    pauseTimer();
+  });
+  el.addEventListener("focusout", (e) => {
+    if (!el.contains(e.relatedTarget)) {
+      focused = false;
+      startTimer();
+    }
   });
 
   closeBtn.addEventListener("click", dismiss);
@@ -1040,9 +1083,9 @@ function isPdfFile(f) {
   return Boolean(f && (f.archive_format === "pdf" || /\.pdf$/i.test(f.filename || "")));
 }
 
-function closeDetailMoreMenu({ restoreFocus = false } = {}) {
-  const popover = document.getElementById("detail-more-popover");
-  const trigger = document.querySelector('#detail-more-menu .action-menu-trigger');
+function closeActionMenu(popoverId, triggerSelector, { restoreFocus = false } = {}) {
+  const popover = document.getElementById(popoverId);
+  const trigger = document.querySelector(triggerSelector);
   if (!popover || popover.classList.contains("hidden")) return;
   popover.classList.add("hidden");
   if (trigger) {
@@ -1051,15 +1094,12 @@ function closeDetailMoreMenu({ restoreFocus = false } = {}) {
   }
 }
 
-function closeLibraryMoreMenu({ restoreFocus = false } = {}) {
-  const popover = document.getElementById("library-more-popover");
-  const trigger = document.getElementById("library-more-trigger");
-  if (!popover || popover.classList.contains("hidden")) return;
-  popover.classList.add("hidden");
-  if (trigger) {
-    trigger.setAttribute("aria-expanded", "false");
-    if (restoreFocus && typeof trigger.focus === "function") trigger.focus();
-  }
+function closeDetailMoreMenu(opts = {}) {
+  closeActionMenu("detail-more-popover", "#detail-more-menu .action-menu-trigger", opts);
+}
+
+function closeLibraryMoreMenu(opts = {}) {
+  closeActionMenu("library-more-popover", "#library-more-trigger", opts);
 }
 
 function renderDetailBulkBar(detail) {
@@ -1185,7 +1225,7 @@ function renderSeriesDetail(detail) {
     </div>
     <div class="card detail-header-card">
       <div class="detail-hero-backdrop" aria-hidden="true">
-        <img class="detail-backdrop-img" src="/api/v1/series/${s.id}/cover" alt="" data-fallback-cover="${escapeHtml(safeFallback)}" onerror="this.remove()" />
+        <img class="detail-backdrop-img" src="/api/v1/series/${s.id}/cover" alt="" data-fallback-cover="${escapeHtml(safeFallback)}" />
       </div>
       <div class="detail-hero">
         <div class="cover-box detail-cover" data-initials="${escapeHtml(getInitials(s.title))}">
@@ -1679,29 +1719,6 @@ async function handleSeriesAction(btn) {
     await toggleSeriesMonitoring(id, btn.dataset.status, btn);
     return;
   }
-  if (action === "search-missing") {
-    await withButtonSpinner(btn, async () => {
-      try {
-        const res = await api(`/api/v1/series/${id}/search-missing`, { method: "POST" });
-        const grabbed = res.grabbed || [];
-        const errors = res.errors || [];
-        if (errors.length) {
-          showToast(`Search Missing failed: ${errors.join(" | ")}`, "error");
-        } else if (grabbed.length) {
-          showToast(`Grabbed: ${grabbed.join(", ")}`, "success");
-        } else {
-          showToast("No missing releases grabbed.", "info");
-        }
-        await Promise.all([
-          loadSeries(),
-          openSeriesDetail(id, { updateHash: false, preserveScroll: true }),
-        ]);
-      } catch (err) {
-        showToast(`Search Missing failed: ${err.message}`, "error");
-      }
-    });
-    return;
-  }
   if (action === "edit" && series) {
     openSeriesEditModal(series, btn);
     return;
@@ -2074,6 +2091,38 @@ libraryMoreTrigger?.addEventListener("click", () => {
 });
 libraryMorePopover?.addEventListener("click", (e) => {
   if (e.target.closest(".action-menu-item")) closeLibraryMoreMenu();
+});
+
+// Global delegated keyboard navigation & focusout for .action-menu popovers
+document.addEventListener("keydown", (e) => {
+  const menu = e.target.closest?.(".action-menu");
+  if (!menu) return;
+  const popover = menu.querySelector(".action-menu-popover");
+  if (!popover || popover.classList.contains("hidden")) return;
+  const items = Array.from(popover.querySelectorAll('[role="menuitem"]:not(:disabled)'));
+  if (!items.length) return;
+  const idx = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    items[(idx + 1) % items.length].focus();
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    items[(idx - 1 + items.length) % items.length].focus();
+  } else if (e.key === "Home") {
+    e.preventDefault();
+    items[0].focus();
+  } else if (e.key === "End") {
+    e.preventDefault();
+    items[items.length - 1].focus();
+  }
+});
+document.addEventListener("focusout", (e) => {
+  const menu = e.target.closest?.(".action-menu");
+  if (!menu) return;
+  if (!menu.contains(e.relatedTarget)) {
+    closeDetailMoreMenu();
+    closeLibraryMoreMenu();
+  }
 });
 
 // Global delegated scheduler run buttons (library toolbar + system tab)
@@ -3246,6 +3295,13 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
     return;
   }
   if (action === "convert-pdfs") {
+    const ok = await showConfirmModal({
+      title: "Convert PDFs to CBZ",
+      message: "Convert all PDF files in this series to CBZ and replace the original PDFs on disk?",
+      confirmText: "Convert PDFs",
+      returnFocusEl: spinnerBtn,
+    });
+    if (!ok) return;
     await withButtonSpinner(spinnerBtn, async () => {
       try {
         const res = await api(`/api/v1/series/${id}/convert-pdfs`, { method: "POST" });
@@ -3362,26 +3418,27 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
       message: `Remove "${title}" from Grimoirr tracking?`,
       confirmText: "Remove",
       danger: true,
+      returnFocusEl: spinnerBtn,
       checkboxLabel: folder
         ? `Also permanently delete folder "${folder}" and all files on disk`
         : "Also permanently delete series folder and all files on disk",
     });
     if (!res.confirmed) return;
-    btn.disabled = true;
-    try {
-      await api(`/api/v1/series/${id}?delete_files=${res.checked ? "true" : "false"}`, {
-        method: "DELETE",
-      });
-      showToast(
-        res.checked ? `Removed "${title}" and deleted files on disk.` : `Removed "${title}".`,
-        "success"
-      );
-      closeSeriesDetail();
-      await loadSeries();
-    } catch (err) {
-      showToast(`Remove failed: ${err.message}`, "error");
-      btn.disabled = false;
-    }
+    await withButtonSpinner(spinnerBtn, async () => {
+      try {
+        await api(`/api/v1/series/${id}?delete_files=${res.checked ? "true" : "false"}`, {
+          method: "DELETE",
+        });
+        showToast(
+          res.checked ? `Removed "${title}" and deleted files on disk.` : `Removed "${title}".`,
+          "success"
+        );
+        closeSeriesDetail();
+        await loadSeries();
+      } catch (err) {
+        showToast(`Remove failed: ${err.message}`, "error");
+      }
+    });
     return;
   }
   if (action === "toggle-vol-monitor") {
@@ -3513,6 +3570,13 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
         .map((f) => f.id);
     }
     if (!pdfIds.length) return;
+    const sourceTab = activeDetailFilesTab;
+    const ok = await showConfirmModal({
+      title: "Convert selected PDFs",
+      message: `Convert ${pdfIds.length} selected PDF file(s) to CBZ and replace the original PDFs on disk?`,
+      confirmText: `Convert (${pdfIds.length})`,
+    });
+    if (!ok) return;
     await withButtonSpinner(btn, async () => {
       try {
         let converted = 0;
@@ -3525,8 +3589,8 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
           converted += res.converted || 0;
           if (res.failed?.length) failed.push(...res.failed);
         }
-        if (activeDetailFilesTab === "volumes") selectedVolumeNumbers.clear();
-        else if (activeDetailFilesTab === "singles") selectedSingleIds.clear();
+        if (sourceTab === "volumes") selectedVolumeNumbers.clear();
+        else if (sourceTab === "singles") selectedSingleIds.clear();
         else selectedUnnumberedIds.clear();
         if (converted > 0) {
           showToast(
