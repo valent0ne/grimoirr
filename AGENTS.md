@@ -5,7 +5,7 @@ Project guidelines for AI coding agents working on `grimoirr`.
 ## Documentation & Planning
 
 - Store all specification/design files in `docs/specs/` and implementation plan files in `docs/plans/` (e.g. `docs/specs/YYYY-MM-DD-<topic>-design.md`, `docs/plans/YYYY-MM-DD-<topic>-plan.md`).
-- Keep `README.md` up to date whenever CLI commands, API routes, configuration flags, or deployment steps change.
+- Keep `README.md` up to date whenever CLI commands, configuration flags, or deployment steps change. Do NOT add or maintain a REST API endpoint list in `README.md` (refer to FastAPI's live `/docs` or `/openapi.json` instead).
 - Keep `.gitignore` updated so virtual environments, build artifacts, `.env`, and SQLite state are never committed.
 
 ## Engineering Principles
