@@ -1,7 +1,11 @@
 """Archive validation and import pipeline for Grimoirr."""
 
 from grimoirr.importer.importer import ArchiveImporter, ImportMode, ImportReport
-from grimoirr.importer.pdf_converter import PdfConversionResult, PdfToCbzConverter
+from grimoirr.importer.pdf_converter import (
+    PdfConversionResult,
+    PdfToCbzConverter,
+    cleanup_stale_pdf_temps,
+)
 from grimoirr.importer.renamer import (
     DEFAULT_SINGLE_FORMAT,
     DEFAULT_VOLUME_FORMAT,
@@ -47,5 +51,6 @@ __all__ = [
     "SeriesRenameResponse",
     "TemplateToken",
     "ValidationResult",
+    "cleanup_stale_pdf_temps",
     "validate_template",
 ]
