@@ -30,11 +30,9 @@ Existing comic and manga managers are split between weekly single-issue tools an
 
 | Library | Series Detail |
 | --- | --- |
-| ![Desktop Library](docs/screenshots/desktop-library.png) | ![Desktop Series Detail](docs/screenshots/desktop-series-detail.png) |
-
-| Downloads | Quality Profiles |
-| --- | --- |
-| ![Desktop Downloads](docs/screenshots/desktop-downloads.png) | ![Desktop Quality Profiles](docs/screenshots/desktop-profiles.png) |
+| <img src="docs/screenshots/desktop-library.png" alt="Desktop Library" width="440" /> | <img src="docs/screenshots/desktop-series-detail.png" alt="Desktop Series Detail" width="440" /> |
+| **Downloads** | **Quality Profiles** |
+| <img src="docs/screenshots/desktop-downloads.png" alt="Desktop Downloads" width="440" /> | <img src="docs/screenshots/desktop-profiles.png" alt="Desktop Quality Profiles" width="440" /> |
 
 ### Mobile
 
