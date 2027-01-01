@@ -119,6 +119,7 @@ All settings use the `GRIMOIRR_` environment prefix (`pydantic-settings`). Secre
 | `GRIMOIRR_SCHEDULER_ENABLED` | Enable background automation loops (default `true`) |
 | `GRIMOIRR_IMPORT_POLL_SECONDS` / `GRIMOIRR_IDLE_POLL_SECONDS` / `GRIMOIRR_WATCHDOG_INTERVAL_MINUTES` / `GRIMOIRR_SEARCH_INTERVAL_MINUTES` / `GRIMOIRR_SEARCH_DELAY_SECONDS` | Automation loop intervals, idle backoff (default `3600s`), and search pacing delay |
 | `GRIMOIRR_AUTO_REFRESH_METADATA` / `GRIMOIRR_METADATA_REFRESH_DELAY_SECONDS` | Contextual metadata refresh on add/import (default `true`) and pacing delay (default `2.5s`) |
+| `GRIMOIRR_CONVERT_PDF_TO_CBZ` | Convert imported `.pdf` files to `.cbz` automatically (default `false`) |
 | `GRIMOIRR_REMOVE_COMPLETED_TORRENTS` | Auto-remove completed Transmission torrents after clean copy (default `false`) |
 | `GRIMOIRR_SABNZBD_DOWNLOAD_DIR` / `GRIMOIRR_TRANSMISSION_DOWNLOAD_DIR` | Completed download directories |
 | `GRIMOIRR_SABNZBD_CATEGORY` / `GRIMOIRR_TRANSMISSION_LABELS` | Optional download client filters |

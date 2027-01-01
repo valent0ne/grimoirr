@@ -32,6 +32,7 @@ EDITABLE_STR_FIELDS: tuple[str, ...] = (
 EDITABLE_BOOL_FIELDS: tuple[str, ...] = (
     "sabnzbd_verify_ssl",
     "rename_enabled",
+    "convert_pdf_to_cbz",
     "telegram_enabled",
     "telegram_notify_on_grab",
     "telegram_notify_on_import",
@@ -124,6 +125,7 @@ class GrimoirrSettings(BaseSettings):
 
     # File renaming (Sonarr-style customizable templates)
     rename_enabled: bool = True
+    convert_pdf_to_cbz: bool = False
     rename_volume_format: str = DEFAULT_VOLUME_FORMAT
     rename_single_format: str = DEFAULT_SINGLE_FORMAT
     rename_colon_replacement: str = ColonReplacement.SMART.value

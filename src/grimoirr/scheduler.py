@@ -441,6 +441,7 @@ class AutomationScheduler:
             renamer=renamer,
             puid=cfg.puid,
             pgid=cfg.pgid,
+            convert_pdf_to_cbz=cfg.convert_pdf_to_cbz,
         )
 
         processed_dirty = False
