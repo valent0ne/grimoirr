@@ -90,6 +90,7 @@ from grimoirr.services import (
 )
 from grimoirr.sync.anilist_export import AniListExportResult, AniListExportService
 from grimoirr.sync.anilist_sync import AniListSyncResult, AniListSyncService
+from grimoirr.sync.dedupe import normalize_series_title
 from grimoirr.sync.goodreads_export import GoodreadsExportResult, GoodreadsExportService
 from grimoirr.sync.komga_sync import KomgaSyncService
 
@@ -148,6 +149,7 @@ class SystemConfigResponse(BaseModel):
     transmission_url: str | None = None
     transmission_username: str | None = None
     komga_url: str | None = None
+    komga_external_url: str | None = None
     telegram_chat_id: str | None = None
     goodreads_user_id: str | None = None
     comics_root: str
@@ -178,6 +180,7 @@ class SystemConfigResponse(BaseModel):
             transmission_url=cfg.transmission_url,
             transmission_username=cfg.transmission_username,
             komga_url=cfg.komga_url,
+            komga_external_url=cfg.komga_external_url,
             telegram_chat_id=cfg.telegram_chat_id,
             goodreads_user_id=cfg.goodreads_user_id,
             comics_root=str(cfg.comics_root),
@@ -235,6 +238,7 @@ class SystemConfigUpdate(BaseModel):
     transmission_username: str | None = None
     transmission_password: str | None = None
     komga_url: str | None = None
+    komga_external_url: str | None = None
     komga_api_key: str | None = None
     anilist_token: str | None = None
     comicvine_api_key: str | None = None
@@ -260,7 +264,9 @@ class SystemConfigUpdate(BaseModel):
             return None
         return validate_template(value)
 
-    @field_validator("prowlarr_url", "sabnzbd_url", "transmission_url", "komga_url")
+    @field_validator(
+        "prowlarr_url", "sabnzbd_url", "transmission_url", "komga_url", "komga_external_url"
+    )
     @classmethod
     def _validate_url(cls, value: str | None) -> str | None:
         if value is None:
@@ -1447,6 +1453,64 @@ def scan_all_series(request: Request) -> ScanAllResponse:
         series_scanned=len(series_list),
         files_discovered=discovered,
         files_added=added,
+    )
+
+
+class KomgaLinkResponse(BaseModel):
+    url: str | None = None
+    komga_series_id: str | None = None
+    komga_series_name: str | None = None
+
+
+@router.get("/series/{series_id}/komga-link", response_model=KomgaLinkResponse)
+async def get_series_komga_link(request: Request, series_id: int) -> KomgaLinkResponse:
+    repo = AppContext.repo(request)
+    series = repo.get_series(series_id)
+    if series is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    cfg = AppContext.settings(request)
+    if not cfg.komga_url or not cfg.komga_api_key:
+        return KomgaLinkResponse()
+    media_root = cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
+    client = KomgaClient(cfg.komga_url, cfg.komga_api_key.get_secret_value())
+    try:
+        libs = await client.list_libraries()
+        target_libs = [
+            lib
+            for lib in libs
+            if KomgaClient.matches_library(lib.name, lib.root, series.media_type, media_root)
+        ] or libs
+        all_komga_series = []
+        for lib in target_libs:
+            all_komga_series.extend(await client.list_series(library_id=lib.id))
+    except (httpx.HTTPError, RuntimeError, ValueError):
+        return KomgaLinkResponse()
+
+    candidates_raw = [series.folder_name, series.title]
+    candidates_lower = {c.strip().casefold() for c in candidates_raw if c and c.strip()}
+    candidates_norm = {normalize_series_title(c) for c in candidates_raw if c and c.strip()}
+    candidates_norm.discard("")
+
+    matched = None
+    for ks in all_komga_series:
+        if ks.name.strip().casefold() in candidates_lower:
+            matched = ks
+            break
+    if matched is None and candidates_norm:
+        for ks in all_komga_series:
+            if normalize_series_title(ks.name) in candidates_norm:
+                matched = ks
+                break
+    if matched is None:
+        return KomgaLinkResponse()
+    public_base = (cfg.komga_external_url or cfg.komga_url).rstrip("/")
+    return KomgaLinkResponse(
+        url=f"{public_base}/series/{matched.id}",
+        komga_series_id=matched.id,
+        komga_series_name=matched.name,
     )
 
 

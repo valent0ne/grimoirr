@@ -1,0 +1,206 @@
+"""Offline tests for Prowlarr category filtering, parser noise/French rules, and Komga link."""
+
+import asyncio
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from fastapi.testclient import TestClient
+
+from grimoirr.adapters.komga import KomgaLibrary, KomgaSeries
+from grimoirr.adapters.prowlarr import ProwlarrClient
+from grimoirr.config import GrimoirrSettings
+from grimoirr.db import GrimoirrRepository
+from grimoirr.main import create_app
+from grimoirr.models import (
+    MediaType,
+    QualityProfile,
+    ReleaseCandidate,
+    ReleaseProtocol,
+    SeriesCreate,
+    SeriesStatus,
+)
+from grimoirr.scoring import QualityScorer
+
+
+def test_five_real_world_bad_releases_rejected_for_english_profile() -> None:
+    scorer = QualityScorer()
+    comics_profile = QualityProfile(
+        id="comics-en",
+        name="Comics EN",
+        media_type=MediaType.COMICS,
+        preferred_language="en",
+    )
+    manga_profile = QualityProfile(
+        id="manga-en",
+        name="Manga EN",
+        media_type=MediaType.MANGA,
+        preferred_language="en",
+    )
+
+    bad_comics = [
+        (
+            "Hard Boiled",
+            "Hard_Boiled_1992_INTERNAL_2160P_UHD_BLURAY_X265-WATCHABLE",
+        ),
+        (
+            "Little Bird",
+            "Little.Bird.2023.CAN.NTSC.6xDVD5.DD.2.0-VaLTiEL",
+        ),
+        (
+            "Low",
+            "Low-Budget.Repairs.Update.v1.8.31-RUNE",
+        ),
+        (
+            "Carbon & Silicon",
+            "Carbon/Silicon - The Last Post - 2007, APE(image.cue), lossless",
+        ),
+    ]
+    for title, release in bad_comics:
+        scored = scorer.score(
+            ReleaseCandidate(title=release, protocol=ReleaseProtocol.USENET, size_bytes=50_000_000),
+            comics_profile,
+            expected_title=title,
+        )
+        assert scored.accepted is False, f"Expected rejection for {release}"
+        assert "non-comic media detected" in scored.rejection_reasons
+
+    biomega_fr = scorer.score(
+        ReleaseCandidate(
+            title="Biomega - Deluxe T01 (Nihei) (2023) [Digital-2532] (TONER-PapriKa+) [CBZ]",
+            protocol=ReleaseProtocol.TORRENT,
+            seeders=5,
+            size_bytes=50_000_000,
+        ),
+        manga_profile,
+        expected_title="Biomega",
+    )
+    assert biomega_fr.accepted is False
+    assert biomega_fr.parsed.detected_language == "fr"
+    assert "non-English release" in biomega_fr.rejection_reasons
+
+
+def test_prowlarr_filters_non_book_only_categories() -> None:
+    payload = [
+        {
+            "title": "Hard_Boiled_1992_INTERNAL_2160P_UHD_BLURAY_X265-WATCHABLE",
+            "protocol": "usenet",
+            "indexerId": 1,
+            "guid": "g1",
+            "categories": [{"id": 2045, "name": "Movies/UHD"}],
+        },
+        {
+            "title": "Carbon Silicon - The Last Post",
+            "protocol": "torrent",
+            "indexerId": 2,
+            "guid": "g2",
+            "categories": [{"id": 3010, "name": "Audio/MP3"}],
+        },
+        {
+            "title": "Low-Budget.Repairs-RUNE",
+            "protocol": "usenet",
+            "indexerId": 1,
+            "guid": "g3",
+            "categories": [{"id": 4050, "name": "PC/Games"}],
+        },
+        {
+            "title": "Little.Bird.2023.S01",
+            "protocol": "usenet",
+            "indexerId": 1,
+            "guid": "g4",
+            "categories": [{"id": 5040, "name": "TV/HD"}],
+        },
+        {
+            "title": "Hard Boiled (1990) (Digital)",
+            "protocol": "usenet",
+            "indexerId": 1,
+            "guid": "g5",
+            "categories": [{"id": 7030, "name": "Books/Comics"}],
+        },
+        {
+            "title": "Tokyo Ghost Deluxe Edition",
+            "protocol": "torrent",
+            "indexerId": 3,
+            "guid": "g6",
+            "categories": [{"id": 8000, "name": "Other"}],
+        },
+        {
+            "title": "The Wake (2013)",
+            "protocol": "torrent",
+            "indexerId": 3,
+            "guid": "g7",
+            "categories": [],
+        },
+    ]
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as hc:
+            client = ProwlarrClient("http://prowlarr:9696", "key", client=hc)
+            results = await client.search("test")
+            assert [r.guid for r in results] == ["g5", "g6", "g7"]
+
+    asyncio.run(_run())
+
+
+def test_series_komga_link_and_external_url_config(tmp_path: Path) -> None:
+    cfg = GrimoirrSettings(
+        db_path=tmp_path / "komga.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        komga_url="http://host.docker.internal:25600",
+        komga_api_key="komga-key",
+        scheduler_enabled=False,
+    )
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        repo: GrimoirrRepository = app.state.repo
+        series = repo.create_series(
+            SeriesCreate(
+                title="Tokyo Ghost",
+                media_type=MediaType.COMICS,
+                profile_id="comics-collected-default",
+                status=SeriesStatus.COMPLETE,
+            )
+        )
+
+        # Persist public Komga URL via config API
+        patch_resp = client.patch(
+            "/api/v1/system/config",
+            json={"komga_external_url": "https://komga.v0nebox.duckdns.org/"},
+        )
+        assert patch_resp.status_code == 200
+        assert patch_resp.json()["komga_external_url"] == "https://komga.v0nebox.duckdns.org/"
+
+        with (
+            patch(
+                "grimoirr.api.routes.KomgaClient.list_libraries",
+                new=AsyncMock(
+                    return_value=[
+                        KomgaLibrary(id="lib-comics", name="Comics", root="/data/comics"),
+                        KomgaLibrary(id="lib-manga", name="Manga", root="/data/manga"),
+                    ]
+                ),
+            ),
+            patch(
+                "grimoirr.api.routes.KomgaClient.list_series",
+                new=AsyncMock(
+                    return_value=[
+                        KomgaSeries(
+                            id="0ABC123",
+                            name="Tokyo Ghost",
+                            library_id="lib-comics",
+                            books_count=2,
+                        )
+                    ]
+                ),
+            ),
+        ):
+            r = client.get(f"/api/v1/series/{series.id}/komga-link")
+            assert r.status_code == 200
+            data = r.json()
+            assert data["url"] == "https://komga.v0nebox.duckdns.org/series/0ABC123"
+            assert data["komga_series_id"] == "0ABC123"
+            assert data["komga_series_name"] == "Tokyo Ghost"
