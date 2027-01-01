@@ -204,3 +204,92 @@ def test_series_komga_link_and_external_url_config(tmp_path: Path) -> None:
             assert data["url"] == "https://komga.v0nebox.duckdns.org/series/0ABC123"
             assert data["komga_series_id"] == "0ABC123"
             assert data["komga_series_name"] == "Tokyo Ghost"
+
+
+def test_brrip_xvid_ac3_rejected_as_non_comic() -> None:
+    scorer = QualityScorer()
+    profile = QualityProfile(
+        id="comics-en",
+        name="Comics EN",
+        media_type=MediaType.COMICS,
+        preferred_language="en",
+    )
+    scored = scorer.score(
+        ReleaseCandidate(
+            title="Hard.Boiled.Sweets.2012.BRRip.XviD.AC3.5.1-eXceSs",
+            protocol=ReleaseProtocol.USENET,
+            size_bytes=700_000_000,
+        ),
+        profile,
+        expected_title="Hard Boiled",
+    )
+    assert scored.accepted is False
+    assert "non-comic media detected" in scored.rejection_reasons
+
+
+def test_create_series_auto_refreshes_when_search_result_lacks_rich_metadata(
+    tmp_path: Path,
+) -> None:
+    cfg = GrimoirrSettings(
+        db_path=tmp_path / "enrich.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        comicvine_api_key="cv-key",
+        auto_refresh_metadata=True,
+        scheduler_enabled=False,
+    )
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        mock_refresh = AsyncMock()
+        with patch("grimoirr.api.routes.metadata_service.refresh_once", new=mock_refresh):
+            mock_refresh.side_effect = lambda repo, _cfg, created, **_kw: (
+                created.model_copy(
+                    update={
+                        "authors": "Sean Gordon Murphy",
+                        "synopsis": "Gotham gets a white knight.",
+                        "genres": "Superhero, Crime",
+                    }
+                ),
+                False,
+            )
+            resp = client.post(
+                "/api/v1/series",
+                json={
+                    "title": "Batman: White Knight",
+                    "media_type": "comics",
+                    "profile_id": "comics-collected-default",
+                    "external_provider": "comicvine",
+                    "external_id": "104775",
+                    "publisher": "DC Comics",
+                    "status": "wanted",
+                },
+            )
+            assert resp.status_code == 201
+            assert mock_refresh.await_count == 1
+            data = resp.json()
+            assert data["authors"] == "Sean Gordon Murphy"
+            assert data["genres"] == "Superhero, Crime"
+
+
+def test_modal_close_buttons_are_icon_only(tmp_path: Path) -> None:
+    cfg = GrimoirrSettings(
+        db_path=tmp_path / "ui.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(cfg)) as client:
+        html = client.get("/").text
+        for btn_id in (
+            "close-discover-btn",
+            "search-modal-close",
+            "settings-modal-close",
+            "profile-modal-close",
+            "series-edit-modal-close",
+            "naming-modal-close",
+            "rename-preview-close",
+            "tracker-sync-modal-close",
+        ):
+            assert f'id="{btn_id}"' in html
+        assert ">Close<" not in html
+

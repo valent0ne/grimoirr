@@ -1230,7 +1230,7 @@ def test_contextual_and_bulk_metadata_refresh_and_brand_link(
         assert data["cover_url"] == "https://cdn.example.com/cover.jpg"
         assert calls == ["anilist:Auto Meta Manga"]
 
-        # Adding with existing external_id skips provider lookup
+        # Adding with complete metadata skips provider lookup
         calls.clear()
         linked = client.post(
             "/api/v1/series",
@@ -1240,6 +1240,9 @@ def test_contextual_and_bulk_metadata_refresh_and_brand_link(
                 "profile_id": DEFAULT_MANGA_PROFILE_ID,
                 "external_provider": "anilist",
                 "external_id": "101",
+                "synopsis": "Existing synopsis",
+                "authors": "Existing Author",
+                "genres": "Action",
             },
         )
         assert linked.status_code == 201
