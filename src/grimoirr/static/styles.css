@@ -1031,7 +1031,8 @@ input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
 }
 .search-input-wrap {
   position: relative;
-  flex: 1 1 240px;
+  flex: 1 1 auto;
+  min-width: 200px;
   display: flex;
   align-items: center;
 }
@@ -1888,6 +1889,7 @@ td.vol-files-cell { min-width: 240px; }
   .library-search-group .search-input-wrap,
   .library-search-group select {
     flex: none;
+    min-width: 0;
     width: 100%;
     min-height: 40px;
   }
