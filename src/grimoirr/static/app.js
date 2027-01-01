@@ -219,6 +219,33 @@ async function api(path, opts = {}) {
   return resp.status === 204 ? null : resp.json();
 }
 
+function isSafeHttpUrl(raw) {
+  try {
+    const parsed = new URL(String(raw ?? ""));
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function storageGet(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+let komgaLinkAbortController = null;
+
 function escapeHtml(text) {
   return String(text ?? "")
     .replace(/&/g, "&amp;")
@@ -1112,14 +1139,20 @@ function renderSeriesDetail(detail) {
   renderDetailBulkBar(detail);
   wireCoverImages(container);
   const slot = container.querySelector("#detail-komga-link-slot");
+  if (komgaLinkAbortController) {
+    komgaLinkAbortController.abort();
+    komgaLinkAbortController = null;
+  }
   if (slot) {
     const requestedId = s.id;
-    api(`/api/v1/series/${requestedId}/komga-link`)
+    const controller = new AbortController();
+    komgaLinkAbortController = controller;
+    api(`/api/v1/series/${requestedId}/komga-link`, { signal: controller.signal })
       .then((res) => {
+        if (controller.signal.aborted || !slot.isConnected) return;
         if (!currentDetailData || currentDetailData.series?.id !== requestedId) return;
-        const target = document.getElementById("detail-komga-link-slot");
-        if (target && res?.url) {
-          target.innerHTML = `<a class="badge badge-link" href="${escapeHtml(res.url)}" target="_blank" rel="noopener noreferrer" title="Open in Komga" aria-label="Open in Komga"><span>Komga</span>${ICONS.external}</a>`;
+        if (res?.url && isSafeHttpUrl(res.url)) {
+          slot.innerHTML = `<a class="badge badge-link" href="${escapeHtml(res.url)}" target="_blank" rel="noopener noreferrer" title="Open in Komga" aria-label="Open in Komga"><span>Komga</span>${ICONS.external}</a>`;
         }
       })
       .catch(() => {});
@@ -2401,26 +2434,45 @@ document.getElementById("scan-all-btn").addEventListener("click", async (e) => {
 // Tracker Sync & Export Modal (AniList import/export + Goodreads deduped CSV export)
 const toggleAniBtn = document.getElementById("toggle-anilist-btn");
 const trackerModal = document.getElementById("tracker-sync-modal");
+const trackerErrorEl = document.getElementById("tracker-modal-error");
 const anilistImportForm = document.getElementById("anilist-import-form");
 const anilistExportForm = document.getElementById("anilist-export-form");
 const goodreadsExportForm = document.getElementById("goodreads-export-form");
 const anilistExportResultsEl = document.getElementById("anilist-export-results");
 const goodreadsExportResultsEl = document.getElementById("goodreads-export-results");
 const goodreadsDownloadBtn = document.getElementById("goodreads-download-csv-btn");
+const GOODREADS_CSV_MAX_BYTES = 5 * 1024 * 1024;
 let lastGoodreadsCsv = "";
 let trackerPrevFocus = null;
+let aniListExportInFlight = false;
 
-const savedAniId = localStorage.getItem("grimoirr_anilist_user_id");
-if (savedAniId) {
-  document.getElementById("anilist-user-id").value = savedAniId;
-  document.getElementById("anilist-export-user-id").value = savedAniId;
+function showTrackerError(msg) {
+  if (!trackerErrorEl) return;
+  if (!msg) {
+    trackerErrorEl.textContent = "";
+    trackerErrorEl.classList.add("hidden");
+    return;
+  }
+  trackerErrorEl.textContent = msg;
+  trackerErrorEl.classList.remove("hidden");
 }
-const savedGrId = localStorage.getItem("grimoirr_goodreads_user_id");
+
+function syncAniListIdInputs(val) {
+  const imp = document.getElementById("anilist-user-id");
+  const exp = document.getElementById("anilist-export-user-id");
+  if (imp && imp.value !== val) imp.value = val;
+  if (exp && exp.value !== val) exp.value = val;
+}
+
+const savedAniId = storageGet("grimoirr_anilist_user_id");
+if (savedAniId) syncAniListIdInputs(savedAniId);
+const savedGrId = storageGet("grimoirr_goodreads_user_id");
 if (savedGrId) {
   document.getElementById("goodreads-export-user-id").value = savedGrId;
 }
 
 function setTrackerMode(mode) {
+  showTrackerError("");
   trackerModal?.querySelectorAll("[data-tracker-mode]").forEach((btn) => {
     const active = btn.dataset.trackerMode === mode;
     btn.classList.toggle("active", active);
@@ -2432,6 +2484,9 @@ function setTrackerMode(mode) {
 }
 
 function closeTrackerModal() {
+  showTrackerError("");
+  const rssKeyInput = document.getElementById("goodreads-export-rss-key");
+  if (rssKeyInput) rssKeyInput.value = "";
   if (trackerModal && trackerModal.open) trackerModal.close();
   if (trackerPrevFocus && typeof trackerPrevFocus.focus === "function" && trackerPrevFocus.isConnected) {
     trackerPrevFocus.focus();
@@ -2446,6 +2501,8 @@ async function openTrackerModal(mode = "import-anilist") {
   if (!trackerModal.open && typeof trackerModal.showModal === "function") {
     trackerModal.showModal();
   }
+  const activeTab = trackerModal.querySelector(`[data-tracker-mode="${mode}"]`);
+  if (activeTab && typeof activeTab.focus === "function") activeTab.focus();
   try {
     const cfg = await api("/api/v1/system/config");
     const grInput = document.getElementById("goodreads-export-user-id");
@@ -2482,7 +2539,7 @@ function triggerCsvDownload(csvText, filename) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 toggleAniBtn.addEventListener("click", () => openTrackerModal("import-anilist"));
@@ -2492,6 +2549,10 @@ document.getElementById("profile-modal-close")?.addEventListener("click", closeP
 document.getElementById("series-edit-modal-close")?.addEventListener("click", closeSeriesEditModal);
 document.getElementById("naming-modal-close")?.addEventListener("click", closeNamingModal);
 document.getElementById("rename-preview-close")?.addEventListener("click", closeRenamePreviewModal);
+trackerModal?.addEventListener("cancel", (ev) => {
+  ev.preventDefault();
+  closeTrackerModal();
+});
 trackerModal?.addEventListener("click", (ev) => {
   if (ev.target === trackerModal) closeTrackerModal();
 });
@@ -2501,15 +2562,17 @@ trackerModal?.querySelectorAll("[data-tracker-mode]").forEach((btn) => {
 
 anilistImportForm.addEventListener("submit", async (e) => {
   e.preventDefault();
+  showTrackerError("");
   const rawId = document.getElementById("anilist-user-id").value.trim();
   const body = {};
   if (rawId) {
     const userId = Number(rawId);
     if (!Number.isInteger(userId) || userId <= 0) {
-      showToast("AniList user ID must be a positive integer.", "error");
+      showTrackerError("AniList user ID must be a positive integer.");
       return;
     }
-    localStorage.setItem("grimoirr_anilist_user_id", String(userId));
+    storageSet("grimoirr_anilist_user_id", String(userId));
+    syncAniListIdInputs(String(userId));
     body.user_id = userId;
   }
   const btn = document.getElementById("anilist-submit-btn");
@@ -2523,25 +2586,33 @@ anilistImportForm.addEventListener("submit", async (e) => {
       closeTrackerModal();
       await loadSeries();
     } catch (err) {
-      showToast(`AniList sync failed: ${err.message}`, "error");
+      showTrackerError(`AniList sync failed: ${err.message}`);
     }
   });
 });
 
 async function runAniListExport(dryRun, triggerBtn) {
+  if (aniListExportInFlight) return;
+  showTrackerError("");
   const rawId = document.getElementById("anilist-export-user-id").value.trim();
   const statusVal = document.getElementById("anilist-export-status").value;
   const body = { dry_run: dryRun };
   if (rawId) {
     const userId = Number(rawId);
     if (!Number.isInteger(userId) || userId <= 0) {
-      showToast("AniList user ID must be a positive integer.", "error");
+      showTrackerError("AniList user ID must be a positive integer.");
       return;
     }
-    localStorage.setItem("grimoirr_anilist_user_id", String(userId));
+    storageSet("grimoirr_anilist_user_id", String(userId));
+    syncAniListIdInputs(String(userId));
     body.user_id = userId;
   }
   if (statusVal) body.status_filter = statusVal;
+  const previewBtn = document.getElementById("anilist-export-preview-btn");
+  const submitBtn = document.getElementById("anilist-export-submit-btn");
+  aniListExportInFlight = true;
+  if (previewBtn) previewBtn.disabled = true;
+  if (submitBtn) submitBtn.disabled = true;
   await withButtonSpinner(triggerBtn, async () => {
     try {
       const res = await api("/api/v1/export/anilist", {
@@ -2549,8 +2620,9 @@ async function runAniListExport(dryRun, triggerBtn) {
         body: JSON.stringify(body),
       });
       const label = dryRun ? "Preview (no changes written)" : "Export complete";
+      const verb = dryRun ? "to add" : "added";
       anilistExportResultsEl.innerHTML = renderTrackerResultHtml({
-        heading: `${label}: ${res.added.length} to add, ${res.skipped_existing.length} skipped`,
+        heading: `${label}: ${res.added.length} ${verb}, ${res.skipped_existing.length} skipped`,
         added: res.added,
         skipped: res.skipped_existing,
         extra: [
@@ -2559,14 +2631,14 @@ async function runAniListExport(dryRun, triggerBtn) {
         ],
       });
       anilistExportResultsEl.classList.remove("hidden");
-      showToast(
-        dryRun
-          ? `AniList preview: ${res.added.length} would be added, ${res.skipped_existing.length} skipped.`
-          : `AniList export: ${res.added.length} added to PLANNING, ${res.skipped_existing.length} skipped.`,
-        "success"
-      );
     } catch (err) {
-      showToast(`AniList export failed: ${err.message}`, "error");
+      anilistExportResultsEl.innerHTML = "";
+      anilistExportResultsEl.classList.add("hidden");
+      showTrackerError(`AniList export failed: ${err.message}`);
+    } finally {
+      aniListExportInFlight = false;
+      if (previewBtn) previewBtn.disabled = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 }
@@ -2586,6 +2658,7 @@ goodreadsDownloadBtn?.addEventListener("click", () => {
 
 goodreadsExportForm?.addEventListener("submit", async (e) => {
   e.preventDefault();
+  showTrackerError("");
   const userId = document.getElementById("goodreads-export-user-id").value.trim();
   const rssKey = document.getElementById("goodreads-export-rss-key").value.trim();
   const statusVal = document.getElementById("goodreads-export-status").value;
@@ -2594,10 +2667,15 @@ goodreadsExportForm?.addEventListener("submit", async (e) => {
   if (document.getElementById("gr-type-comics")?.checked) mediaTypes.push("comics");
   if (document.getElementById("gr-type-manga")?.checked) mediaTypes.push("manga");
   if (!mediaTypes.length) {
-    showToast("Select at least one media type to export.", "error");
+    showTrackerError("Select at least one media type to export.");
     return;
   }
-  if (userId) localStorage.setItem("grimoirr_goodreads_user_id", userId);
+  const file = csvFileInput?.files?.[0];
+  if (file && file.size > GOODREADS_CSV_MAX_BYTES) {
+    showTrackerError("Goodreads CSV file exceeds 5 MB limit.");
+    return;
+  }
+  if (userId) storageSet("grimoirr_goodreads_user_id", userId);
   const body = { media_types: mediaTypes };
   if (userId) body.user_id = userId;
   if (rssKey) body.rss_key = rssKey;
@@ -2606,7 +2684,6 @@ goodreadsExportForm?.addEventListener("submit", async (e) => {
   const btn = document.getElementById("goodreads-export-submit-btn");
   await withButtonSpinner(btn, async () => {
     try {
-      const file = csvFileInput?.files?.[0];
       if (file) {
         body.existing_csv = await file.text();
       }
@@ -2616,9 +2693,10 @@ goodreadsExportForm?.addEventListener("submit", async (e) => {
       });
       lastGoodreadsCsv = res.csv_content || "";
       goodreadsDownloadBtn?.classList.toggle("hidden", !lastGoodreadsCsv);
-      const importLink = res.import_url
-        ? `<p class="settings-hint"><a href="${escapeHtml(res.import_url)}" target="_blank" rel="noopener noreferrer">Open Goodreads CSV Import &rarr;</a></p>`
-        : "";
+      const importLink =
+        res.import_url && isSafeHttpUrl(res.import_url)
+          ? `<p class="settings-hint"><a href="${escapeHtml(res.import_url)}" target="_blank" rel="noopener noreferrer">Open Goodreads CSV Import &rarr;</a></p>`
+          : "";
       goodreadsExportResultsEl.innerHTML =
         renderTrackerResultHtml({
           heading: `Checked ${res.goodreads_library_count} Goodreads books: ${res.exported.length} new, ${res.skipped_existing.length} skipped`,
@@ -2628,12 +2706,13 @@ goodreadsExportForm?.addEventListener("submit", async (e) => {
       goodreadsExportResultsEl.classList.remove("hidden");
       if (lastGoodreadsCsv) {
         triggerCsvDownload(lastGoodreadsCsv, "grimoirr-goodreads-tbr.csv");
-        showToast(`Goodreads CSV ready: ${res.exported.length} to export, ${res.skipped_existing.length} skipped.`, "success");
-      } else {
-        showToast(`Nothing new to export (${res.skipped_existing.length} already on Goodreads).`, "success");
       }
     } catch (err) {
-      showToast(`Goodreads export failed: ${err.message}`, "error");
+      lastGoodreadsCsv = "";
+      goodreadsDownloadBtn?.classList.add("hidden");
+      goodreadsExportResultsEl.innerHTML = "";
+      goodreadsExportResultsEl.classList.add("hidden");
+      showTrackerError(`Goodreads export failed: ${err.message}`);
     }
   });
 });

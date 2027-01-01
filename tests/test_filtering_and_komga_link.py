@@ -419,5 +419,39 @@ def test_prowlarr_search_passes_category_params() -> None:
     assert seen_params == [["7030"], ["7030", "7000"]]
 
 
+def test_audit_regressions_prowlarr_parser_titlematcher_komga() -> None:
+    from grimoirr.adapters.prowlarr import _is_non_book_only_categories
+    from grimoirr.scoring.engine import title_matches_expected
+
+    # Custom tracker category >=100000 must not bypass Movie/TV exclusion
+    assert _is_non_book_only_categories([2000, 100001]) is True
+    assert _is_non_book_only_categories([5000, 100005]) is True
+    assert _is_non_book_only_categories([7030, 100001]) is False
+    assert _is_non_book_only_categories([2045, 7030]) is False
+
+    # Single-word publisher prefix must not strip bare space before unrelated series
+    assert title_matches_expected("Marvel Zombies v01.cbz", "Zombies") is False
+    assert title_matches_expected("Image Comics: Saga v01.cbz", "Saga") is True
+    assert title_matches_expected("Vertigo - The Wake Deluxe.cbz", "The Wake") is True
+
+    # Parser must not falsely reject REPACK, VF/NM grade, or Rune series name
+    scorer = QualityScorer()
+    profile = QualityProfile(
+        id="en", name="EN", media_type=MediaType.COMICS, preferred_language="en"
+    )
+    for title, release in (
+        ("Rune Factory", "Rune Factory v01 (2024) (Digital).cbz"),
+        ("Berserk", "Berserk v01 (REPACK) (2024) (Digital).cbz"),
+        ("Batman", "Batman (VF/NM) Deluxe (2020) (Digital).cbz"),
+    ):
+        res = scorer.score(
+            ReleaseCandidate(title=release, protocol=ReleaseProtocol.USENET, size_bytes=50_000_000),
+            profile,
+            expected_title=title,
+        )
+        assert res.accepted is True, f"Expected accept for {release}, got {res.rejection_reasons}"
+
+
+
 
 

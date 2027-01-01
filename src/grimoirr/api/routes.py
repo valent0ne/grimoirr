@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from grimoirr import __version__
 from grimoirr.adapters.anilist import AniListClient
 from grimoirr.adapters.comicvine import ComicVineClient
-from grimoirr.adapters.goodreads import GoodreadsClient
+from grimoirr.adapters.goodreads import GoodreadsClient, validate_goodreads_user_id
 from grimoirr.adapters.komga import KomgaClient
 from grimoirr.adapters.prowlarr import ProwlarrClient
 from grimoirr.adapters.sabnzbd import SabnzbdClient
@@ -90,7 +90,6 @@ from grimoirr.services import (
 )
 from grimoirr.sync.anilist_export import AniListExportResult, AniListExportService
 from grimoirr.sync.anilist_sync import AniListSyncResult, AniListSyncService
-from grimoirr.sync.dedupe import normalize_series_title
 from grimoirr.sync.goodreads_export import GoodreadsExportResult, GoodreadsExportService
 from grimoirr.sync.komga_sync import KomgaSyncService
 
@@ -257,6 +256,16 @@ class SystemConfigUpdate(BaseModel):
     rename_single_format: str | None = Field(default=None, max_length=MAX_TEMPLATE_LENGTH)
     rename_colon_replacement: ColonReplacement | None = None
 
+    @field_validator("goodreads_user_id")
+    @classmethod
+    def _validate_goodreads_user_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        return validate_goodreads_user_id(cleaned)
+
     @field_validator("rename_volume_format", "rename_single_format")
     @classmethod
     def _validate_rename_format(cls, value: str | None) -> str | None:
@@ -405,11 +414,21 @@ class AniListExportRequest(BaseModel):
 
 
 class GoodreadsExportRequest(BaseModel):
-    user_id: str | None = Field(default=None, max_length=64)
+    user_id: str | None = Field(default=None, max_length=80)
     rss_key: str | None = Field(default=None, max_length=256)
-    existing_csv: str | None = Field(default=None, max_length=20_000_000)
+    existing_csv: str | None = Field(default=None, max_length=5_000_000)
     media_types: list[MediaType] = Field(default_factory=lambda: [MediaType.COMICS])
     status_filter: SeriesStatus | None = None
+
+    @field_validator("user_id")
+    @classmethod
+    def _validate_user_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        return validate_goodreads_user_id(cleaned)
 
 
 class ScanResponse(BaseModel):
@@ -570,12 +589,17 @@ async def create_series(request: Request, payload: SeriesCreate) -> SeriesRespon
             detail="A series with that folder already exists for this media type.",
         ) from None
     cfg = AppContext.settings(request)
-    needs_enrichment = (
-        not created.external_provider
-        or not created.synopsis
-        or not created.authors
-        or not created.genres
-    )
+    if created.media_type == MediaType.COMICS:
+        needs_enrichment = (
+            not created.external_provider or not created.synopsis or not created.publisher
+        )
+    else:
+        needs_enrichment = (
+            not created.external_provider
+            or not created.synopsis
+            or not created.authors
+            or not created.genres
+        )
     if cfg.auto_refresh_metadata and needs_enrichment:
         updated, rate_limited = await metadata_service.refresh_once(
             repo, cfg, created, retry_on_rate_limit=False
@@ -807,48 +831,59 @@ async def grab_release(request: Request, series_id: int, payload: GrabRequest) -
     return {"status": "grabbed"}
 
 
-@router.post("/sync/anilist", response_model=AniListSyncResult)
-async def sync_anilist(request: Request, payload: AniListSyncRequest) -> AniListSyncResult:
-    cfg = AppContext.settings(request)
+def _require_anilist_client(cfg: GrimoirrSettings) -> AniListClient:
     if not cfg.anilist_token:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AniList token is not configured.",
         )
-    client = AniListClient(access_token=cfg.anilist_token.get_secret_value())
+    return AniListClient(access_token=cfg.anilist_token.get_secret_value())
+
+
+def _raise_anilist_http_error(exc: Exception, action: str) -> None:
+    if isinstance(exc, MetadataRateLimitError):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": str(max(1, int(exc.retry_after)))},
+        ) from None
+    if isinstance(exc, httpx.TimeoutException):
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=f"AniList {action} timed out.",
+        ) from None
+    if isinstance(exc, httpx.HTTPStatusError):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"AniList {action} failed (HTTP {exc.response.status_code}).",
+        ) from None
+    if isinstance(exc, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail=f"AniList {action} failed.",
+    ) from None
+
+
+@router.post("/sync/anilist", response_model=AniListSyncResult)
+async def sync_anilist(request: Request, payload: AniListSyncRequest) -> AniListSyncResult:
+    client = _require_anilist_client(AppContext.settings(request))
     service = AniListSyncService(AppContext.repo(request), client)
     try:
         user_id = (
             payload.user_id if payload.user_id is not None else await client.get_viewer_id()
         )
         return await service.sync_user(user_id=user_id)
-    except MetadataRateLimitError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=str(exc),
-            headers={"Retry-After": str(int(exc.retry_after))},
-        ) from None
-    except httpx.TimeoutException:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="AniList sync timed out.",
-        ) from None
-    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"AniList sync failed: {exc}",
-        ) from None
+    except (MetadataRateLimitError, httpx.HTTPError, RuntimeError, ValueError) as exc:
+        _raise_anilist_http_error(exc, "sync")
 
 
 @router.post("/export/anilist", response_model=AniListExportResult)
 async def export_anilist(request: Request, payload: AniListExportRequest) -> AniListExportResult:
-    cfg = AppContext.settings(request)
-    if not cfg.anilist_token:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AniList token is not configured.",
-        )
-    client = AniListClient(access_token=cfg.anilist_token.get_secret_value())
+    client = _require_anilist_client(AppContext.settings(request))
     service = AniListExportService(AppContext.repo(request), client)
     try:
         return await service.export_tbr(
@@ -856,22 +891,8 @@ async def export_anilist(request: Request, payload: AniListExportRequest) -> Ani
             status_filter=payload.status_filter,
             dry_run=payload.dry_run,
         )
-    except MetadataRateLimitError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=str(exc),
-            headers={"Retry-After": str(int(exc.retry_after))},
-        ) from None
-    except httpx.TimeoutException:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="AniList export timed out.",
-        ) from None
-    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"AniList export failed: {exc}",
-        ) from None
+    except (MetadataRateLimitError, httpx.HTTPError, RuntimeError, ValueError) as exc:
+        _raise_anilist_http_error(exc, "export")
 
 
 @router.post("/export/goodreads", response_model=GoodreadsExportResult)
@@ -879,7 +900,16 @@ async def export_goodreads(
     request: Request, payload: GoodreadsExportRequest
 ) -> GoodreadsExportResult:
     cfg = AppContext.settings(request)
-    user_id = (payload.user_id or cfg.goodreads_user_id or "").strip() or None
+    raw_user_id = (payload.user_id or cfg.goodreads_user_id or "").strip() or None
+    user_id = None
+    if raw_user_id:
+        try:
+            user_id = validate_goodreads_user_id(raw_user_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from None
     rss_key = (
         payload.rss_key.strip()
         if payload.rss_key and payload.rss_key.strip()
@@ -914,10 +944,20 @@ async def export_goodreads(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="Goodreads RSS fetch timed out.",
         ) from None
-    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from None
+    except RuntimeError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Goodreads export failed: {exc}",
+            detail=str(exc),
+        ) from None
+    except httpx.HTTPError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to reach Goodreads RSS feed.",
         ) from None
 
 
@@ -1480,40 +1520,22 @@ async def get_series_komga_link(request: Request, series_id: int) -> KomgaLinkRe
     media_root = cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
     client = KomgaClient(cfg.komga_url, cfg.komga_api_key.get_secret_value())
     try:
-        libs = await client.list_libraries()
-        target_libs = [
-            lib
-            for lib in libs
-            if KomgaClient.matches_library(lib.name, lib.root, series.media_type, media_root)
-        ] or libs
-        all_komga_series = []
-        for lib in target_libs:
-            all_komga_series.extend(await client.list_series(library_id=lib.id))
+        resolved = await client.resolve_series_link(
+            title=series.title,
+            folder_name=series.folder_name,
+            media_type=series.media_type,
+            media_root=media_root,
+            public_base_url=cfg.komga_external_url,
+        )
     except (httpx.HTTPError, RuntimeError, ValueError):
         return KomgaLinkResponse()
-
-    candidates_raw = [series.folder_name, series.title]
-    candidates_lower = {c.strip().casefold() for c in candidates_raw if c and c.strip()}
-    candidates_norm = {normalize_series_title(c) for c in candidates_raw if c and c.strip()}
-    candidates_norm.discard("")
-
-    matched = None
-    for ks in all_komga_series:
-        if ks.name.strip().casefold() in candidates_lower:
-            matched = ks
-            break
-    if matched is None and candidates_norm:
-        for ks in all_komga_series:
-            if normalize_series_title(ks.name) in candidates_norm:
-                matched = ks
-                break
-    if matched is None:
+    if resolved is None:
         return KomgaLinkResponse()
-    public_base = (cfg.komga_external_url or cfg.komga_url).rstrip("/")
+    url, komga_id, komga_name = resolved
     return KomgaLinkResponse(
-        url=f"{public_base}/series/{matched.id}",
-        komga_series_id=matched.id,
-        komga_series_name=matched.name,
+        url=url,
+        komga_series_id=komga_id,
+        komga_series_name=komga_name,
     )
 
 

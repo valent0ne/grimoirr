@@ -1,7 +1,7 @@
 """Komga async REST API client."""
 
 from pathlib import Path, PurePosixPath
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import httpx
 from pydantic import BaseModel
@@ -72,6 +72,51 @@ class KomgaClient:
         async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.post(url, headers=self._headers)
             resp.raise_for_status()
+
+    async def resolve_series_link(
+        self,
+        *,
+        title: str,
+        folder_name: str | None,
+        media_type: MediaType,
+        media_root: Path,
+        public_base_url: str | None = None,
+    ) -> tuple[str, str, str] | None:
+        """Resolve (url, komga_series_id, komga_series_name) for a tracked series."""
+        from grimoirr.sync.dedupe import normalize_series_title
+
+        libs = await self.list_libraries()
+        target_libs = [
+            lib
+            for lib in libs
+            if self.matches_library(lib.name, lib.root, media_type, media_root)
+        ] or libs
+        all_series: list[KomgaSeries] = []
+        for lib in target_libs:
+            all_series.extend(await self.list_series(library_id=lib.id))
+
+        candidates_raw = [folder_name, title]
+        candidates_lower = {c.strip().casefold() for c in candidates_raw if c and c.strip()}
+        candidates_norm = {normalize_series_title(c) for c in candidates_raw if c and c.strip()}
+        candidates_norm.discard("")
+
+        matched = next(
+            (ks for ks in all_series if ks.name.strip().casefold() in candidates_lower),
+            None,
+        )
+        if matched is None and candidates_norm:
+            matched = next(
+                (ks for ks in all_series if normalize_series_title(ks.name) in candidates_norm),
+                None,
+            )
+        if matched is None:
+            return None
+
+        raw_base = (public_base_url or self._base_url).rstrip("/")
+        parsed = urlparse(raw_base)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            return None
+        return (f"{raw_base}/series/{quote(matched.id, safe='')}", matched.id, matched.name)
 
     @staticmethod
     def matches_library(
