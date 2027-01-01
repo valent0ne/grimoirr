@@ -2269,3 +2269,55 @@ def test_telegram_notification_toggles_persist_and_gate_status(tmp_path: Path) -
         assert reloaded["telegram_notify_on_import"] is True
         assert client.get("/api/v1/system/status").json()["integrations"]["telegram"] is False
 
+
+def test_search_missing_series_endpoint(tmp_path: Path, monkeypatch: object) -> None:
+    from grimoirr.scheduler import AutomationScheduler
+
+    settings = GrimoirrSettings(
+        db_path=tmp_path / "sm.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        prowlarr_url="http://prowlarr.local:9696",
+        prowlarr_api_key="key",
+        scheduler_enabled=False,
+    )
+    seen: list[set[int] | None] = []
+
+    async def _fake_search(self: AutomationScheduler, **kwargs: object) -> dict[str, object]:
+        seen.append(kwargs.get("series_ids"))  # type: ignore[arg-type]
+        return {"searched": 1, "grabbed": ["Test v01.cbz"], "errors": []}
+
+    monkeypatch.setattr(AutomationScheduler, "run_wanted_search", _fake_search)
+
+    with TestClient(create_app(settings)) as client:
+        assert client.post("/api/v1/series/999/search-missing").status_code == 404
+        created = client.post(
+            "/api/v1/series",
+            json={
+                "title": "TargetManga",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        resp = client.post(f"/api/v1/series/{created['id']}/search-missing")
+        assert resp.status_code == 200
+        assert resp.json()["grabbed"] == ["Test v01.cbz"]
+        assert seen == [{created["id"]}]
+
+    unconf = GrimoirrSettings(
+        db_path=tmp_path / "sm2.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        scheduler_enabled=False,
+    )
+    with TestClient(create_app(unconf)) as client:
+        created = client.post(
+            "/api/v1/series",
+            json={
+                "title": "TargetManga",
+                "media_type": "manga",
+                "profile_id": DEFAULT_MANGA_PROFILE_ID,
+            },
+        ).json()
+        assert client.post(f"/api/v1/series/{created['id']}/search-missing").status_code == 503
+

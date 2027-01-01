@@ -1090,7 +1090,8 @@ function renderSeriesDetail(detail) {
         return `<p class="detail-synopsis" data-full="${escapeHtml(full)}" data-short="${escapeHtml(short)}" data-expanded="false"><span class="synopsis-text">${escapeHtml(short)}</span><button type="button" class="synopsis-toggle" data-detail-action="toggle-synopsis" aria-expanded="false">Show more</button></p>`;
       })()}
       <div class="detail-actions">
-        <button type="button" class="btn small" data-detail-action="search" title="Search releases" aria-label="Search releases">${ICONS.search}<span class="btn-label">Search</span></button>
+        <button type="button" class="btn small primary" data-detail-action="search-missing" title="Auto-search and grab missing volumes" aria-label="Search missing volumes">${ICONS.search}<span class="btn-label">Search Missing</span></button>
+        <button type="button" class="btn small" data-detail-action="search" title="Manual release search" aria-label="Manual release search">${ICONS.search}<span class="btn-label">Manual Search</span></button>
         <button type="button" class="btn small" data-detail-action="refresh-metadata" title="Refresh metadata" aria-label="Refresh metadata">${ICONS.metadata}<span class="btn-label">Metadata</span></button>
         <button type="button" class="btn small" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan</span></button>
         ${(s.owned_volumes > 0 || singles.length > 0 || unnumbered.length > 0) ? `<button type="button" class="btn small" data-detail-action="rename-files" title="Preview & rename files" aria-label="Rename files">${ICONS.rename}<span class="btn-label">Rename</span></button>` : ""}
@@ -1519,6 +1520,29 @@ async function handleSeriesAction(btn) {
   }
   if (action === "toggle-monitor") {
     await toggleSeriesMonitoring(id, btn.dataset.status, btn);
+    return;
+  }
+  if (action === "search-missing") {
+    await withButtonSpinner(btn, async () => {
+      try {
+        const res = await api(`/api/v1/series/${id}/search-missing`, { method: "POST" });
+        const grabbed = res.grabbed || [];
+        const errors = res.errors || [];
+        if (errors.length) {
+          showToast(`Search Missing failed: ${errors.join(" | ")}`, "error");
+        } else if (grabbed.length) {
+          showToast(`Grabbed: ${grabbed.join(", ")}`, "success");
+        } else {
+          showToast("No missing releases grabbed.", "info");
+        }
+        await Promise.all([
+          loadSeries(),
+          openSeriesDetail(id, { updateHash: false, preserveScroll: true }),
+        ]);
+      } catch (err) {
+        showToast(`Search Missing failed: ${err.message}`, "error");
+      }
+    });
     return;
   }
   if (action === "edit" && series) {
@@ -2951,6 +2975,29 @@ document.getElementById("series-detail-view").addEventListener("click", async (e
   if (!id) return;
   if (action === "toggle-monitor") {
     await toggleSeriesMonitoring(id, btn.dataset.status, btn);
+    return;
+  }
+  if (action === "search-missing") {
+    await withButtonSpinner(btn, async () => {
+      try {
+        const res = await api(`/api/v1/series/${id}/search-missing`, { method: "POST" });
+        const grabbed = res.grabbed || [];
+        const errors = res.errors || [];
+        if (errors.length) {
+          showToast(`Search Missing failed: ${errors.join(" | ")}`, "error");
+        } else if (grabbed.length) {
+          showToast(`Grabbed: ${grabbed.join(", ")}`, "success");
+        } else {
+          showToast("No missing releases grabbed.", "info");
+        }
+        await Promise.all([
+          loadSeries(),
+          openSeriesDetail(id, { updateHash: false, preserveScroll: true }),
+        ]);
+      } catch (err) {
+        showToast(`Search Missing failed: ${err.message}`, "error");
+      }
+    });
     return;
   }
   if (action === "edit" && currentDetailData?.series) {

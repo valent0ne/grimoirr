@@ -811,6 +811,25 @@ async def grab_release(request: Request, series_id: int, payload: GrabRequest) -
     return {"status": "grabbed"}
 
 
+@router.post("/series/{series_id}/search-missing")
+async def search_missing_for_series(
+    request: Request, series_id: int
+) -> dict[str, object]:
+    repo = AppContext.repo(request)
+    if repo.get_series(series_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    cfg = AppContext.settings(request)
+    if not cfg.prowlarr_url or not cfg.prowlarr_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Prowlarr is not configured.",
+        )
+    return await AppContext.scheduler(request).run_wanted_search(series_ids={series_id})
+
+
 def _require_anilist_client(cfg: GrimoirrSettings) -> AniListClient:
     if not cfg.anilist_token:
         raise HTTPException(
