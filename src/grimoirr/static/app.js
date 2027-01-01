@@ -1184,29 +1184,28 @@ function renderSeriesDetail(detail) {
       <button type="button" class="btn small" data-detail-action="back">${ICONS.back} <span>Back to Library</span></button>
     </div>
     <div class="card detail-header-card">
-      <div class="detail-header">
+      <div class="detail-hero-backdrop" aria-hidden="true">
+        <img class="detail-backdrop-img" src="/api/v1/series/${s.id}/cover" alt="" data-fallback-cover="${escapeHtml(safeFallback)}" onerror="this.remove()" />
+      </div>
+      <div class="detail-hero">
         <div class="cover-box detail-cover" data-initials="${escapeHtml(getInitials(s.title))}">
           <img class="cover-img" src="/api/v1/series/${s.id}/cover" alt="${escapeHtml(s.title)} cover" data-fallback-cover="${escapeHtml(safeFallback)}" />
           <span class="cover-fallback" aria-hidden="true">${escapeHtml(getInitials(s.title))}</span>
         </div>
-        <div class="detail-info">
-          <h2>${escapeHtml(s.title)}</h2>
-        </div>
-        <div class="detail-meta-row">
-          <span class="media-pill media-pill-${escapeHtml(s.media_type)}">${escapeHtml(labelMediaType(s.media_type))}</span>
-          <span class="badge">${escapeHtml(detail.profile_name || s.profile_id)}</span>
-          <span class="badge">${escapeHtml(volText)}</span>
-          ${renderProviderBadge(s.external_provider, s.external_id)}
-          <span id="detail-komga-link-slot"></span>
-        </div>
-        <div class="detail-extra">
-          <div class="detail-status-row">
+        <div class="detail-hero-body">
+          <div class="detail-eyebrow">
+            <span class="media-pill media-pill-${escapeHtml(s.media_type)}">${escapeHtml(labelMediaType(s.media_type))}</span>
             <button type="button" class="monitor-toggle${monitored ? " is-monitored" : ""}" data-detail-action="toggle-monitor" data-status="${escapeHtml(s.status)}" aria-pressed="${monitored ? "true" : "false"}" title="${monitored ? "Monitored: click to unmonitor" : "Unmonitored: click to monitor"}">
               ${monitored ? ICONS.bookmarkOn : ICONS.bookmarkOff}
               <span>${monitored ? "Monitored" : "Unmonitored"}</span>
             </button>
             ${renderLiveBadge(s.status)}
+            <div class="detail-external-links">
+              ${renderProviderBadge(s.external_provider, s.external_id)}
+              <span id="detail-komga-link-slot"></span>
+            </div>
           </div>
+          <h2 class="detail-title">${escapeHtml(s.title)}</h2>
           ${(() => {
             const parts = [
               s.authors ? `<span>${escapeHtml(s.authors)}</span>` : "",
@@ -1216,39 +1215,43 @@ function renderSeriesDetail(detail) {
             ].filter(Boolean);
             return parts.length ? `<p class="detail-byline">${parts.join(" · ")}</p>` : "";
           })()}
-          <p class="muted detail-folder">Folder: <code>${escapeHtml(s.folder_name)}</code></p>
-        </div>
-      </div>
-      ${s.genres ? `<div class="detail-genres">${s.genres.split(",").map((g) => g.trim()).filter(Boolean).map((g) => `<span class="genre-pill">${escapeHtml(g)}</span>`).join("")}</div>` : ""}
-      ${(() => {
-        if (!s.synopsis) return "";
-        const full = s.synopsis;
-        if (full.length <= 320) return `<p class="detail-synopsis">${escapeHtml(full)}</p>`;
-        const short = full.slice(0, 320).replace(/\s+\S*$/, "") + "…";
-        return `<p class="detail-synopsis" data-full="${escapeHtml(full)}" data-short="${escapeHtml(short)}" data-expanded="false"><span class="synopsis-text">${escapeHtml(short)}</span><button type="button" class="synopsis-toggle" data-detail-action="toggle-synopsis" aria-expanded="false">Show more</button></p>`;
-      })()}
-      <div class="detail-actions">
-        <button type="button" class="btn small primary detail-action-primary" data-detail-action="search-missing" title="Auto-search and grab missing volumes" aria-label="Search missing volumes">${ICONS.search}<span class="btn-label">Search Missing</span></button>
-        <button type="button" class="btn small detail-action-secondary" data-detail-action="search" title="Manual release search" aria-label="Manual release search">${ICONS.manualSearch}<span class="btn-label">Manual Search</span></button>
-        <button type="button" class="btn small detail-action-secondary" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan</span></button>
-        <div class="action-menu" id="detail-more-menu">
-          <button type="button" class="btn small action-menu-trigger" data-detail-action="toggle-more-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="detail-more-popover" title="More actions" aria-label="More actions">${ICONS.more}<span class="btn-label">More</span></button>
-          <div id="detail-more-popover" class="action-menu-popover hidden" role="menu">
-            <button type="button" class="action-menu-item" role="menuitem" data-detail-action="refresh-metadata">${ICONS.metadata}<span>Refresh Metadata</span></button>
-            ${(s.owned_volumes > 0 || singles.length > 0 || unnumbered.length > 0) ? `<button type="button" class="action-menu-item" role="menuitem" data-detail-action="rename-files">${ICONS.rename}<span>Rename Files</span></button>` : ""}
-            ${(() => {
-              const allFiles = [
-                ...vols.flatMap((v) => v.files || []),
-                ...singles.map((it) => it.file),
-                ...unnumbered,
-              ];
-              return allFiles.some(isPdfFile)
-                ? `<button type="button" class="action-menu-item" role="menuitem" data-detail-action="convert-pdfs">${ICONS.convertPdf}<span>Convert All PDFs</span></button>`
-                : "";
-            })()}
-            <button type="button" class="action-menu-item" role="menuitem" data-detail-action="edit">${ICONS.edit}<span>Edit Series</span></button>
-            <div class="action-menu-divider" role="separator"></div>
-            <button type="button" class="action-menu-item danger" role="menuitem" data-detail-action="remove" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}">${ICONS.remove}<span>Remove Series</span></button>
+          <div class="detail-specs">
+            <span class="badge">${escapeHtml(volText)}</span>
+            <span class="badge">${escapeHtml(detail.profile_name || s.profile_id)}</span>
+            <p class="muted detail-folder">Folder: <code>${escapeHtml(s.folder_name)}</code></p>
+          </div>
+          ${s.genres ? `<div class="detail-genres">${s.genres.split(",").map((g) => g.trim()).filter(Boolean).map((g) => `<span class="genre-pill">${escapeHtml(g)}</span>`).join("")}</div>` : ""}
+          ${(() => {
+            if (!s.synopsis) return "";
+            const full = s.synopsis;
+            if (full.length <= 320) return `<p class="detail-synopsis">${escapeHtml(full)}</p>`;
+            const short = full.slice(0, 320).replace(/\s+\S*$/, "") + "…";
+            return `<p class="detail-synopsis" data-full="${escapeHtml(full)}" data-short="${escapeHtml(short)}" data-expanded="false"><span class="synopsis-text">${escapeHtml(short)}</span><button type="button" class="synopsis-toggle" data-detail-action="toggle-synopsis" aria-expanded="false">Show more</button></p>`;
+          })()}
+          <div class="detail-actions">
+            <button type="button" class="btn small primary detail-action-primary" data-detail-action="search-missing" title="Auto-search and grab missing volumes" aria-label="Search missing volumes">${ICONS.search}<span class="btn-label">Search Missing</span></button>
+            <button type="button" class="btn small detail-action-secondary" data-detail-action="search" title="Manual release search" aria-label="Manual release search">${ICONS.manualSearch}<span class="btn-label">Manual Search</span></button>
+            <button type="button" class="btn small detail-action-secondary" data-detail-action="scan" title="Scan folder" aria-label="Scan folder">${ICONS.scan}<span class="btn-label">Scan</span></button>
+            <div class="action-menu" id="detail-more-menu">
+              <button type="button" class="btn small action-menu-trigger" data-detail-action="toggle-more-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="detail-more-popover" title="More actions" aria-label="More actions">${ICONS.more}<span class="btn-label">More</span></button>
+              <div id="detail-more-popover" class="action-menu-popover hidden" role="menu">
+                <button type="button" class="action-menu-item" role="menuitem" data-detail-action="refresh-metadata">${ICONS.metadata}<span>Refresh Metadata</span></button>
+                ${(s.owned_volumes > 0 || singles.length > 0 || unnumbered.length > 0) ? `<button type="button" class="action-menu-item" role="menuitem" data-detail-action="rename-files">${ICONS.rename}<span>Rename Files</span></button>` : ""}
+                ${(() => {
+                  const allFiles = [
+                    ...vols.flatMap((v) => v.files || []),
+                    ...singles.map((it) => it.file),
+                    ...unnumbered,
+                  ];
+                  return allFiles.some(isPdfFile)
+                    ? `<button type="button" class="action-menu-item" role="menuitem" data-detail-action="convert-pdfs">${ICONS.convertPdf}<span>Convert All PDFs</span></button>`
+                    : "";
+                })()}
+                <button type="button" class="action-menu-item" role="menuitem" data-detail-action="edit">${ICONS.edit}<span>Edit Series</span></button>
+                <div class="action-menu-divider" role="separator"></div>
+                <button type="button" class="action-menu-item danger" role="menuitem" data-detail-action="remove" data-title="${escapeHtml(s.title)}" data-folder="${escapeHtml(s.folder_name || "")}">${ICONS.remove}<span>Remove Series</span></button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
