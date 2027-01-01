@@ -428,15 +428,84 @@ function showConfirmModal({ title = "Confirm action", message = "", confirmText 
   });
 }
 
+const TOAST_ICONS = {
+  success: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11.2 14.2 15.5 9.8"/></svg>`,
+  error: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`,
+  warning: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+  info: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`,
+};
+
 function showToast(message, type = "info") {
   const container = document.getElementById("toast-container");
+  if (!container) return;
+  const safeType = Object.hasOwn(TOAST_ICONS, type) ? type : "info";
+  const duration = safeType === "error" ? 6500 : 4500;
+
+  while (container.children.length >= 4) {
+    container.firstElementChild?.remove();
+  }
+
   const el = document.createElement("div");
-  el.className = `toast toast-${type}`;
-  el.textContent = message;
+  el.className = `toast toast-${safeType}`;
+  el.style.setProperty("--toast-duration", `${duration}ms`);
+  el.setAttribute("role", safeType === "error" ? "alert" : "status");
+
+  const iconEl = document.createElement("span");
+  iconEl.className = "toast-icon";
+  iconEl.setAttribute("aria-hidden", "true");
+  iconEl.innerHTML = TOAST_ICONS[safeType];
+
+  const bodyEl = document.createElement("span");
+  bodyEl.className = "toast-body";
+  bodyEl.textContent = String(message ?? "");
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "toast-close";
+  closeBtn.setAttribute("aria-label", "Dismiss notification");
+  closeBtn.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+
+  const progressEl = document.createElement("span");
+  progressEl.className = "toast-progress";
+  progressEl.setAttribute("aria-hidden", "true");
+
+  el.append(iconEl, bodyEl, closeBtn, progressEl);
   container.appendChild(el);
-  setTimeout(() => {
-    el.remove();
-  }, 5000);
+
+  let dismissed = false;
+  let remaining = duration;
+  let startedAt = Date.now();
+  let timer = null;
+
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    clearTimeout(timer);
+    el.classList.add("toast-leaving");
+    setTimeout(() => el.remove(), 180);
+  };
+
+  const startTimer = () => {
+    if (dismissed) return;
+    startedAt = Date.now();
+    timer = setTimeout(dismiss, Math.max(0, remaining));
+  };
+
+  el.addEventListener("mouseenter", () => {
+    if (dismissed) return;
+    clearTimeout(timer);
+    remaining -= Date.now() - startedAt;
+    el.classList.add("toast-paused");
+  });
+
+  el.addEventListener("mouseleave", () => {
+    if (dismissed) return;
+    el.classList.remove("toast-paused");
+    startTimer();
+  });
+
+  closeBtn.addEventListener("click", dismiss);
+  startTimer();
 }
 
 function syncProfileOptionsForType() {
