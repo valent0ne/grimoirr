@@ -41,7 +41,7 @@ All inline status/metadata pills share a single geometry so mixed rows (e.g., Se
 | Context | Desktop | Mobile (`<=640px`) |
 |---|---|---|
 | Library card (`.cover-box`) | `92 × 138px` | `84 × 126px` |
-| Series Detail (`.detail-cover`) | `160 × 240px` | `108 × 162px` |
+| Series Detail (`.detail-cover`) | `210 × 315px` | `170 × 255px` (centered hero) |
 | Add Series results (`.add-result-cover`) | `92 × 138px` | `80 × 120px` |
 | Telegram notification cover | `600 × 900px` full-bleed center-crop JPEG (matches Seerr `w600_and_h900_bestv2`) | Same |
 
