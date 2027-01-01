@@ -1,5 +1,6 @@
 """Deterministic parser extracting edition, format, and volume signals from release titles."""
 
+import html
 import re
 
 from grimoirr.models import ArchiveFormat, EditionTier, ParsedRelease
@@ -47,17 +48,60 @@ _LANGUAGE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\b(?:french|int[eé]grale|vff|vostfr|tome\s*\d+)\b"
             r"|(?<![A-Za-z0-9])t0\d{1,2}(?![A-Za-z0-9])"
             r"|(?<=[\[\(])fr(?=[\]\)])"
+            r"|(?<=\s[-–]\s)(?:fr|vf)(?=\s|[\[\(\.\-]|$)"
             r"|paprika\+",
             re.IGNORECASE,
         ),
     ),
-    ("es", re.compile(r"\b(?:spanish|esp|espa[ñn]ol)\b|(?<=[\[\(])es(?=[\]\)])", re.IGNORECASE)),
-    ("de", re.compile(r"\b(?:german|deu|deutsch)\b|(?<=[\[\(])de(?=[\]\)])", re.IGNORECASE)),
-    ("it", re.compile(r"\b(?:italian|ita|italiano)\b|(?<=[\[\(])it(?=[\]\)])", re.IGNORECASE)),
-    ("pt", re.compile(r"\b(?:portuguese|por)\b|(?<=[\[\(])pt(?=[\]\)])", re.IGNORECASE)),
-    ("ru", re.compile(r"\b(?:russian|rus)\b|(?<=[\[\(])ru(?=[\]\)])", re.IGNORECASE)),
-    ("pl", re.compile(r"\b(?:polish|pol)\b|(?<=[\[\(])pl(?=[\]\)])", re.IGNORECASE)),
-    ("ja", re.compile(r"\b(?:raw|jpn|japanese)\b|(?<=[\[\(])(?:jp|ja)(?=[\]\)])", re.IGNORECASE)),
+    (
+        "es",
+        re.compile(
+            r"\b(?:spanish|esp|espa[ñn]ol)\b|(?<=[\[\(])es(?=[\]\)])|(?<=\s[-–]\s)es(?=\s|[\[\(\.\-]|$)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "de",
+        re.compile(
+            r"\b(?:german|deu|deutsch)\b|(?<=[\[\(])de(?=[\]\)])|(?<=\s[-–]\s)de(?=\s|[\[\(\.\-]|$)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "it",
+        re.compile(
+            r"\b(?:italian|ita|italiano)\b|(?<=[\[\(])it(?=[\]\)])|(?<=\s[-–]\s)it(?=\s|[\[\(\.\-]|$)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "pt",
+        re.compile(
+            r"\b(?:portuguese|por)\b|(?<=[\[\(])pt(?=[\]\)])|(?<=\s[-–]\s)pt(?=\s|[\[\(\.\-]|$)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "ru",
+        re.compile(
+            r"\b(?:russian|rus)\b|(?<=[\[\(])ru(?=[\]\)])|(?<=\s[-–]\s)ru(?=\s|[\[\(\.\-]|$)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "pl",
+        re.compile(
+            r"\b(?:polish|pol)\b|(?<=[\[\(])pl(?=[\]\)])|(?<=\s[-–]\s)pl(?=\s|[\[\(\.\-]|$)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "ja",
+        re.compile(
+            r"\b(?:raw|jpn|japanese)\b|(?<=[\[\(])(?:jp|ja)(?=[\]\)])|(?<=\s[-–]\s)(?:jp|ja)(?=\s|[\[\(\.\-]|$)",
+            re.IGNORECASE,
+        ),
+    ),
 )
 _NON_COMIC_MEDIA_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:"
@@ -95,8 +139,9 @@ class ReleaseParser:
     """Parses raw indexer release names into typed ParsedRelease records."""
 
     def parse(self, raw_title: str, *, expected_title: str | None = None) -> ParsedRelease:
-        is_junk = bool(_JUNK_FILE_RE.search(raw_title))
-        cleaned_title = _PAR2_BLOCK_RE.sub("", raw_title)
+        unescaped_title = html.unescape(raw_title)
+        is_junk = bool(_JUNK_FILE_RE.search(unescaped_title))
+        cleaned_title = _PAR2_BLOCK_RE.sub("", unescaped_title)
         archive_format = ArchiveFormat.UNKNOWN if is_junk else self._detect_format(cleaned_title)
         volumes = [] if is_junk else self._detect_volumes(cleaned_title)
         has_collected = bool(

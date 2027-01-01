@@ -149,6 +149,7 @@ class SystemConfigResponse(BaseModel):
     transmission_username: str | None = None
     komga_url: str | None = None
     komga_external_url: str | None = None
+    grimoirr_external_url: str | None = None
     telegram_chat_id: str | None = None
     telegram_enabled: bool = True
     telegram_notify_on_grab: bool = True
@@ -182,6 +183,7 @@ class SystemConfigResponse(BaseModel):
             transmission_username=cfg.transmission_username,
             komga_url=cfg.komga_url,
             komga_external_url=cfg.komga_external_url,
+            grimoirr_external_url=cfg.grimoirr_external_url,
             telegram_chat_id=cfg.telegram_chat_id,
             telegram_enabled=cfg.telegram_enabled,
             telegram_notify_on_grab=cfg.telegram_notify_on_grab,
@@ -242,6 +244,7 @@ class SystemConfigUpdate(BaseModel):
     transmission_password: str | None = None
     komga_url: str | None = None
     komga_external_url: str | None = None
+    grimoirr_external_url: str | None = None
     komga_api_key: str | None = None
     anilist_token: str | None = None
     comicvine_api_key: str | None = None
@@ -270,7 +273,12 @@ class SystemConfigUpdate(BaseModel):
         return validate_template(value)
 
     @field_validator(
-        "prowlarr_url", "sabnzbd_url", "transmission_url", "komga_url", "komga_external_url"
+        "prowlarr_url",
+        "sabnzbd_url",
+        "transmission_url",
+        "komga_url",
+        "komga_external_url",
+        "grimoirr_external_url",
     )
     @classmethod
     def _validate_url(cls, value: str | None) -> str | None:
@@ -1681,7 +1689,11 @@ async def test_telegram_notification(request: Request) -> dict[str, str]:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Telegram is not configured.",
         )
-    notifier = TelegramNotifier(cfg.telegram_bot_token.get_secret_value(), cfg.telegram_chat_id)
+    notifier = TelegramNotifier(
+        cfg.telegram_bot_token.get_secret_value(),
+        cfg.telegram_chat_id,
+        base_url=cfg.grimoirr_external_url,
+    )
     try:
         await notifier.notify_test()
     except (httpx.HTTPError, RuntimeError, ValueError) as exc:
