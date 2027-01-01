@@ -18,6 +18,7 @@ EDITABLE_URL_FIELDS: tuple[str, ...] = (
     "sabnzbd_url",
     "transmission_url",
     "komga_url",
+    "komga_external_url",
 )
 EDITABLE_STR_FIELDS: tuple[str, ...] = (
     "transmission_username",
@@ -83,6 +84,7 @@ class GrimoirrSettings(BaseSettings):
 
     # Library & metadata
     komga_url: str | None = None
+    komga_external_url: str | None = None
     komga_api_key: SecretStr | None = None
 
     anilist_token: SecretStr | None = None

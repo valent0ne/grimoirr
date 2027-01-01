@@ -139,6 +139,7 @@ Open `http://localhost:8787/` for the built-in dark-mode Web UI with a Sonarr-st
 - `POST /api/v1/library/scan-all` — rescan all tracked series folders
 - `POST /api/v1/library/rename-all` — rename owned files across all tracked series and trigger Komga scan
 - `POST /api/v1/komga/scan` — trigger Komga library scan
+- `GET /api/v1/series/{series_id}/komga-link` — resolve the browser URL for a series in Komga (uses `GRIMOIRR_KOMGA_EXTERNAL_URL` when set)
 - `POST /api/v1/notifications/test` — send a test Telegram notification
 - `GET /api/v1/scheduler/status` — inspect background automation job status
 - `PATCH /api/v1/scheduler/jobs/{job}` — enable or pause a scheduled job (`import`, `watchdog`, `search`)
@@ -163,6 +164,7 @@ All settings use the `GRIMOIRR_` environment prefix (`pydantic-settings`). Secre
 | `GRIMOIRR_SABNZBD_URL` / `GRIMOIRR_SABNZBD_API_KEY` | SABnzbd connection (`GRIMOIRR_SABNZBD_VERIFY_SSL`) |
 | `GRIMOIRR_TRANSMISSION_URL` / `GRIMOIRR_TRANSMISSION_USERNAME` / `GRIMOIRR_TRANSMISSION_PASSWORD` | Transmission RPC connection |
 | `GRIMOIRR_KOMGA_URL` / `GRIMOIRR_KOMGA_API_KEY` | Komga API connection |
+| `GRIMOIRR_KOMGA_EXTERNAL_URL` | Optional public Komga URL used for "Open in Komga" browser links |
 | `GRIMOIRR_ANILIST_TOKEN` | AniList OAuth bearer token |
 | `GRIMOIRR_GOODREADS_USER_ID` | Optional Goodreads user ID for RSS deduplication during TBR CSV export |
 | `GRIMOIRR_GOODREADS_RSS_KEY` | Optional Goodreads RSS key for private shelves |

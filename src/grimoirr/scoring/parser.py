@@ -41,7 +41,16 @@ _DIGITAL_RE = re.compile(r"\b(digital|digital-hd|retail|official)\b", re.IGNOREC
 _PAREN_YEAR_RE = re.compile(r"\(((?:19|20)\d{2})\)")
 _YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
 _LANGUAGE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("fr", re.compile(r"\b(?:french|int[eé]grale)\b|(?<=[\[\(])fr(?=[\]\)])", re.IGNORECASE)),
+    (
+        "fr",
+        re.compile(
+            r"\b(?:french|int[eé]grale|vf|vff|vostfr|tome\s*\d+)\b"
+            r"|(?<![A-Za-z0-9])t0\d{1,2}(?![A-Za-z0-9])"
+            r"|(?<=[\[\(])fr(?=[\]\)])"
+            r"|paprika\+",
+            re.IGNORECASE,
+        ),
+    ),
     ("es", re.compile(r"\b(?:spanish|esp|espa[ñn]ol)\b|(?<=[\[\(])es(?=[\]\)])", re.IGNORECASE)),
     ("de", re.compile(r"\b(?:german|deu|deutsch)\b|(?<=[\[\(])de(?=[\]\)])", re.IGNORECASE)),
     ("it", re.compile(r"\b(?:italian|ita|italiano)\b|(?<=[\[\(])it(?=[\]\)])", re.IGNORECASE)),
@@ -51,8 +60,12 @@ _LANGUAGE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("ja", re.compile(r"\b(?:raw|jpn|japanese)\b|(?<=[\[\(])(?:jp|ja)(?=[\]\)])", re.IGNORECASE)),
 )
 _NON_COMIC_MEDIA_RE = re.compile(
-    r"\b(1080p|2160p|720p|480p|bluray|bdrip|web-dl|webrip|hdtv|remux|x264|x265|hevc|flac|mp3|"
-    r"aac|dts-hd|s\d{2}e\d{2})\b",
+    r"(?<![A-Za-z0-9])(?:"
+    r"1080p|2160p|720p|480p|uhd|ntsc|pal|dvd5|dvd9|dvdr|dvdrip|bluray|bdrip"
+    r"|web-dl|webrip|hdtv|remux|x264|x265|hevc|ddp?\.?[25]\.[01]|atmos|truehd"
+    r"|flac|mp3|aac|dts-hd|alac|wav|ape|lossless|image\.cue|s\d{2}e\d{2}"
+    r"|rune|codex|skidrow|fitgirl|dodi|elamigos|tenoke|plaza|repack|update\.v\d+\.\d+"
+    r")(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _PAR2_BLOCK_RE = re.compile(r"\.vol\d+\+\d+\.par2\b", re.IGNORECASE)

@@ -976,6 +976,7 @@ function renderSeriesDetail(detail) {
             <span class="badge">${escapeHtml(detail.profile_name || s.profile_id)}</span>
             <span class="badge">${escapeHtml(volText)}</span>
             ${renderProviderBadge(s.external_provider, s.external_id)}
+            <span id="detail-komga-link-slot"></span>
           </div>
         </div>
         <div class="detail-extra">
@@ -1110,6 +1111,19 @@ function renderSeriesDetail(detail) {
   syncSelectAllStates(detail);
   renderDetailBulkBar(detail);
   wireCoverImages(container);
+  const slot = container.querySelector("#detail-komga-link-slot");
+  if (slot) {
+    const requestedId = s.id;
+    api(`/api/v1/series/${requestedId}/komga-link`)
+      .then((res) => {
+        if (!currentDetailData || currentDetailData.series?.id !== requestedId) return;
+        const target = document.getElementById("detail-komga-link-slot");
+        if (target && res?.url) {
+          target.innerHTML = `<a class="badge badge-link" href="${escapeHtml(res.url)}" target="_blank" rel="noopener noreferrer" title="Open in Komga" aria-label="Open in Komga"><span>Komga</span>${ICONS.external}</a>`;
+        }
+      })
+      .catch(() => {});
+  }
 }
 
 async function openSeriesDetail(seriesId, { updateHash = true, preserveScroll = false } = {}) {
@@ -1781,6 +1795,7 @@ const SETTINGS_SECTIONS = {
     title: "Komga Settings",
     fields: [
       { name: "komga_url", label: "Komga URL", placeholder: "http://komga:25600" },
+      { name: "komga_external_url", label: "Komga Public URL (for browser links)", placeholder: "https://komga.example.com" },
       { name: "komga_api_key", label: "Komga API Key", type: "password", secret: true },
     ],
   },
