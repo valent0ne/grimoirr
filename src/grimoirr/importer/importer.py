@@ -1,5 +1,6 @@
 """Zero-garbage archive importer flattening validated volumes into Komga-ready folders."""
 
+import logging
 import os
 import shutil
 import stat
@@ -12,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from pydantic import BaseModel, Field
 
 from grimoirr.db import GrimoirrRepository
+from grimoirr.importer.pdf_converter import PdfToCbzConverter
 from grimoirr.importer.renamer import FilenameSanitizer, FileRenamer
 from grimoirr.importer.validator import ArchiveValidator
 from grimoirr.models import (
@@ -30,6 +32,7 @@ from grimoirr.scoring.parser import ReleaseParser
 from grimoirr.services.storage import VolumeFileManager, series_locks
 
 _IGNORED_DIRS = frozenset({"covers", "@eadir"})
+logger = logging.getLogger(__name__)
 _CHUNK_SIZE = 1024 * 1024
 _DEFAULT_MAX_MEMBER_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB
 _DEFAULT_MAX_TOTAL_BYTES = 20 * 1024 * 1024 * 1024  # 20 GiB
@@ -65,6 +68,7 @@ class ArchiveImporter:
         renamer: FileRenamer | None = None,
         puid: int | None = None,
         pgid: int | None = None,
+        convert_pdf_to_cbz: bool = False,
         max_member_bytes: int = _DEFAULT_MAX_MEMBER_BYTES,
         max_total_bytes: int = _DEFAULT_MAX_TOTAL_BYTES,
     ) -> None:
@@ -78,6 +82,7 @@ class ArchiveImporter:
         self._sanitizer = renamer.sanitizer if renamer is not None else FilenameSanitizer()
         self._puid = puid
         self._pgid = pgid
+        self._convert_pdf_to_cbz = convert_pdf_to_cbz
         self._max_member_bytes = max_member_bytes
         self._max_total_bytes = max_total_bytes
 
@@ -163,6 +168,41 @@ class ArchiveImporter:
             if not result.valid:
                 report.rejected_files.append((src_file.name, result.reason or "invalid"))
                 continue
+
+            if result.archive_format == ArchiveFormat.PDF and self._convert_pdf_to_cbz:
+                cbz_planned = self._target_name(
+                    series,
+                    raw_name,
+                    archive_format=ArchiveFormat.CBZ,
+                    fallback_name=f"{src_file.stem}.cbz",
+                )
+                if not cbz_planned.lower().endswith(".cbz"):
+                    cbz_planned = f"{Path(cbz_planned).stem}.cbz"
+                cbz_name = self._sanitizer.disambiguate(cbz_planned, parent_hint, seen_dst_names)
+                cbz_file = dest_dir / cbz_name
+                try:
+                    conv = PdfToCbzConverter().convert(src_file, cbz_file)
+                    if mode == ImportMode.MOVE:
+                        src_file.unlink(missing_ok=True)
+                    self._apply_ownership(cbz_file)
+                    effective_score = self._resolve_score(raw_name, conv.size_bytes, score, profile)
+                    self._record_import(
+                        series_id,
+                        cbz_file.name,
+                        ArchiveFormat.CBZ,
+                        conv.size_bytes,
+                        effective_score,
+                        source_filename=raw_name,
+                        expected_title=series.title,
+                    )
+                    report.imported_files.append(cbz_file.name)
+                    continue
+                except Exception:
+                    logger.warning(
+                        "PDF-to-CBZ conversion failed for '%s'; falling back to PDF import.",
+                        src_file.name,
+                        exc_info=True,
+                    )
 
             if src_file.suffix.lower() == ".zip":
                 mapped_suffix = FORMAT_TO_SUFFIX.get(result.archive_format, ".cbz")

@@ -33,6 +33,7 @@ from grimoirr.config import (
     GrimoirrSettings,
 )
 from grimoirr.db import GrimoirrRepository
+from grimoirr.importer.pdf_converter import PdfToCbzConverter
 from grimoirr.importer.renamer import (
     MAX_TEMPLATE_LENGTH,
     SUPPORTED_TOKENS,
@@ -159,6 +160,7 @@ class SystemConfigResponse(BaseModel):
     sabnzbd_category: str | None = None
     transmission_labels: str = ""
     rename_enabled: bool = True
+    convert_pdf_to_cbz: bool = False
     rename_volume_format: str
     rename_single_format: str
     rename_colon_replacement: str
@@ -191,6 +193,7 @@ class SystemConfigResponse(BaseModel):
             sabnzbd_category=cfg.sabnzbd_category,
             transmission_labels=cfg.transmission_labels,
             rename_enabled=cfg.rename_enabled,
+            convert_pdf_to_cbz=cfg.convert_pdf_to_cbz,
             rename_volume_format=cfg.rename_volume_format,
             rename_single_format=cfg.rename_single_format,
             rename_colon_replacement=cfg.rename_colon_replacement,
@@ -254,6 +257,7 @@ class SystemConfigUpdate(BaseModel):
     sabnzbd_category: str | None = None
     transmission_labels: str | None = None
     rename_enabled: bool | None = None
+    convert_pdf_to_cbz: bool | None = None
     rename_volume_format: str | None = Field(default=None, max_length=MAX_TEMPLATE_LENGTH)
     rename_single_format: str | None = Field(default=None, max_length=MAX_TEMPLATE_LENGTH)
     rename_colon_replacement: ColonReplacement | None = None
@@ -836,6 +840,90 @@ async def grab_release(request: Request, series_id: int, payload: GrabRequest) -
     repo.update_series_status(series_id, SeriesStatus.DOWNLOADING)
     AppContext.scheduler(request).notify_download_started()
     return {"status": "grabbed"}
+
+
+class ConvertPdfsResponse(BaseModel):
+    converted: int = 0
+    files: list[str] = Field(default_factory=list)
+    failed: list[str] = Field(default_factory=list)
+
+
+@router.post("/series/{series_id}/convert-pdfs", response_model=ConvertPdfsResponse)
+async def convert_series_pdfs(request: Request, series_id: int) -> ConvertPdfsResponse:
+    import asyncio
+    import os
+
+    from grimoirr.models import ArchiveFormat
+
+    repo = AppContext.repo(request)
+    series = repo.get_series(series_id)
+    if series is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Series not found: {series_id}",
+        )
+    cfg = AppContext.settings(request)
+    root = cfg.comics_root if series.media_type == MediaType.COMICS else cfg.manga_root
+    series_dir = (root / series.folder_name).resolve()
+
+    def _run() -> ConvertPdfsResponse:
+        converter = PdfToCbzConverter()
+        converted_files: list[str] = []
+        failed: list[str] = []
+        with series_locks.for_series(series_id):
+            volumes = repo.list_owned_volumes(series_id)
+            pdfs = [
+                v
+                for v in volumes
+                if v.archive_format == ArchiveFormat.PDF or v.filename.lower().endswith(".pdf")
+            ]
+            for vol in pdfs:
+                src_pdf = (series_dir / vol.filename).resolve()
+                try:
+                    src_pdf.relative_to(series_dir)
+                except ValueError:
+                    failed.append(f"{vol.filename}: path escapes series folder")
+                    continue
+                if not src_pdf.is_file():
+                    failed.append(f"{vol.filename}: file not found on disk")
+                    continue
+                dst_cbz = series_dir / f"{src_pdf.stem}.cbz"
+                if dst_cbz.exists():
+                    idx = 1
+                    while (series_dir / f"{src_pdf.stem} ({idx}).cbz").exists():
+                        idx += 1
+                    dst_cbz = series_dir / f"{src_pdf.stem} ({idx}).cbz"
+                try:
+                    conv = converter.convert(src_pdf, dst_cbz)
+                    if os.name == "posix" and cfg.puid is not None and cfg.pgid is not None:
+                        try:
+                            os.chown(dst_cbz, cfg.puid, cfg.pgid)
+                        except PermissionError:
+                            pass
+                    new_vol = OwnedVolume(
+                        series_id=series_id,
+                        volume_label=vol.volume_label,
+                        filename=dst_cbz.name,
+                        archive_format=ArchiveFormat.CBZ,
+                        edition_tier=vol.edition_tier,
+                        score=vol.score,
+                        size_bytes=conv.size_bytes,
+                    )
+                    repo.add_owned_volume(new_vol)
+                    repo.delete_owned_volume(series_id, vol.id)
+                    src_pdf.unlink(missing_ok=True)
+                    converted_files.append(dst_cbz.name)
+                except Exception as exc:
+                    failed.append(f"{vol.filename}: {exc}")
+            if converted_files:
+                cover_cache.invalidate(cfg, series_id)
+        return ConvertPdfsResponse(
+            converted=len(converted_files),
+            files=converted_files,
+            failed=failed,
+        )
+
+    return await asyncio.to_thread(_run)
 
 
 @router.post("/series/{series_id}/search-missing")

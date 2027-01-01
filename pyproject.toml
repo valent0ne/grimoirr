@@ -1,6 +1,6 @@
 [project]
 name = "grimoirr"
-version = "0.33.1"
+version = "0.34.0"
 description = "Volume-first *arr automation service for comics and manga."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -9,6 +9,7 @@ dependencies = [
     "fastapi>=0.115",
     "httpx>=0.28",
     "pydantic-settings>=2.7",
+    "pymupdf>=1.25,<2",
     "sqlalchemy>=2.0",
     "typer>=0.15",
     "uvicorn[standard]>=0.34",
