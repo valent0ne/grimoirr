@@ -597,10 +597,23 @@ def test_scheduler_respects_telegram_notification_toggles(tmp_path: Path) -> Non
     events: list[tuple[str, str]] = []
 
     class FakeNotifier:
-        async def notify_grabbed(self, series_title: str, release_title: str, score: int) -> None:
+        async def notify_grabbed(
+            self,
+            series_title: str,
+            release_title: str,
+            score: int,
+            *,
+            cover_url: str | None = None,
+        ) -> None:
             events.append(("grab", series_title))
 
-        async def notify_imported(self, series_title: str, count: int) -> None:
+        async def notify_imported(
+            self,
+            series_title: str,
+            count: int,
+            *,
+            cover_url: str | None = None,
+        ) -> None:
             events.append(("import", series_title))
 
     # Master switch off: _build_telegram_notifier returns None and explicit notifier skipped
@@ -717,3 +730,90 @@ def test_scheduler_respects_telegram_notification_toggles(tmp_path: Path) -> Non
 
     asyncio.run(sched_on.run_import_sweep(sab_client=FakeSab2(), notifier=FakeNotifier()))
     assert ("import", "QuietHero") in events
+
+
+def test_watchdog_resets_stale_downloading_and_search_targets_series_ids(
+    tmp_path: Path,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from grimoirr.db.tables import SeriesTable
+
+    repo = _make_repo(tmp_path)
+    stale = repo.create_series(
+        SeriesCreate(
+            title="StaleSeries",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+            status=SeriesStatus.DOWNLOADING,
+        )
+    )
+    active = repo.create_series(
+        SeriesCreate(
+            title="ActiveSeries",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+            status=SeriesStatus.DOWNLOADING,
+        )
+    )
+    other = repo.create_series(
+        SeriesCreate(
+            title="OtherWanted",
+            media_type=MediaType.MANGA,
+            profile_id=DEFAULT_MANGA_PROFILE_ID,
+            status=SeriesStatus.WANTED,
+        )
+    )
+    old_ts = datetime.now(UTC) - timedelta(minutes=30)
+    with repo._session_factory() as session:
+        session.execute(
+            update(SeriesTable)
+            .where(SeriesTable.id.in_([stale.id, active.id]))
+            .values(updated_at=old_ts)
+        )
+        session.commit()
+
+    class FakeSab:
+        async def get_history(self, limit: int = 30):
+            return []
+
+        async def get_queue(self):
+            return [
+                SabnzbdItem(
+                    nzo_id="a1",
+                    name="ActiveSeries v01 (2024).cbz",
+                    status="Downloading",
+                )
+            ]
+
+    cfg = GrimoirrSettings(
+        db_path=tmp_path / "sched.db",
+        comics_root=tmp_path / "comics",
+        manga_root=tmp_path / "manga",
+        scheduler_enabled=False,
+        search_delay_seconds=0,
+    )
+    sched = AutomationScheduler(cfg, repo)
+    wd_res = asyncio.run(sched.run_watchdog_sweep(sab_client=FakeSab()))
+    assert wd_res["reset_stale"] == ["StaleSeries"]
+    assert repo.get_series(stale.id).status == SeriesStatus.WANTED
+    assert repo.get_series(active.id).status == SeriesStatus.DOWNLOADING
+
+    searched_queries: list[str] = []
+
+    class FakeProwlarr:
+        async def search(self, query: str, **_kwargs):
+            searched_queries.append(query)
+            return []
+
+        async def grab(self, candidate: ReleaseCandidate) -> None:
+            return None
+
+    res = asyncio.run(
+        sched.run_wanted_search(prowlarr_client=FakeProwlarr(), series_ids={stale.id})
+    )
+    assert res["searched"] == 1
+    assert any("StaleSeries" in q for q in searched_queries)
+    assert not any(other.title in q for q in searched_queries)
