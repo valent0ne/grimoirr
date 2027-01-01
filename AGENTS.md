@@ -6,6 +6,7 @@ Project guidelines for AI coding agents working on `grimoirr`.
 
 - Store all specification/design files in `docs/specs/` and implementation plan files in `docs/plans/` (e.g. `docs/specs/YYYY-MM-DD-<topic>-design.md`, `docs/plans/YYYY-MM-DD-<topic>-plan.md`).
 - Keep `README.md` up to date whenever CLI commands, configuration flags, or deployment steps change.
+- Keep `DESIGN.md` up to date whenever UI patterns, tokens, cover dimensions, pill/badge rules, or responsive layouts change.
 - Keep `.gitignore` updated so virtual environments, build artifacts, `.env`, and SQLite state are never committed.
 
 ## Engineering Principles
