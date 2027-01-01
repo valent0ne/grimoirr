@@ -1190,7 +1190,7 @@ function renderSeriesDetail(detail) {
           <h2>${escapeHtml(s.title)}</h2>
         </div>
         <div class="detail-meta-row">
-          <span class="badge">${escapeHtml(s.media_type === "comics" ? "Comics" : "Manga")}</span>
+          <span class="media-pill media-pill-${escapeHtml(s.media_type)}">${escapeHtml(labelMediaType(s.media_type))}</span>
           <span class="badge">${escapeHtml(detail.profile_name || s.profile_id)}</span>
           <span class="badge">${escapeHtml(volText)}</span>
           ${renderProviderBadge(s.external_provider, s.external_id)}
