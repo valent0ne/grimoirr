@@ -23,14 +23,19 @@ EDITABLE_URL_FIELDS: tuple[str, ...] = (
 EDITABLE_STR_FIELDS: tuple[str, ...] = (
     "transmission_username",
     "telegram_chat_id",
-    "goodreads_user_id",
     "sabnzbd_category",
     "transmission_labels",
     "rename_volume_format",
     "rename_single_format",
     "rename_colon_replacement",
 )
-EDITABLE_BOOL_FIELDS: tuple[str, ...] = ("sabnzbd_verify_ssl", "rename_enabled")
+EDITABLE_BOOL_FIELDS: tuple[str, ...] = (
+    "sabnzbd_verify_ssl",
+    "rename_enabled",
+    "telegram_enabled",
+    "telegram_notify_on_grab",
+    "telegram_notify_on_import",
+)
 NON_NULLABLE_STR_FIELDS: frozenset[str] = frozenset(
     {"rename_volume_format", "rename_single_format", "rename_colon_replacement"}
 )
@@ -47,7 +52,6 @@ EDITABLE_SECRET_FIELDS: tuple[str, ...] = (
     "komga_api_key",
     "anilist_token",
     "comicvine_api_key",
-    "goodreads_rss_key",
     "telegram_bot_token",
 )
 SETTINGS_KEY_PREFIX = "cfg:"
@@ -89,12 +93,13 @@ class GrimoirrSettings(BaseSettings):
 
     anilist_token: SecretStr | None = None
     comicvine_api_key: SecretStr | None = None
-    goodreads_user_id: str | None = None
-    goodreads_rss_key: SecretStr | None = None
 
     # Notifications
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
+    telegram_enabled: bool = True
+    telegram_notify_on_grab: bool = True
+    telegram_notify_on_import: bool = True
 
     # Optional built-in Form Login (signed session cookie + HTTP Basic Auth fallback)
     auth_username: str | None = None

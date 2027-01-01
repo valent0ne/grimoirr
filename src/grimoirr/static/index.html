@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Grimoirr — Volume-First Comics &amp; Manga</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔮</text></svg>" />
-    <link rel="stylesheet" href="/static/styles.css?v=0.30.2" />
+    <link rel="stylesheet" href="/static/styles.css?v=0.31.0" />
   </head>
   <body>
     <header class="topbar">
@@ -32,40 +32,43 @@
     <div class="app-shell">
       <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
       <aside id="sidebar" class="sidebar" aria-label="Main navigation">
-        <nav class="sidebar-nav" role="tablist" aria-orientation="vertical">
-          <button type="button" id="tab-btn-library" class="nav-item active" role="tab" aria-selected="true" aria-controls="tab-library" data-tab="library">
+        <nav class="sidebar-nav">
+          <button type="button" id="tab-btn-library" class="nav-item active" aria-current="page" aria-controls="tab-library" data-tab="library">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             <span>Series</span>
           </button>
-          <button type="button" id="tab-btn-downloads" class="nav-item" role="tab" aria-selected="false" aria-controls="tab-downloads" data-tab="downloads">
+          <button type="button" id="tab-btn-downloads" class="nav-item" aria-controls="tab-downloads" data-tab="downloads">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Downloads</span>
           </button>
-          <div class="nav-group" role="presentation">
-            <button type="button" id="tab-btn-history" class="nav-item" aria-controls="tab-history-imports" data-tab="history-imports">
+          <div id="nav-group-history" class="nav-group">
+            <button type="button" id="tab-btn-history" class="nav-item nav-group-toggle" aria-expanded="false" aria-controls="nav-history-subitems">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
               <span>History</span>
+              <svg class="nav-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
-            <button type="button" id="tab-btn-history-imports" class="nav-item nav-subitem" role="tab" aria-selected="false" aria-controls="tab-history-imports" data-tab="history-imports">
-              <span>Recent Imports</span>
-            </button>
-            <button type="button" id="tab-btn-history-blocklist" class="nav-item nav-subitem" role="tab" aria-selected="false" aria-controls="tab-history-blocklist" data-tab="history-blocklist">
-              <span>Blocklist</span>
-            </button>
+            <div id="nav-history-subitems" class="nav-subitems">
+              <button type="button" id="tab-btn-history-imports" class="nav-item nav-subitem" aria-controls="tab-history-imports" data-tab="history-imports">
+                <span>Recent Imports</span>
+              </button>
+              <button type="button" id="tab-btn-history-blocklist" class="nav-item nav-subitem" aria-controls="tab-history-blocklist" data-tab="history-blocklist">
+                <span>Blocklist</span>
+              </button>
+            </div>
           </div>
-          <button type="button" id="tab-btn-profiles" class="nav-item" role="tab" aria-selected="false" aria-controls="tab-profiles" data-tab="profiles">
+          <button type="button" id="tab-btn-profiles" class="nav-item" aria-controls="tab-profiles" data-tab="profiles">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
             <span>Quality Profiles</span>
           </button>
-          <button type="button" id="tab-btn-scoring" class="nav-item" role="tab" aria-selected="false" aria-controls="tab-scoring" data-tab="scoring">
+          <button type="button" id="tab-btn-scoring" class="nav-item" aria-controls="tab-scoring" data-tab="scoring">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
             <span>Scoring</span>
           </button>
-          <button type="button" id="tab-btn-automation" class="nav-item" role="tab" aria-selected="false" aria-controls="tab-automation" data-tab="automation">
+          <button type="button" id="tab-btn-automation" class="nav-item" aria-controls="tab-automation" data-tab="automation">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
             <span>Automation</span>
           </button>
-          <button type="button" id="tab-btn-settings" class="nav-item" role="tab" aria-selected="false" aria-controls="tab-settings" data-tab="settings">
+          <button type="button" id="tab-btn-settings" class="nav-item" aria-controls="tab-settings" data-tab="settings">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span>Settings</span>
           </button>
@@ -73,7 +76,7 @@
       </aside>
 
       <main class="container">
-      <section id="tab-library" class="panel active" role="tabpanel" aria-labelledby="tab-btn-library">
+      <section id="tab-library" class="panel active" aria-labelledby="tab-btn-library">
         <div id="library-list-view">
         <div class="card automation-bar">
           <div class="automation-meta">
@@ -102,7 +105,13 @@
         </div>
 
         <div class="library-controls">
-          <input id="series-search-input" type="search" placeholder="Filter by title or folder…" aria-label="Filter series by title or folder" />
+          <div class="search-input-wrap">
+            <svg class="search-input-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="series-search-input" type="search" placeholder="Filter by title or folder…" aria-label="Filter series by title or folder" />
+            <button type="button" id="series-search-clear" class="search-clear-btn hidden" aria-label="Clear search" title="Clear search (Esc)">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
           <select id="series-status-filter" aria-label="Filter series by monitoring status">
             <option value="all">All statuses</option>
             <option value="wanted">Monitored</option>
@@ -141,7 +150,7 @@
         <div id="add-series-view" class="hidden"></div>
       </section>
 
-      <section id="tab-downloads" class="panel" role="tabpanel" aria-labelledby="tab-btn-downloads">
+      <section id="tab-downloads" class="panel" aria-labelledby="tab-btn-downloads">
         <div class="panel-head">
           <h2 class="section-title">Downloads</h2>
           <div class="toolbar-actions">
@@ -155,7 +164,7 @@
         </div>
       </section>
 
-      <section id="tab-automation" class="panel" role="tabpanel" aria-labelledby="tab-btn-automation">
+      <section id="tab-automation" class="panel" aria-labelledby="tab-btn-automation">
         <div class="panel-head">
           <h2 class="section-title">Automation</h2>
           <button type="button" id="refresh-automation-btn" class="btn secondary"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Refresh</span></button>
@@ -172,7 +181,7 @@
         </div>
       </section>
 
-      <section id="tab-settings" class="panel" role="tabpanel" aria-labelledby="tab-btn-settings">
+      <section id="tab-settings" class="panel" aria-labelledby="tab-btn-settings">
         <div class="panel-head">
           <h2 class="section-title">Settings</h2>
           <div class="toolbar-actions">
@@ -186,7 +195,7 @@
             <h3>Integrations</h3>
           </div>
           <p class="muted settings-hint">Click any integration to configure its URL, credentials, or options.</p>
-          <div id="integrations-list" class="status-grid"></div>
+          <div id="integrations-list" class="integration-grid"></div>
         </div>
         <div class="card">
           <div class="drawer-head">
@@ -205,7 +214,7 @@
         </div>
       </section>
 
-      <section id="tab-scoring" class="panel" role="tabpanel" aria-labelledby="tab-btn-scoring">
+      <section id="tab-scoring" class="panel" aria-labelledby="tab-btn-scoring">
         <div class="panel-head">
           <h2 class="section-title">Scoring</h2>
         </div>
@@ -243,7 +252,7 @@
         <div id="score-results"></div>
       </section>
 
-      <section id="tab-history-imports" class="panel" role="tabpanel" aria-labelledby="tab-btn-history-imports">
+      <section id="tab-history-imports" class="panel" aria-labelledby="tab-btn-history-imports">
         <div class="panel-head">
           <h2 class="section-title">Recent Imports</h2>
           <button type="button" id="refresh-history-imports-btn" class="btn secondary"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Refresh</span></button>
@@ -254,7 +263,7 @@
         </div>
       </section>
 
-      <section id="tab-history-blocklist" class="panel" role="tabpanel" aria-labelledby="tab-btn-history-blocklist">
+      <section id="tab-history-blocklist" class="panel" aria-labelledby="tab-btn-history-blocklist">
         <div class="panel-head">
           <h2 class="section-title">Blocklist</h2>
           <button type="button" id="refresh-history-blocklist-btn" class="btn secondary"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg><span>Refresh</span></button>
@@ -265,7 +274,7 @@
         </div>
       </section>
 
-      <section id="tab-profiles" class="panel" role="tabpanel" aria-labelledby="tab-btn-profiles">
+      <section id="tab-profiles" class="panel" aria-labelledby="tab-btn-profiles">
         <div class="panel-head">
           <h2 class="section-title">Quality Profiles</h2>
           <button type="button" id="toggle-profile-btn" class="btn primary"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>New Profile</span></button>
@@ -522,16 +531,10 @@
             <div id="anilist-export-results" class="tracker-results hidden" aria-live="polite"></div>
           </form>
 
-          <form id="goodreads-export-form" class="tracker-pane hidden" data-tracker-pane="export-goodreads">
+          <form id="goodreads-export-form" class="tracker-pane hidden" data-tracker-pane="export-goodreads" novalidate>
             <div class="form-grid modal-one-col">
-              <label>Goodreads User ID
-                <input id="goodreads-export-user-id" type="text" placeholder="e.g. 12345678" />
-              </label>
-              <label>Goodreads RSS Key (optional, for private shelves)
-                <input id="goodreads-export-rss-key" type="password" autocomplete="off" placeholder="Leave blank if saved in Settings or public" />
-              </label>
-              <label>Or upload Goodreads Export CSV (optional, merged with RSS)
-                <input id="goodreads-export-csv-file" type="file" accept=".csv,text/csv" />
+              <label>Goodreads Library Export CSV
+                <input id="goodreads-export-csv-file" type="file" accept=".csv,text/csv" required />
               </label>
               <label>Series Status Scope
                 <select id="goodreads-export-status">
@@ -544,7 +547,7 @@
               <label class="checkbox-inline"><input type="checkbox" id="gr-type-comics" checked /><span>Comics</span></label>
               <label class="checkbox-inline"><input type="checkbox" id="gr-type-manga" /><span>Manga</span></label>
             </div>
-            <p class="muted settings-hint">Checks all Goodreads shelves (read, currently-reading, to-read, dropped, custom) plus alternate editions (Vol. 1, Deluxe, Omnibus, <code>(Series, #1)</code>) and generates a deduplicated <code>to-read</code> CSV.</p>
+            <p class="muted settings-hint">Export your library CSV at <a href="https://www.goodreads.com/review/import" target="_blank" rel="noopener noreferrer">Goodreads Import/Export</a> and upload it here (Goodreads retired user RSS feeds). Grimoirr checks all shelves and alternate editions (Vol. 1, Deluxe, Omnibus, <code>(Series, #1)</code>) and generates a deduplicated <code>to-read</code> CSV.</p>
             <div class="tracker-pane-actions">
               <button type="submit" id="goodreads-export-submit-btn" class="btn primary"><span>Generate TBR CSV</span></button>
               <button type="button" id="goodreads-download-csv-btn" class="btn secondary hidden"><span>Download CSV</span></button>
@@ -555,6 +558,6 @@
       </div>
     </dialog>
 
-    <script src="/static/app.js?v=0.30.2"></script>
+    <script src="/static/app.js?v=0.31.0"></script>
   </body>
 </html>
