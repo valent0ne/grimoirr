@@ -1,5 +1,9 @@
 """Notification adapters for Grimoirr."""
 
-from grimoirr.notifications.telegram import TelegramNotifier
+from grimoirr.notifications.telegram import (
+    CoverPosterRenderer,
+    PublicUrlValidator,
+    TelegramNotifier,
+)
 
-__all__ = ["TelegramNotifier"]
+__all__ = ["CoverPosterRenderer", "PublicUrlValidator", "TelegramNotifier"]
