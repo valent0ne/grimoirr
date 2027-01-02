@@ -965,25 +965,31 @@ function renderSearchModalResults(seriesId, results, headingLabel = "Results", s
     showAllBtn.classList.toggle("hidden", !(results.length > 12 && !showAll));
   }
   contentEl.innerHTML = visible.length
-    ? `<div class="table-wrap"><table><thead><tr><th>Score</th><th>Tier/Fmt</th><th>Proto</th><th>Size</th><th>Seed</th><th>Release</th><th>Action</th></tr></thead><tbody>${visible
+    ? `<div class="table-wrap"><table class="search-results-table"><thead><tr><th>Score</th><th>Tier/Fmt</th><th>Proto</th><th>Size</th><th>Seed</th><th>Release</th><th>Action</th></tr></thead><tbody>${visible
         .map((r) => {
           const canGrab = Boolean(r.candidate.guid && r.candidate.indexer_id != null);
           const grabKey = `${r.candidate.indexer_id}:${r.candidate.guid}`;
           const isGrabbed = searchModalState.grabbedKeys.has(grabKey);
+          const hasSeeders = r.candidate.seeders != null;
+          const seedLabel = Number(r.candidate.seeders) === 1 ? "seed" : "seeds";
+          const safeScore = escapeHtml(r.score);
+          const safeSeeders = escapeHtml(r.candidate.seeders);
+          const safeSeriesId = escapeHtml(seriesId);
+          const safeIndexerId = escapeHtml(r.candidate.indexer_id);
           const notes = r.rejection_reasons?.length ? `<div class="status-bad">${escapeHtml(r.rejection_reasons.join("; "))}</div>` : "";
           return `<tr>
-            <td class="${r.accepted ? "status-ok" : "status-bad"}">${r.score}</td>
-            <td>${escapeHtml(labelTier(r.parsed.edition_tier))} / ${escapeHtml(labelFormat(r.parsed.archive_format))}</td>
-            <td>${escapeHtml(labelProtocol(r.candidate.protocol))}</td>
-            <td>${formatBytes(r.candidate.size_bytes)}</td>
-            <td>${r.candidate.seeders ?? "—"}</td>
-            <td>${escapeHtml(r.candidate.title)}${notes}</td>
-            <td>${
+            <td class="sr-score-cell ${r.accepted ? "status-ok" : "status-bad"}" aria-label="Score: ${safeScore}, ${r.accepted ? "accepted" : "rejected"}">${safeScore}</td>
+            <td class="sr-tier-cell">${escapeHtml(labelTier(r.parsed.edition_tier))} / ${escapeHtml(labelFormat(r.parsed.archive_format))}</td>
+            <td class="sr-proto-cell">${escapeHtml(labelProtocol(r.candidate.protocol))}</td>
+            <td class="sr-size-cell">${formatBytes(r.candidate.size_bytes)}</td>
+            <td class="sr-seed-cell"${hasSeeders ? ` data-seed-label="${seedLabel}"` : ' data-empty="true"'}>${hasSeeders ? safeSeeders : "—"}</td>
+            <td class="sr-release-cell">${escapeHtml(r.candidate.title)}${notes}</td>
+            <td class="sr-action-cell">${
               !canGrab
                 ? `<span class="muted">No guid</span>`
                 : isGrabbed
                   ? `<button type="button" class="btn small icon-btn status-ok" disabled title="Grabbed" aria-label="Grabbed">${ICONS.check}</button>`
-                  : `<button type="button" class="btn small icon-btn${r.accepted ? " secondary" : ""}" data-modal-action="grab" data-id="${seriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${r.candidate.indexer_id}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}" title="${r.accepted ? "Grab release" : "Override rejection and grab anyway"}" aria-label="${r.accepted ? "Grab" : "Override and grab"} ${escapeHtml(r.candidate.title)}">${ICONS.download}</button>`
+                  : `<button type="button" class="btn small icon-btn${r.accepted ? " secondary" : ""}" data-modal-action="grab" data-id="${safeSeriesId}" data-guid="${escapeHtml(r.candidate.guid)}" data-indexer-id="${safeIndexerId}" data-protocol="${escapeHtml(r.candidate.protocol)}" data-title="${escapeHtml(r.candidate.title)}" title="${r.accepted ? "Grab release" : "Override rejection and grab anyway"}" aria-label="${r.accepted ? "Grab" : "Override and grab"} ${escapeHtml(r.candidate.title)}">${ICONS.download}</button>`
             }</td>
           </tr>`;
         })
