@@ -43,7 +43,7 @@ All inline status/metadata pills share a single geometry so mixed rows (e.g., Se
 | Library card (`.cover-box`) | `92 × 138px` | `84 × 126px` |
 | Series Detail (`.detail-cover`) | `220 × 330px` | `170 × 255px` (centered hero) |
 | Add Series results (`.add-result-cover`) | `92 × 138px` | `80 × 120px` |
-| Telegram notification cover | `600 × 900px` full-bleed center-crop JPEG (matches Seerr `w600_and_h900_bestv2`) | Same |
+| Telegram notification cover | `800 × 1000px` (4:5) JPEG with blurred cover backdrop, subtle dark scrim (`0.18`), and centered uncropped cover (uniform Telegram bubble width matching Seerr) | Same |
 
 PDF-to-CBZ conversion prefers lossless extraction of embedded single images; vector/complex pages fall back to **300 DPI** JPEG (quality `92`).
 
@@ -57,7 +57,8 @@ PDF-to-CBZ conversion prefers lossless extraction of embedded single images; vec
 
 ## 6. Tables, Modals & Toasts
 
-- **Downloads table:** Desktop `dl-name-cell` capped at `340px` with single-line ellipsis + `title` tooltip; mobile card view wraps full names. Delete action is icon-only (`btn small icon-btn danger`).
+- **Downloads table:** Desktop `dl-name-cell` capped at `340px` with single-line ellipsis + `title` tooltip; mobile card view wraps full names with no horizontal scroll clipping. Delete action is icon-only (`btn small icon-btn danger`).
+- **Manual search results modal (`.search-results-table`):** Desktop keeps score/proto/size/seed/action `nowrap` with icon-only grab buttons. Mobile (`<=640px`) stacks each release as a flex card with title + `44 × 44px` grab button on top, metadata pills (with explicit `Score` label and singular/plural `seed`/`seeds`) below, and zero horizontal scrolling.
 - **Modals:** Every dialog (including `#confirm-modal`) uses the unified `.settings-modal-form` chrome: `.search-modal-head` (title + `×` close button), `.settings-modal-body` (`overflow-wrap: anywhere; word-break: break-word;`), `.settings-modal-actions`.
 - **Toasts:** Elevated frosted dark glass (`backdrop-filter: blur(12px)`), uniform `1px solid var(--border-strong)` border, tinted semantic icon badge, `×` dismiss button, hover-to-pause timer, animated bottom progress bar, max 4 stacked.
 
